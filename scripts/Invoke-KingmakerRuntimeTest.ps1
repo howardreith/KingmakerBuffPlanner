@@ -153,12 +153,19 @@ $WhatIfPreference = $false
 # released last, after the final process observation and only when the run's
 # restoration is verified; a refusal before any shared change releases it;
 # anything else keeps it for the owner. WhatIf never reserves.
+# An allowance-bound scenario needs the explicit run ID its allowance names
+# (an argument check, before anything is reserved or read).
+if (@('live-cast-probe', 'live-cast-qual', 'live-classic-cast', 'live-workspace-physical') -contains $Scenario -and [string]::IsNullOrWhiteSpace($RunId)) {
+    throw "$($Scenario.ToLowerInvariant()) requires an explicit -RunId matching the allowance."
+}
 $launchRunId = if ([string]::IsNullOrWhiteSpace($RunId)) {
     [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssfffffffZ') + '-' + $Scenario
 } else { $RunId }
 $launchLease = $null
 $launchLeaseSettled = $false
-$sharedMutationStarted = $false
+# What the transaction this run enters creates; nothing shared changes
+# before it, so it decides whether a stop leaves work of this run.
+$launchProvenance = @{ created = $false }
 # Configuration only (GamePath.props), never an installation probe, before the reservation.
 $launchTargets = @($script:KbpRuntimeStateRoot, $script:KbpRuntimeStagingRoot, $script:KbpRuntimeBackupRoot,
     $script:KbpRuntimeEvidenceRoot, (Get-KbpConfiguredGamePath))
@@ -181,6 +188,13 @@ function Test-KbpLaunchLease([string]$Progress = 'launcher') {
 }
 try {
 if ($null -ne $launchLease) { Invoke-KbpTestPause 'launch-reserved' }
+# Offline tests only: a launcher under private test lab roots stops here,
+# before any installation, save, display, registry or Steam access.
+if ($null -ne $script:KbpTestGamePath) { throw 'Stopped at the private test boundary (no installation, save, display, registry or Steam access).' }
+# The installation the run accesses is the one it reserved.
+if ($null -ne $launchLease -and [IO.Path]::GetFullPath((Get-KbpGamePath)).TrimEnd('\') -ine [string]$launchTargets[-1]) {
+    throw "The configured Kingmaker folder resolves elsewhere than the reserved one ($($launchTargets[-1])); nothing was read."
+}
 # Review of f7726c9..1332ed8, P3-J: ValidateSet binds case-insensitively,
 # but every later comparison is case-sensitive; continue with the
 # canonical spelling of each value (for example -Scenario LIVE-CAST-QUAL).
@@ -565,8 +579,6 @@ try {
             $launchCapture.displayRegistryPath = Join-Path $TransactionDirectory 'display-registry.json'
         }
     }
-    $launchProvenance = @{ created = $false }
-    $sharedMutationStarted = $true
     try {
         $statePath = & (Join-Path $PSScriptRoot 'Deploy-Local.ps1') -PackagePath $package -ExpectedPackageSha256 $buildManifest.packageSha256 `
             -RunId $runId -CompatibilityProfileId $CompatibilityProfileId -LoaderId $LoaderId -ReservationToken $launchLease.token `
@@ -576,8 +588,8 @@ try {
     }
     finally {
         # The baselines the transaction took are this run's. A transaction
-        # its own rollback restored still has them to settle (the cleanup
-        # below compares and restores them under this reservation).
+        # that failed after its baseline step keeps this run's lock (it does
+        # not roll back): the cleanup below settles it under that lock.
         $protectedBaselinePath = $launchCapture['protectedBaselinePath']
         $protectedBefore = $launchCapture['protectedBefore']
         $displayPhysicalBefore = $launchCapture['displayPhysicalBefore']
@@ -585,7 +597,7 @@ try {
         $displayRegistryPath = $launchCapture['displayRegistryPath']
         if (-not $transactionEntered -and $launchProvenance.created -and
             (Test-Path -LiteralPath (Join-Path $transactionRecord 'transaction.json') -PathType Leaf)) {
-            try { $transactionEntered = [string](Read-KbpJson (Join-Path $transactionRecord 'transaction.json')).status -ceq 'Restored' } catch { }
+            try { $transactionEntered = Test-KbpRunLockHeld -State (Read-KbpJson (Join-Path $transactionRecord 'transaction.json')) -RunId $runId } catch { }
         }
     }
     if ($null -ne $displaySize) {
@@ -1288,6 +1300,9 @@ finally {
             ($null -ne $displayPhysicalPath -and (Test-Path -LiteralPath $displayPhysicalPath))) {
             if (-not (Test-KbpLaunchLease 'after the game exit wait; before the game registry restoration')) {
                 $displayFailure = "Kingmaker native-test reservation lost; the game settings were not restored: $launchLeaseLost"
+                # The loss stops every later cleanup step (saves, Mods).
+                $transactionEntered = $false
+                $restoreFailure = "Kingmaker native-test reservation lost; shared cleanup was not attempted: $launchLeaseLost"
             }
             elseif (@(Get-Process -Name Kingmaker -ErrorAction SilentlyContinue).Count -eq 0) {
                 try {
@@ -1365,6 +1380,9 @@ finally {
         elseif ($restoreDecision -ceq 'withheld-pending') {
             $restoreFailure = "Mods restoration withheld until the protected saves of $runId are compared (Restore-Local.ps1 -RunId $runId compares, then restores)."
         }
+        elseif (-not (Test-KbpLaunchLease 'before the Mods restoration')) {
+            $restoreFailure = "Kingmaker native-test reservation lost; shared cleanup was not attempted: $launchLeaseLost"
+        }
         else {
             try { & (Join-Path $PSScriptRoot 'Restore-Local.ps1') -RunId $runId -SkipProtectedSaveComparison -ReservationToken $launchLease.token -Confirm:$false }
             catch {
@@ -1402,13 +1420,18 @@ finally {
         # reservationFailure), apart from the restoration diagnoses.
         try {
             $unsettled = New-Object System.Collections.Generic.List[string]
-            if ($sharedMutationStarted) {
-                foreach ($reason in (Get-KbpRunUnsettledReasons $script:KbpRuntimeStateRoot $launchRunId $script:KbpRuntimeStagingRoot $script:KbpRuntimeBackupRoot $launchProvenance)) { $unsettled.Add($reason) }
+            # Only an entered transaction (its provenance) leaves work of this
+            # run; a refused deployment's process observation is not its own.
+            if ($launchProvenance.created) {
+                foreach ($reason in (Get-KbpRunUnsettledReasons $script:KbpRuntimeStateRoot $launchRunId $script:KbpRuntimeStagingRoot $script:KbpRuntimeBackupRoot $launchProvenance $script:KbpRuntimeEvidenceRoot)) { $unsettled.Add($reason) }
                 if (-not $finalKingmakerExited) { $unsettled.Add('a Kingmaker process is running at the final observation') }
                 foreach ($failure in @($restoreFailure, $displayFailure, $protectedSaveFailure)) { if ($null -ne $failure) { $unsettled.Add($failure) } }
             }
             if ($unsettled.Count -eq 0) {
+                $script:KbpRetirementJournalFailure = $null
                 Complete-KbpRunReservation -StateRoot $script:KbpRuntimeStateRoot -RunId $launchRunId -Token $launchLease.token -Targets $launchTargets
+                # Retired, but not journaled: reported as such (the next recovery journals it).
+                if ($null -ne $script:KbpRetirementJournalFailure) { $reservationFailure = $script:KbpRetirementJournalFailure }
             }
             else {
                 $reservationFailure = "Kingmaker native-test reservation kept for the owner (run $launchRunId is not verified restored: " + ($unsettled -join '; ') + ')'
@@ -1501,7 +1524,7 @@ finally {
     # reservation; after a shared change it was settled above (or stays for
     # the owner).
     if ($null -ne $launchLease -and -not $launchLeaseSettled) {
-        if (-not $sharedMutationStarted) {
+        if (-not $launchProvenance.created) {
             Exit-KbpNativeReservation -RunId $launchRunId -Token $launchLease.token -StateRoot $script:KbpRuntimeStateRoot -Targets $launchTargets
         }
         else { Write-Warning "Kingmaker native-test reservation kept for the owner: run $launchRunId stopped after a shared change." }

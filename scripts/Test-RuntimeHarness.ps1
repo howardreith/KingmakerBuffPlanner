@@ -1700,7 +1700,7 @@ try {
     $launcherText = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'Invoke-KingmakerRuntimeTest.ps1') -Raw
     # Review of f7726c9..1332ed8, P3-B: the restoration branch itself never
     # throws (a throw would skip the save comparison and the record), both
-    # failure paths assign the failure, the policy feeds the comparison, the
+    # failure paths (and a lost reservation) assign the failure, the policy feeds the comparison, the
     # record receives the failure, and the run's failure is rethrown only
     # after the finally.
     # Focused re-review: the restoration decision is one tested rule.
@@ -1723,7 +1723,7 @@ try {
     # the launcher and Restore-Local both use.
     $automationText = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'RuntimeAutomation.Common.ps1') -Raw
     if ($restoreBranch -match '\bthrow\b' -or $restoreBranch -match 'Write-Error' -or
-        ([regex]::Matches($restoreBranch, '\$restoreFailure = ')).Count -ne 3 -or
+        ([regex]::Matches($restoreBranch, '\$restoreFailure = ')).Count -ne 4 -or
         $automationText -notmatch '\$allowedChanged = @\(\$savePolicy\.allowedChanged\)' -or
         $automationText -notmatch '-AllowedChangedFileNames \$allowedChanged' -or
         $automationText -notmatch '\$savePolicy\.newFilesBlocking' -or
@@ -2068,16 +2068,17 @@ try {
         New-Item -ItemType Directory -Path $directory -Force | Out-Null
         New-Item -ItemType Directory -Path (Join-Path $rlEvidence $Run) -Force | Out-Null
         # A stand-in: a valid journal (so recovery admission takes a private
-        # reservation for it, one per run) whose recorded original backup
-        # does not exist, so a restoration fails at once, before any Mods
-        # move; its lock is a test file.
+        # reservation for it, one per run; each path a value of its kind)
+        # whose recorded original backup does not exist, so a restoration
+        # fails at once, before any Mods move; its lock is a test file inside
+        # its state root.
         $env:KBP_TEST_RESERVATION_ROOT = Join-Path $rlRoot ('reservation-' + $Run)
-        $lock = Join-Path $rlRoot ($Run + '.lock')
+        $lock = Join-Path $Root ($Run + '.lock')
         if ($HoldLock) { New-KbpOwnedLock $lock $Run 't' }
         Write-KbpJsonAtomic (Join-Path $directory 'transaction.json') ([ordered]@{
             schemaVersion = 1; runId = $Run; status = $Status; restorationVerified = ($Status -ceq 'Restored'); lockPath = $lock; token = 't'
-            modsPath = (Join-Path $rlRoot ($Run + '-mods')); originalExisted = $true; originalBackup = (Join-Path $rlRoot ($Run + '-original'))
-            stagedQuarantine = (Join-Path $rlRoot ($Run + '-staged')); stagingRunRoot = (Join-Path $rlRoot ($Run + '-staging')) })
+            modsPath = (Join-Path $rlRoot ($Run + '-game\Mods')); originalExisted = $true; originalBackup = (Join-Path $rlRoot ('backups\' + $Run + '\Mods.original'))
+            stagedQuarantine = (Join-Path $rlRoot ('backups\' + $Run + '\Mods.staged')); stagingRunRoot = (Join-Path $rlRoot ('staging\' + $Run)) })
         return (Save-KbpProtectedSaveBaseline -TransactionDirectory $directory -RunId $Run -Scenario 'live-cast-qual' `
             -FixtureFamily 'Automation' -WorkingFileName 'Manual_2_WORKING.zks' -SaveRoot $RecordedSaveRoot `
             -Snapshot (Get-KbpSaveFolderSnapshot -SaveRoot $saveFolder))
@@ -2251,7 +2252,7 @@ try {
     $teardownCheckAt = if ($teardownLockAt -lt 0) { -1 } else { $fixtureText.IndexOf('Assert-KbpFixturePreconditions', $teardownLockAt) }
     $teardownDeleteAt = if ($teardownLockAt -lt 0) { -1 } else { $fixtureText.IndexOf('Complete-KbpTeardown $teardownJournal', $teardownLockAt) }
     if ($teardownLockAt -lt 0 -or $teardownCheckAt -lt 0 -or $teardownDeleteAt -lt $teardownCheckAt -or
-        -not $fixtureText.Contains('if (-not $deleting) { Remove-KbpOwnedLock $lockPath $RunId $teardownToken }') -or
+        -not $fixtureText.Contains('if (-not $deleting) { Remove-KbpOwnedLock $lockPath $RunId $teardownToken;') -or
         -not $fixtureText.Contains("    Assert-KbpFixtureSavesSettled`n}") -or
         -not $fixtureText.Contains('Assert-KbpNoPendingProtectedSaveComparison $script:KbpRuntimeStateRoot') -or
         -not $fixtureText.Contains('Assert-KbpNoUnacknowledgedSaveViolation -StateRoot $script:KbpRuntimeStateRoot')) {

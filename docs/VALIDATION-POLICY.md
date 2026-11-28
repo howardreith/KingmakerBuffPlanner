@@ -137,20 +137,28 @@ lab acquires and releases it the same way when installed alone.
    object with double-quoted, escaped-correct names and no repeated name
    (after decoding), before any conversion.
 4. It retires the reservation last - after its lock and mutex - and only after
-   its own verification: the run Restored and verified, no lock or owned path
-   the invocation created left (a pre-existing path of the same run is not its
-   residue), and every obligation journaled with the transaction's first state
-   (`obligations` in `transaction.json`, plus any run-bound sidecar beside it:
-   protected-save comparison clean or an acknowledged change the owner
-   resolved, game registry restored, physical display verified, Heroism
-   preparation settled) with run-bound, typed evidence. A journal without
-   `obligations` (recorded before this lab took part, or interrupted before
-   its first state) is never settled by a tool. Retirement is
-   non-interactive, verified, and journaled (`reservationReleasedAtUtc`, only
-   on a verified Restored runtime journal). A refusal before any shared change
-   releases a reservation the tool took fresh; an adopted reservation is
-   released only by an affirmatively verified recovery; anything unresolved
-   keeps it and fails the command.
+   its own verification, decided by one settlement rule
+   (`Get-KbpRunUnsettledReasons`): the run Restored and verified, no lock or
+   owned path the invocation created left (a pre-existing path of the same
+   run is not its residue), and the obligation map journaled with the
+   transaction's first state (`obligations` in `transaction.json`) complete
+   and reconciled with the actual run-bound receipts - each declared
+   obligation a known kind at its own location (a sidecar beside the journal;
+   the Heroism preparation in the run's evidence folder), each receipt there
+   declared - with typed evidence: protected-save comparison clean or an
+   acknowledged change the owner resolved, game registry restored, physical
+   display verified, Heroism preparation settled. A missing, partial or
+   contradictory map (recorded before this lab took part, or interrupted) is
+   never settled by a tool. Retirement is non-interactive, verified and
+   journaled with recoverable progress: pending (`reservationRetiringToken`),
+   the record removed, then `reservationReleasedAtUtc`; a pending retirement
+   whose record is gone is journaled by the next recovery, and a failure to
+   journal a completed removal is reported as such. A refusal before any
+   shared change releases a reservation the tool took fresh; an adopted
+   reservation is released only by an affirmatively verified recovery;
+   anything unresolved keeps it and fails the command. A tool's every early
+   exit settles from what it actually created and removed (its lock first,
+   the reservation once, after its local mutex).
 5. Recovery continues only journal-bound reservations: Restore-Local for a
    runtime run (including a run whose retirement was interrupted after the
    Restored write: it reconciles the run's own lock, then retires), and
@@ -167,11 +175,17 @@ lab acquires and releases it the same way when installed alone.
   baseline (protected saves with the WORKING bytes re-read, the Heroism
   preimage, display, registry) under this run's lock before staging; the
   in-process `Deploy-Local.ps1` and `Restore-Local.ps1` borrow the reservation
-  (`-ReservationToken`); a transaction its own rollback restored is still
-  settled by the launcher's cleanup. It retires the reservation after its
-  final process observation; a kept or failed retirement is recorded in the
+  (`-ReservationToken`). A transaction that fails after its baseline step
+  does not roll back by itself: it keeps the run's lock, and the launcher's
+  cleanup (or Restore-Local.ps1) settles every incurred obligation under that
+  lock before the Mods restoration releases it. A reservation loss stops
+  every later cleanup step. It retires the reservation after its final
+  process observation - only an entered transaction (its provenance) counts
+  as this run's work; a kept or failed retirement is recorded in the
   completion record's own `reservationFailure` field (never in
-  `restorationFailure`, which the display recovery reads).
+  `restorationFailure`, which the display recovery reads), and an unreadable
+  journal still yields the completion record. An allowance-bound scenario
+  without `-RunId` refuses before anything is reserved.
 - `Deploy-Local.ps1` standalone (and `compatibility\Enter-KingmakerCompatibilityProfile.ps1`):
   validates a forwarded reservation first, or reserves first; the entry
   journals the token and holds the per-run restore mutex while it runs, and
@@ -184,10 +198,14 @@ lab acquires and releases it the same way when installed alone.
   marker), then takes the per-run mutex, and only then rereads and admits the
   journal, every transaction path it uses, the run-bound sidecars, the private
   boundary (per-run transaction and evidence folders included) and its local
-  lock. Shared writes need the run's own lock; a Restored run only finishes
-  the work its journal established, never once its retirement is journaled.
-  A fresh reservation is bound to the journal before any work that could
-  need continuing and released on an earlier refusal. It records the owner's
+  lock, each transaction path a value of its own kind, and the destinations
+  it acts on rebuilt from that read. Shared writes need the run's own lock; a
+  Restored run only restores the exact registry receipt its obligation names
+  (the game's key), never once its retirement is journaled. A run whose
+  retirement is journaled is only verified - never rebound or changed. A
+  fresh reservation for a transaction recorded before this lab took part is
+  bound to the journal in one atomic write before any work and released on
+  an earlier refusal. It records the owner's
   resolution of an acknowledged protected-save change, releases the mutex,
   then retires the reservation when the run is settled; otherwise the command
   fails with the reservation kept (the Mods-only intermediate result of a
@@ -201,10 +219,15 @@ lab acquires and releases it the same way when installed alone.
   again before reporting success (a change, removal or addition is journaled
   drift that keeps both guards), verifies the inventory after a rollback
   apart from the artifacts (an incomplete comparison keeps the lock), and
-  removes only the lock it took. `-Recover` continues the journaled
-  reservation (an unfinished teardown's first), finishes a teardown from its
-  journal, tolerates cleanup an earlier attempt finished, and retires a
-  finished run's reservation only with its journaled inventory verified.
+  removes only the lock it took; its reservation follows the actual results
+  (a lock it could not remove keeps it; a fully verified rollback releases
+  it). `-Recover` continues the journaled reservation (an unfinished
+  teardown's first; a fresh one for an older journal is bound before any
+  rollback), finishes a teardown from its journaled save root and pair only
+  (a deleted file that is back is an incident; a completed teardown is only
+  verified), tolerates cleanup an earlier attempt finished, and retires a
+  finished run's reservation only after comparing its journaled inventory
+  again (the verification bound to that inventory's digest).
 
 Not participating, with their data boundaries:
 
@@ -250,9 +273,12 @@ until it is resolved:
    resolution the owner decides by hand - is retired only through
    `scripts\Clear-KbpNativeReservation.ps1 -RecordSha256 <sha256 from step 1>`,
    after the owner has resolved what it reserved. Under the reservation
-   mutex, with the record opened exclusively, it removes the record only
-   while its bytes still have exactly that SHA-256; a different record
-   belongs to a successor and is kept. Never delete the file by hand.
+   mutex it opens the record without any sharing, hashes the bytes read from
+   that handle and deletes through the same handle, only while they have
+   exactly that SHA-256 and the record is either unreadable (ambiguous) or
+   this lab's own whose writer has conclusively exited (PID and start
+   instant). A different record (a successor), a peer's record and a live
+   writer's record are kept. Never delete the file by hand.
 
 ### Tests
 
@@ -265,7 +291,9 @@ run's transaction and incident folders - lies in a harness test root, and a
 run that restores a game registry key is refused in private mode. Tests set
 it and restore it in `finally`. In private mode only, `KBP_TEST_LAB_ROOT` (a
 harness test folder) stands in for the lab roots and the configured game
-folder, and a test can hold a public entrypoint at a named point
+folder - the launcher then always stops at its test boundary, right after
+reserving, before any installation, save, display, registry or Steam access
+- and a test can hold a public entrypoint at a named point
 (`Invoke-KbpTestPause`: `pause-<name>.request` in the private folder).
 `Test-RuntimeHarness.ps1`, `Test-DisplayModsRecovery.ps1` and
 `Test-LoaderBaseline.ps1` run their transaction cases in such boundaries.

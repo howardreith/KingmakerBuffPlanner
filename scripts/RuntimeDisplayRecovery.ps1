@@ -8,7 +8,8 @@ function Assert-KbpDisplayRecoveryOwner($State) {
     # checked again before each recovery move.
     $lease = Get-Variable -Name KbpRecoveryLease -Scope Script -ValueOnly -ErrorAction SilentlyContinue
     if ($null -ne $lease) {
-        Assert-KbpNativeReservation -RunId $lease.RunId -Token $lease.Token -StateRoot $lease.StateRoot -Targets $lease.Targets
+        Assert-KbpNativeReservation -RunId $lease.RunId -Token $lease.Token -StateRoot $lease.StateRoot -Targets $lease.Targets `
+            -IncidentDirectory $lease.IncidentDirectory -Progress 'display recovery'
     }
 }
 
@@ -87,8 +88,8 @@ function Invoke-KbpDisplayRecovery([string]$RunId, [string]$StateRoot, [string]$
     $completed = [DateTimeOffset]$completion.completedAtUtc
     $registryEvidence = Read-KbpJson $registryPath
     if ($lockTime -gt [DateTimeOffset]$s.createdAtUtc -or [DateTimeOffset]$s.createdAtUtc -gt $activated -or
-        [DateTimeOffset]$display.savedAtUtc -lt $activated -or [DateTimeOffset]$display.savedAtUtc -gt $completed -or
-        [DateTimeOffset]$registryEvidence.savedAtUtc -lt $activated -or
+        [DateTimeOffset]$display.savedAtUtc -lt [DateTimeOffset]$s.createdAtUtc -or [DateTimeOffset]$display.savedAtUtc -gt $completed -or
+        [DateTimeOffset]$registryEvidence.savedAtUtc -lt [DateTimeOffset]$s.createdAtUtc -or [DateTimeOffset]$registryEvidence.savedAtUtc -gt $completed -or
         [DateTimeOffset]$registryEvidence.restoredAtUtc -lt [DateTimeOffset]$registryEvidence.savedAtUtc -or
         [DateTimeOffset]$registryEvidence.restoredAtUtc -gt $completed -or
         [DateTimeOffset]$baseline.comparedAtUtc -lt $activated -or [DateTimeOffset]$baseline.comparedAtUtc -gt $completed) {

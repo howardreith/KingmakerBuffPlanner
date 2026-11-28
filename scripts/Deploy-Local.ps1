@@ -76,7 +76,7 @@ finally {
     # released only when nothing of the run remains unresolved: the entry
     # created nothing (a pre-existing path of the run is not its residue), or
     # rolled back and verified what it created.
-    if ($null -ne $deployLease -and (Test-KbpRunSettled $script:KbpRuntimeStateRoot $RunId $script:KbpRuntimeStagingRoot $script:KbpRuntimeBackupRoot $Provenance)) {
+    if ($null -ne $deployLease -and (Test-KbpRunSettled $script:KbpRuntimeStateRoot $RunId $script:KbpRuntimeStagingRoot $script:KbpRuntimeBackupRoot $Provenance $script:KbpRuntimeEvidenceRoot)) {
         Complete-KbpRunReservation -StateRoot $script:KbpRuntimeStateRoot -RunId $RunId -Token $deployLease.token -Targets $deployTargets
     }
 }

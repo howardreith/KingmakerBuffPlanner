@@ -854,9 +854,15 @@ function Test-KbpRecordTime($Value) {
 function Read-KbpReservationRecord($Convention) {
     $path = [string]$Convention.RecordPath
     if (-not (Test-Path -LiteralPath $path)) { return $null }
+    $bytes = $null
+    try { $bytes = [IO.File]::ReadAllBytes($path) } catch { }
+    return ConvertFrom-KbpReservationBytes $bytes $path
+}
+
+function ConvertFrom-KbpReservationBytes([byte[]]$Bytes, [string]$Path) {
     $record = $null
     try {
-        $bytes = [IO.File]::ReadAllBytes($path)
+        $bytes = $Bytes
         $offset = if ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) { 3 } else { 0 }
         $text = [Text.UTF8Encoding]::new($false, $true).GetString($bytes, $offset, $bytes.Length - $offset)
         if (Test-KbpStrictJsonObject $text) { $record = $text | ConvertFrom-Json }
@@ -879,7 +885,7 @@ function Read-KbpReservationRecord($Convention) {
             $record.stateRoot -is [string] -and -not [string]::IsNullOrEmpty([string]$record.stateRoot)
     }
     if (-not $valid) {
-        throw "The Kingmaker native-test reservation record is unreadable, malformed or of an unknown protocol; it is left for the owner: $path"
+        throw "The Kingmaker native-test reservation record is unreadable, malformed or of an unknown protocol; it is left for the owner: $Path"
     }
     return $record
 }
@@ -1060,15 +1066,38 @@ function Get-KbpConfiguredGamePath {
     return [IO.Path]::GetFullPath($path).TrimEnd('\')
 }
 
+if (-not ('KbpFileDisposition' -as [type])) {
+    Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+public static class KbpFileDisposition {
+  [StructLayout(LayoutKind.Sequential)] struct FileDispositionInfo { [MarshalAs(UnmanagedType.U1)] public bool DeleteFile; }
+  [DllImport("kernel32.dll", SetLastError = true)]
+  static extern bool SetFileInformationByHandle(SafeFileHandle handle, int infoClass, ref FileDispositionInfo info, uint size);
+  // Deletes the file this open handle refers to (FileDispositionInfo), never a pathname.
+  public static void MarkForDeletion(SafeFileHandle handle) {
+    FileDispositionInfo info = new FileDispositionInfo { DeleteFile = true };
+    if (!SetFileInformationByHandle(handle, 4, ref info, (uint)Marshal.SizeOf(typeof(FileDispositionInfo))))
+      throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+  }
+}
+'@
+}
+
 # The owner's exceptional retirement of a reservation record they inspected
-# (scripts\Clear-KbpNativeReservation.ps1): under the reservation mutex, with
-# the record opened exclusively, it is removed only while its bytes still
-# have exactly the SHA-256 the owner names; any other record is kept.
+# (scripts\Clear-KbpNativeReservation.ps1): under the reservation mutex, the
+# record is opened without any sharing, its bytes are read and hashed from
+# that handle, and the same handle is deleted, only while the bytes have
+# exactly the SHA-256 the owner names and the record is either unreadable
+# (ambiguous) or this lab's own whose writer has conclusively exited (PID and
+# start instant). A peer's or a live writer's record is kept.
 function Remove-KbpReservationRecordIfUnchanged($Convention, [string]$ExpectedSha256) {
     Invoke-KbpUnderReservationMutex $Convention {
         $path = [string]$Convention.RecordPath
         if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "No Kingmaker native-test reservation record exists: $path" }
-        $stream = [IO.File]::Open($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Delete)
+        $rights = [Security.AccessControl.FileSystemRights]::Read -bor [Security.AccessControl.FileSystemRights]::Delete
+        $stream = New-Object IO.FileStream($path, [IO.FileMode]::Open, $rights, [IO.FileShare]::None, 4096, [IO.FileOptions]::None)
         try {
             $buffer = New-Object byte[] $stream.Length
             $read = 0
@@ -1077,12 +1106,23 @@ function Remove-KbpReservationRecordIfUnchanged($Convention, [string]$ExpectedSh
                 if ($chunk -le 0) { break }
                 $read += $chunk
             }
+            if ($read -ne $buffer.Length) { throw "The Kingmaker native-test reservation record could not be read whole; it is kept: $path" }
             $sha = [Security.Cryptography.SHA256]::Create()
-            try { $actual = -join ($sha.ComputeHash($buffer, 0, $read) | ForEach-Object { $_.ToString('x2') }) } finally { $sha.Dispose() }
+            try { $actual = -join ($sha.ComputeHash($buffer) | ForEach-Object { $_.ToString('x2') }) } finally { $sha.Dispose() }
             if ($actual -cne $ExpectedSha256.ToLowerInvariant()) {
                 throw "The Kingmaker native-test reservation record is not the one inspected (now SHA-256 $actual); it is kept: $path"
             }
-            [IO.File]::Delete($path)
+            $record = $null
+            try { $record = ConvertFrom-KbpReservationBytes $buffer $path } catch { $record = $null }
+            if ($null -ne $record) {
+                if ([string]$record.lab -cne $script:KbpReservationLab) {
+                    throw "The reservation record names $($record.lab) run $($record.runId); it is kept and resolved in that lab: $path"
+                }
+                if (Test-KbpWriterAlive $record) {
+                    throw "The reservation record's writer (process $($record.holderProcessId)) is running or not conclusively exited; it is kept: $path"
+                }
+            }
+            [KbpFileDisposition]::MarkForDeletion($stream.SafeFileHandle)
         }
         finally { $stream.Dispose() }
         if (Test-Path -LiteralPath $path) { throw "The Kingmaker native-test reservation record could not be removed: $path" }
@@ -1113,19 +1153,59 @@ function Get-KbpStateReservationToken($State) {
     return [string]$State.reservationToken
 }
 
-# Retires a runtime run's reservation and journals the completed retirement
-# (the only proof that makes a later recovery of a released run idempotent).
-function Complete-KbpRunReservation([string]$StateRoot, [string]$RunId, [string]$Token, [string[]]$Targets = @()) {
-    $statePath = Join-Path $StateRoot ('transactions\' + $RunId + '\transaction.json')
-    $directory = Split-Path -Parent $statePath
+# Retires a run's reservation with recoverable progress: the journal that
+# names the token (the runtime transaction unless -JournalPath names a
+# fixture journal) first records the retirement as pending, the record is
+# removed (verified), and the completed retirement is journaled last
+# (reservationReleasedAtUtc). A failure before the removal keeps the
+# reservation; a failure to journal the completed removal is reported apart
+# ($script:KbpRetirementJournalFailure) and repaired by the next recovery
+# (Repair-KbpRetirementJournal).
+function Complete-KbpRunReservation([string]$StateRoot, [string]$RunId, [string]$Token, [string[]]$Targets = @(), [string]$JournalPath) {
+    if ([string]::IsNullOrEmpty($JournalPath)) { $JournalPath = Join-Path $StateRoot ('transactions\' + $RunId + '\transaction.json') }
+    $directory = Split-Path -Parent $JournalPath
+    $bound = $false
+    if (Test-Path -LiteralPath $JournalPath -PathType Leaf) {
+        $journal = Read-KbpJson $JournalPath
+        if ((Get-KbpStateReservationToken $journal) -ceq $Token) {
+            $journal | Add-Member -NotePropertyName reservationRetiringToken -NotePropertyValue $Token -Force
+            Write-KbpJsonAtomic $JournalPath $journal
+            $bound = $true
+        }
+    }
     Exit-KbpNativeReservation -RunId $RunId -Token $Token -StateRoot $StateRoot -Targets $Targets `
         -IncidentDirectory $(if (Test-Path -LiteralPath $directory) { $directory } else { $null })
-    if (Test-Path -LiteralPath $statePath -PathType Leaf) {
-        $state = Read-KbpJson $statePath
-        if ((Get-KbpStateReservationToken $state) -ceq $Token) {
-            $state | Add-Member -NotePropertyName reservationReleasedAtUtc -NotePropertyValue ([DateTime]::UtcNow.ToString('o')) -Force
-            Write-KbpJsonAtomic $statePath $state
+    if ($bound) {
+        try {
+            $journal = Read-KbpJson $JournalPath
+            $journal | Add-Member -NotePropertyName reservationReleasedAtUtc -NotePropertyValue ([DateTime]::UtcNow.ToString('o')) -Force
+            [void]$journal.PSObject.Properties.Remove('reservationRetiringToken')
+            Write-KbpJsonAtomic $JournalPath $journal
         }
+        catch {
+            $script:KbpRetirementJournalFailure = "Run $RunId's reservation was retired, but the retirement could not be journaled ($($_.Exception.Message)); the next recovery journals it."
+            Write-Warning $script:KbpRetirementJournalFailure
+        }
+    }
+}
+
+# A retirement journaled as pending whose record is gone (or is now another
+# reservation) was completed: the completion is journaled; a successor's
+# record is left alone. A record that is still this run's means the removal
+# never happened (nothing is written).
+function Repair-KbpRetirementJournal([string]$JournalPath, [string]$StateRoot, [string]$RunId, [string[]]$Targets = @()) {
+    if (-not (Test-Path -LiteralPath $JournalPath -PathType Leaf)) { return }
+    $journal = Read-KbpJson $JournalPath
+    if ($null -eq $journal.PSObject.Properties['reservationRetiringToken'] -or $null -ne $journal.PSObject.Properties['reservationReleasedAtUtc']) { return }
+    $retiring = [string]$journal.reservationRetiringToken
+    if ($retiring -cne (Get-KbpStateReservationToken $journal)) { throw "Run $RunId's journal records an inconsistent pending retirement; recovery admits nothing." }
+    $leaseConvention = Get-KbpRunReservationConvention $StateRoot $RunId $Targets (Split-Path -Parent $JournalPath)
+    Invoke-KbpUnderReservationMutex $leaseConvention {
+        $current = Read-KbpReservationRecord $leaseConvention
+        if (Test-KbpRecordBinding $current $RunId $retiring $StateRoot) { return }
+        $journal | Add-Member -NotePropertyName reservationReleasedAtUtc -NotePropertyValue ([DateTime]::UtcNow.ToString('o')) -Force
+        [void]$journal.PSObject.Properties.Remove('reservationRetiringToken')
+        Write-KbpJsonAtomic $JournalPath $journal
     }
 }
 
@@ -1151,19 +1231,23 @@ function Get-KbpViolationAcknowledgement([string]$StateRoot, [string]$RunId) {
 }
 
 # The reasons a run is not settled (empty when it is), returned as one array
-# (callers use it as it is, never wrapped in @()):
+# (callers use it as it is, never wrapped in @()). The single settlement rule
+# every release decision uses:
 # - $Provenance (the entry's record of what this invocation created): an
-#   invocation that created nothing leaves nothing of its own (a pre-existing
-#   path of the same run is not its residue);
-# - its own lock; any run-owned staging or backup path left by an entry that
-#   never journaled; a transaction not Restored and verified;
-# - a journal without its obligations (a legacy or interrupted run: never
-#   settled by a tool), and each journaled obligation (or run-bound sidecar
-#   beside the journal) without its typed evidence: the protected-save comparison made with no blocking change, or
-#   a blocking change acknowledged and resolved (Restore-Local.ps1 records the
-#   resolution); the game registry restored; the physical display verified;
-#   the Heroism preparation Prepared or RolledBack.
-function Get-KbpRunUnsettledReasons([string]$StateRoot, [string]$RunId, [string]$StagingRoot, [string]$BackupRoot, $Provenance) {
+#   invocation that created nothing leaves nothing of its own;
+# - its own lock; any run-owned path left by an entry that never journaled;
+#   a transaction not Restored and verified;
+# - the obligation map journaled with the first state, reconciled with the
+#   actual run-bound receipts: every declared obligation is a known kind at
+#   its own location (a transaction sidecar beside the journal; the Heroism
+#   preparation in the run's evidence folder), and every receipt present
+#   there is declared - a missing, partial or contradictory map is
+#   unsettled (a legacy or interrupted run is never settled by a tool);
+# - each obligation's typed, run-bound evidence: the protected-save
+#   comparison clean, or a blocking change acknowledged and resolved
+#   (Resolve-KbpProtectedSaveViolation); the game registry restored; the
+#   physical display verified; the Heroism preparation settled.
+function Get-KbpRunUnsettledReasons([string]$StateRoot, [string]$RunId, [string]$StagingRoot, [string]$BackupRoot, $Provenance, [string]$EvidenceRoot) {
     $reasons = New-Object System.Collections.Generic.List[string]
     if ($null -ne $Provenance -and -not (Test-KbpTrue $Provenance.created)) { return ,$reasons.ToArray() }
     $lockPath = Join-Path $StateRoot 'deployment.lock'
@@ -1191,13 +1275,26 @@ function Get-KbpRunUnsettledReasons([string]$StateRoot, [string]$RunId, [string]
         $reasons.Add('its restoration obligations were never journaled (a legacy or interrupted run; the owner resolves it)')
         return ,$reasons.ToArray()
     }
-    # The journaled obligations, and every run-bound sidecar present beside
-    # the journal whether or not it is listed there.
+    $locations = [ordered]@{
+        protectedSaves = Join-Path $directory 'protected-saves-before.json'
+        displayRegistry = Join-Path $directory 'display-registry.json'
+        displayPhysical = Join-Path $directory 'display-physical.json'
+        heroismPreparation = $(if ($EvidenceRoot) { Join-Path $EvidenceRoot ($RunId + '\heroism-preparation-transaction.json') } else { $null }) }
     $obligations = [ordered]@{}
-    foreach ($property in $state.obligations.PSObject.Properties) { $obligations[$property.Name] = [string]$property.Value }
-    foreach ($conventional in @(@('protectedSaves', 'protected-saves-before.json'), @('displayRegistry', 'display-registry.json'), @('displayPhysical', 'display-physical.json'))) {
-        $sidecarPath = Join-Path $directory $conventional[1]
-        if (-not $obligations.Contains($conventional[0]) -and (Test-Path -LiteralPath $sidecarPath -PathType Leaf)) { $obligations[$conventional[0]] = $sidecarPath }
+    foreach ($property in $state.obligations.PSObject.Properties) {
+        $name = $property.Name
+        $declared = if ($property.Value -is [string] -and -not [string]::IsNullOrWhiteSpace([string]$property.Value)) { [IO.Path]::GetFullPath([string]$property.Value) } else { $null }
+        $expected = if ($locations.Contains($name)) { $locations[$name] } else { $null }
+        $located = $null -ne $declared -and $(if ($null -ne $expected) { $declared -ieq [IO.Path]::GetFullPath($expected) }
+            elseif ($name -ceq 'heroismPreparation') { (Split-Path -Leaf $declared) -ceq 'heroism-preparation-transaction.json' -and (Split-Path -Leaf (Split-Path -Parent $declared)) -ceq $RunId }
+            else { $false })
+        if (-not $located) { $reasons.Add("its obligation $name is unknown or names another location ($($property.Value))") }
+        else { $obligations[$name] = $declared }
+    }
+    foreach ($name in @($locations.Keys)) {
+        if ($null -ne $locations[$name] -and -not $obligations.Contains($name) -and (Test-Path -LiteralPath $locations[$name])) {
+            $reasons.Add("its $name receipt exists but is not a journaled obligation")
+        }
     }
     $read = { param([string]$Path) if ($Path -and (Test-Path -LiteralPath $Path -PathType Leaf)) { try { Read-KbpJson $Path } catch { $null } } else { $null } }
     $boundTo = { param($Record) $null -ne $Record -and $null -ne $Record.PSObject.Properties['runId'] -and [string]$Record.runId -ceq $RunId }
@@ -1234,8 +1331,8 @@ function Get-KbpRunUnsettledReasons([string]$StateRoot, [string]$RunId, [string]
     return ,$reasons.ToArray()
 }
 
-function Test-KbpRunSettled([string]$StateRoot, [string]$RunId, [string]$StagingRoot, [string]$BackupRoot, $Provenance) {
-    $reasons = Get-KbpRunUnsettledReasons $StateRoot $RunId $StagingRoot $BackupRoot $Provenance
+function Test-KbpRunSettled([string]$StateRoot, [string]$RunId, [string]$StagingRoot, [string]$BackupRoot, $Provenance, [string]$EvidenceRoot) {
+    $reasons = Get-KbpRunUnsettledReasons $StateRoot $RunId $StagingRoot $BackupRoot $Provenance $EvidenceRoot
     return $reasons.Count -eq 0
 }
 
@@ -1443,7 +1540,10 @@ function Enter-KbpRuntimeTransaction {
     # per-run mutex) cannot interleave with this entry.
     $runMutex = [Threading.Mutex]::new($false, ('Global\KbpRestore-' + $RunId.ToLowerInvariant()))
     $runMutexHeld = $false
-    $retireOwnedLease = $false
+    # What this entry created; every early exit settles from it, after the
+    # local mutex (below).
+    $entryProvenance = if ($null -ne $Provenance) { $Provenance } else { @{ created = $false } }
+    $entrySucceeded = $false
     try {
     try { $runMutexHeld = $runMutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $runMutexHeld = $true }
     $lockTaken = $false
@@ -1477,7 +1577,7 @@ function Enter-KbpRuntimeTransaction {
         if (Test-Path -LiteralPath $path) { throw "Run-owned path already exists: $path" }
     }
     $lockTaken = $true
-    if ($null -ne $Provenance) { $Provenance.created = $true }
+    $entryProvenance.created = $true
     New-KbpOwnedLock $lockPath $RunId $token
     $fixtureLock = Get-KbpDefaultFixtureLockPath $StateRoot
     if ($PSBoundParameters.ContainsKey('KnownKingmakerProcessIds')) {
@@ -1489,15 +1589,9 @@ function Enter-KbpRuntimeTransaction {
     }
     }
     catch {
-        # Refused before any shared change: an own reservation is released,
-        # unless this entry's own lock remains (then it stays for the owner).
-        $admissionFailure = $_
-        $lockRemains = $false
-        if ($lockTaken -and (Test-Path -LiteralPath $lockPath)) {
-            try { $lockRemains = [string](Read-KbpJson $lockPath).token -ceq $token } catch { $lockRemains = $true }
-        }
-        if ($ownsLease -and -not $lockRemains) { Exit-KbpNativeReservation -RunId $RunId -Token $entryToken -StateRoot $StateRoot -Targets $leaseTargets }
-        throw $admissionFailure
+        # Refused before any shared change: an own reservation is settled
+        # after the local mutex (below); this entry's own lock keeps it.
+        throw
     }
     $statePath = Join-Path $transactionRoot 'transaction.json'
     try {
@@ -1584,10 +1678,6 @@ function Enter-KbpRuntimeTransaction {
             }
             $lockFailure = $null
             try { Remove-KbpOwnedLock $lockPath $RunId $token } catch { $lockFailure = $_.Exception.Message }
-            # Nothing shared was changed: an own reservation goes last, once nothing of the run remains.
-            if ($ownsLease -and $cleanupFailures.Count -eq 0 -and -not $lockFailure) {
-                Exit-KbpNativeReservation -RunId $RunId -Token $entryToken -StateRoot $StateRoot -Targets $leaseTargets
-            }
             if ($cleanupFailures.Count -gt 0 -or $lockFailure) {
                 throw ("Runtime entry failed before its state existed (" + $preStateFailure.Exception.Message + ")" +
                     $(if ($lockFailure) { "; its lock could not be released: $lockFailure" } else { '; its lock was released' }) +
@@ -1598,10 +1688,12 @@ function Enter-KbpRuntimeTransaction {
     }
     $leaseCheck = { Assert-KbpNativeReservation -RunId $RunId -Token $entryToken -StateRoot $StateRoot -Targets $leaseTargets `
         -IncidentDirectory $transactionRoot -Progress "entry $($state.status)" }
+    $baselineStepStarted = $false
     try {
         if ($null -ne $BeforeStaging) {
             # The caller's baselines, under this run's lock and before staging.
             & $leaseCheck
+            $baselineStepStarted = $true
             & $BeforeStaging $transactionRoot | Out-Null
         }
         $mod = Expand-KbpPackageToStaging -PackagePath $ownedPackage -StagingRunRoot $stagingRunRoot
@@ -1651,10 +1743,17 @@ function Enter-KbpRuntimeTransaction {
         $state.status = 'Active'
         $state.activatedAtUtc = [DateTime]::UtcNow.ToString('o')
         Write-KbpJsonAtomic $statePath $state
+        $entrySucceeded = $true
         return $statePath
     }
     catch {
         $entryFailure = $_
+        if ($baselineStepStarted) {
+            # The caller's baselines may be durable: this run keeps its lock
+            # (and its reservation) so that every incurred obligation is
+            # settled under it, by the caller's cleanup or Restore-Local.ps1.
+            throw $entryFailure
+        }
         try {
             # Final review C8: the process ids are passed on only when the
             # caller gave them; passing an unbound (null) list would switch
@@ -1668,16 +1767,17 @@ function Enter-KbpRuntimeTransaction {
         catch {
             throw "Runtime entry failed and restoration also failed. Entry: $($entryFailure.Exception.Message) Restore: $($_.Exception.Message)"
         }
-        # The rollback verified the run's restoration: an own reservation goes
-        # last, after the local mutex (below).
-        $retireOwnedLease = $ownsLease
         throw $entryFailure
     }
     }
     finally {
         if ($runMutexHeld) { $runMutex.ReleaseMutex() }
         $runMutex.Dispose()
-        if ($retireOwnedLease -and (Test-KbpRunSettled $StateRoot $RunId $StagingRoot $BackupRoot)) {
+        # An own reservation of an entry that did not activate goes last,
+        # after the local mutex, and only when nothing of the run remains
+        # (refused before creating anything, cleaned up, or rolled back and
+        # verified); otherwise it stays for the owner.
+        if ($ownsLease -and -not $entrySucceeded -and (Test-KbpRunSettled $StateRoot $RunId $StagingRoot $BackupRoot $entryProvenance)) {
             Complete-KbpRunReservation -StateRoot $StateRoot -RunId $RunId -Token $entryToken -Targets $leaseTargets
         }
     }

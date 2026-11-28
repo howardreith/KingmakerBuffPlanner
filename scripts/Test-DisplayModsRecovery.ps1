@@ -87,6 +87,12 @@ try {
         $physicalHash = Get-KbpSha256 $physical
         $now = [DateTime]::UtcNow.ToString('o')
         Write-KbpJsonAtomic $reg @{schemaVersion=1; runId=$id; keyPath='HKCU:\fixture'; values=@{}; restored=$true; savedAtUtc=$now; restoredAtUtc=$now}
+        # The launcher's chronology: both baselines are taken under the lock
+        # before staging, so the activation follows them.
+        Start-Sleep -Milliseconds 20
+        $activatedState = Read-KbpJson $statePath; $activatedState.activatedAtUtc = [DateTime]::UtcNow.ToString('o'); Write-KbpJsonAtomic $statePath $activatedState
+        Start-Sleep -Milliseconds 20
+        $now = [DateTime]::UtcNow.ToString('o')
         Write-KbpJsonAtomic $base @{runId=$id; scenario='live-workspace-native-ui'; fixtureFamily='Automation'; workingFileName='working'
             saveRoot=$saveRoot; files=@(); compared=$true; blocking=@(); comparedAtUtc=$now}
         Write-KbpJsonAtomic (Join-Path $ev 'protected-saves.json') @{runId=$id; fixtureFamily='Automation'; violations=@(); blocking=@()}

@@ -100,13 +100,21 @@ $transactionPath = Join-Path $runRoot 'transaction.json'
 $teardownPath = Join-Path $runRoot 'teardown.json'
 $fixtureLease = $null
 $leaseAdopted = $false
+# This invocation's own fixture lock (taken, and later removed by it),
+# its first save-folder change, its verified success, and a settled end
+# (its lock removed after a verified rollback, teardown or recovery) are
+# tracked apart; retirement follows the actual results.
+$fixtureLockTaken = $false
 $fixtureMutated = $false
 $fixtureVerified = $false
+$fixtureSettled = $false
 $fixtureTargets = if ($Recover -or $Teardown) { @($StateRoot, $SaveRoot) } else { @($StateRoot, $SaveRoot, $ArchiveRoot) }
 if (-not [bool]$WhatIfPreference) {
     $recoverToken = $null
     foreach ($journalPath in @($(if ($Recover) { $teardownPath; $transactionPath }))) {
         if ($null -ne $recoverToken -or -not (Test-Path -LiteralPath $journalPath -PathType Leaf)) { continue }
+        # A retirement journaled as pending whose record is gone was completed.
+        Repair-KbpRetirementJournal $journalPath $StateRoot $RunId $fixtureTargets
         $recoverJournal = Read-KbpJson $journalPath
         $hasToken = $null -ne $recoverJournal.PSObject.Properties['reservationToken'] -and $null -ne $recoverJournal.reservationToken
         $released = $null -ne $recoverJournal.PSObject.Properties['reservationReleasedAtUtc']
@@ -160,8 +168,23 @@ function ConvertTo-KbpOrderedRecord($Record) {
 # The protected saves compared with the inventory a journal recorded (the
 # fixture pair excluded); the result is journaled either way: a verification
 # time, or the drift (which refuses, keeping the lock and reservation).
+function Get-KbpInventoryDigest($Inventory) {
+    $map = ConvertTo-KbpOrderedRecord $Inventory
+    $text = (@($map.Keys | Sort-Object { [string]$_ } | ForEach-Object { [string]$_ + '=' + [string]$map[$_] }) -join "`n")
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { return -join ($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($text)) | ForEach-Object { $_.ToString('x2') }) } finally { $sha.Dispose() }
+}
+# Whether a journal's inventory verification is bound to its own inventory.
+function Test-KbpInventoryVerified([System.Collections.IDictionary]$Journal) {
+    return $Journal.Contains('protectedInventory') -and $null -ne $Journal['protectedInventory'] -and $Journal.Contains('inventoryVerifiedSha256') -and
+        [string]$Journal['inventoryVerifiedSha256'] -ceq (Get-KbpInventoryDigest $Journal['protectedInventory'])
+}
+# The protected saves compared with the inventory a journal recorded (the
+# fixture pair excluded), every time it is called (a journal without its
+# inventory refuses). A match is journaled bound to that inventory's digest
+# (an earlier verification time is kept); drift is journaled and refuses,
+# keeping the lock and reservation.
 function Confirm-KbpJournaledInventory([System.Collections.IDictionary]$Journal, [string]$JournalPath, [string[]]$ExcludeNames) {
-    if ($Journal.Contains('inventoryVerifiedAtUtc') -and $null -ne $Journal['inventoryVerifiedAtUtc']) { return }
     if (-not $Journal.Contains('protectedInventory') -or $null -eq $Journal['protectedInventory']) {
         throw "Run $RunId journaled no protected-save inventory; its lock and reservation stay for the owner."
     }
@@ -172,7 +195,8 @@ function Confirm-KbpJournaledInventory([System.Collections.IDictionary]$Journal,
         Write-KbpJsonAtomic $JournalPath $Journal
         throw "Protected saves differ from the journaled inventory ($($changes -join ', ')); the lock and reservation stay for the owner."
     }
-    $Journal['inventoryVerifiedAtUtc'] = [DateTime]::UtcNow.ToString('o')
+    if (-not $Journal.Contains('inventoryVerifiedAtUtc') -or $null -eq $Journal['inventoryVerifiedAtUtc']) { $Journal['inventoryVerifiedAtUtc'] = [DateTime]::UtcNow.ToString('o') }
+    $Journal['inventoryVerifiedSha256'] = Get-KbpInventoryDigest $before
     Write-KbpJsonAtomic $JournalPath $Journal
 }
 try {
@@ -459,34 +483,56 @@ function Invoke-KbpOwnedRollback {
     Write-KbpJsonAtomic $transactionPath $Transaction
 }
 
-# Deletes what remains of the teardown's journaled pair (each file proven
-# the run's own first, the ownership checked afresh before each deletion,
-# and its absence verified and journaled), then verifies the protected saves
-# against the inventory journaled under the lock, journals Completed and
-# removes the teardown's own lock.
-function Complete-KbpTeardown([System.Collections.IDictionary]$Journal) {
-    $names = @([string]$Journal['baselineFileName'], [string]$Journal['workingFileName'])
-    foreach ($fixture in @(
-            @{ Name = [string]$Journal['baselineFileName']; Role = 'BASELINE'; Hash = [string]$Journal['baselineSha256'] },
-            @{ Name = [string]$Journal['workingFileName']; Role = 'WORKING'; Hash = $null })) {
-        $path = Join-Path $SaveRoot $fixture.Name
-        if (Test-Path -LiteralPath $path) {
-            Assert-KbpOwnedArtifactPath -Path $path -Role $fixture.Role -GameId ([string]$Journal['gameId'])
-            if ($null -ne $fixture.Hash -and (Get-KbpSha256 $path) -cne $fixture.Hash) { throw "Sealed baseline hash drifted: $path" }
-            Assert-KbpFixtureLease "teardown; before deleting $($fixture.Name)"
-            [IO.File]::Delete($path)
-        }
-        if (Test-Path -LiteralPath $path) { throw "Teardown could not delete $path; its lock and reservation stay for the owner." }
-        if (@($Journal['deleted']) -cnotcontains $fixture.Name) {
-            $Journal['deleted'] = @(@($Journal['deleted']) + $fixture.Name)
-            Write-KbpJsonAtomic $teardownPath $Journal
-        }
-        if ($fixture.Role -ceq 'BASELINE') { Invoke-KbpTestPause 'teardown-between-deletions' }
+# Finishes the teardown its journal names, from the journaled save root and
+# full pair paths only (the caller's save root must be that root): each
+# remaining file is proven the run's own, ownership is checked afresh before
+# its deletion, and its absence is verified and journaled; a journaled
+# deletion whose file is back is an incident that keeps both guards. Both
+# destinations are checked absent again immediately before completion, then
+# the inventory journaled under the lock is verified. A completed teardown
+# (-VerifyOnly) deletes nothing and only verifies. The teardown's own lock
+# goes last.
+function Complete-KbpTeardown([System.Collections.IDictionary]$Journal, [switch]$VerifyOnly) {
+    $root = [IO.Path]::GetFullPath($SaveRoot).TrimEnd('\')
+    if ([string]$Journal['saveRoot'] -ine $root) {
+        throw "The teardown journal of run $RunId names save root $($Journal['saveRoot']), not $root; nothing was changed."
     }
-    Confirm-KbpJournaledInventory $Journal $teardownPath $names
-    $Journal['status'] = 'Completed'
-    $Journal['completedAtUtc'] = [DateTime]::UtcNow.ToString('o')
-    Write-KbpJsonAtomic $teardownPath $Journal
+    $pair = @(
+        @{ Path = [string]$Journal['baselinePath']; Role = 'BASELINE'; Hash = [string]$Journal['baselineSha256'] },
+        @{ Path = [string]$Journal['workingPath']; Role = 'WORKING'; Hash = $null })
+    foreach ($fixture in $pair) {
+        if ((Split-Path -Parent $fixture.Path) -ine $root) { throw "The teardown journal of run $RunId names a file outside its save root: $($fixture.Path)" }
+    }
+    $reappeared = {
+        param([string]$Path)
+        $Journal['reappeared'] = $Path
+        Write-KbpJsonAtomic $teardownPath $Journal
+        throw "A fixture file the teardown of run $RunId deleted is back: $Path; the lock and reservation stay for the owner."
+    }
+    if (-not $VerifyOnly) {
+        foreach ($fixture in $pair) {
+            if (Test-Path -LiteralPath $fixture.Path) {
+                if (@($Journal['deleted']) -ccontains $fixture.Path) { & $reappeared $fixture.Path }
+                Assert-KbpOwnedArtifactPath -Path $fixture.Path -Role $fixture.Role -GameId ([string]$Journal['gameId'])
+                if ($null -ne $fixture.Hash -and (Get-KbpSha256 $fixture.Path) -cne $fixture.Hash) { throw "Sealed baseline hash drifted: $($fixture.Path)" }
+                Assert-KbpFixtureLease "teardown; before deleting $($fixture.Path)"
+                [IO.File]::Delete($fixture.Path)
+            }
+            if (Test-Path -LiteralPath $fixture.Path) { throw "Teardown could not delete $($fixture.Path); its lock and reservation stay for the owner." }
+            if (@($Journal['deleted']) -cnotcontains $fixture.Path) {
+                $Journal['deleted'] = @(@($Journal['deleted']) + $fixture.Path)
+                Write-KbpJsonAtomic $teardownPath $Journal
+            }
+            if ($fixture.Role -ceq 'BASELINE') { Invoke-KbpTestPause 'teardown-between-deletions' }
+        }
+    }
+    foreach ($fixture in $pair) { if (Test-Path -LiteralPath $fixture.Path) { & $reappeared $fixture.Path } }
+    Confirm-KbpJournaledInventory $Journal $teardownPath @((Split-Path -Leaf $pair[0].Path), (Split-Path -Leaf $pair[1].Path))
+    if (-not $VerifyOnly) {
+        $Journal['status'] = 'Completed'
+        $Journal['completedAtUtc'] = [DateTime]::UtcNow.ToString('o')
+        Write-KbpJsonAtomic $teardownPath $Journal
+    }
     if (Test-Path -LiteralPath $lockPath) {
         Assert-KbpFixtureLease 'teardown; before removing its lock'
         Remove-KbpOwnedLock $lockPath $RunId ([string]$Journal['token'])
@@ -503,7 +549,7 @@ if ($Recover) {
         $teardownJournal = ConvertTo-KbpOrderedRecord (Read-KbpJson $teardownPath)
         if ([string]$teardownJournal['runId'] -cne $RunId) { throw "Teardown journal belongs to $($teardownJournal['runId']), not $RunId." }
         if ($teardownJournal.Contains('reservationReleasedAtUtc')) { throw "The teardown of run $RunId is finished and its reservation retired; nothing to recover." }
-        if ($teardownJournal.Contains('protectedSaveDrift')) { throw "The teardown of run $RunId observed protected-save changes; its lock and reservation stay for the owner." }
+        if ($teardownJournal.Contains('protectedSaveDrift') -or $teardownJournal.Contains('reappeared')) { throw "The teardown of run $RunId observed protected-save changes or a deleted file back; its lock and reservation stay for the owner." }
         if (Test-Path -LiteralPath $lockPath) {
             $lock = Read-KbpJson $lockPath
             if ([string](Get-KbpRecordField $lock 'runId') -cne $RunId -or [string](Get-KbpRecordField $lock 'token') -cne [string]$teardownJournal['token']) {
@@ -517,9 +563,11 @@ if ($Recover) {
             Write-Host 'Recovery WhatIf PASS: no save, lock, or state changed.'
             return
         }
-        $fixtureMutated = $true
-        Complete-KbpTeardown $teardownJournal
+        $completed = [string]$teardownJournal['status'] -ceq 'Completed'
+        if (-not $completed) { $fixtureMutated = $true }
+        Complete-KbpTeardown $teardownJournal -VerifyOnly:$completed
         $fixtureVerified = $true
+        $fixtureSettled = $true
         Write-Host "Recovery PASS: the teardown of $RunId is complete and verified; lock released."
         return
     }
@@ -536,6 +584,7 @@ if ($Recover) {
             # Retired only with the run's protected saves verified against its journaled inventory.
             Confirm-KbpJournaledInventory (ConvertTo-KbpOrderedRecord $existing) $transactionPath @([string]$existing.baselineName, [string]$existing.workingName)
             $fixtureVerified = $true
+            $fixtureSettled = $true
             Write-Host "Recovery PASS: finished run $RunId; its reservation is retired."
             return
         }
@@ -553,6 +602,18 @@ if ($Recover) {
         Write-Host "Recovery WhatIf PASS: would roll back run $RunId; no artifact, record, or lock changed."
         return
     }
+    if ($null -eq (Get-KbpRecordField $existing 'protectedInventory')) {
+        throw "Run $RunId journaled no protected-save inventory; its lock is kept for the owner."
+    }
+    if (-not $leaseAdopted -and $null -ne $fixtureLease) {
+        # A fresh reservation for a journal that names none (or a retired
+        # one) is bound to it in one atomic write before any rollback step:
+        # an interrupted recovery from here on keeps it for the next.
+        $existing | Add-Member -NotePropertyName reservationToken -NotePropertyValue ([string]$fixtureLease.token) -Force
+        [void]$existing.PSObject.Properties.Remove('reservationReleasedAtUtc')
+        Write-KbpJsonAtomic $transactionPath $existing
+        $leaseAdopted = $true
+    }
     if ([string]$existing.status -cne 'Completed') {
         Assert-KbpFixtureLease "recovery of $($existing.status); before rollback"
         $fixtureMutated = $true
@@ -564,6 +625,7 @@ if ($Recover) {
     Assert-KbpFixtureLease "recovery of $($existing.status); before lock removal"
     Remove-KbpOwnedLock $lockPath $existing.runId $existing.token
     $fixtureVerified = $true
+    $fixtureSettled = $true
     Write-Host "Recovery PASS: rolled back owned partial artifacts of $RunId; lock released."
     return
 }
@@ -623,6 +685,7 @@ if ($Teardown) {
         New-Item -ItemType Directory -Path $StateRoot -Force | Out-Null
         $teardownToken = [Guid]::NewGuid().ToString('N')
         New-KbpOwnedLock $lockPath $RunId $teardownToken
+        $fixtureLockTaken = $true
         $deleting = $false
         try {
             # Re-review (harness): rechecked while this lock is held (a
@@ -651,8 +714,9 @@ if ($Teardown) {
                 reservationToken = $(if ($null -ne $fixtureLease) { [string]$fixtureLease.token } else { $null })
                 manifestPath = [IO.Path]::GetFullPath($ManifestPath); manifestSha256 = (Get-KbpSha256 $ManifestPath)
                 gameId = [string]$manifest.gameId
-                baselineFileName = [string]$manifest.baseline.fileName; baselineSha256 = [string]$manifest.baseline.sha256
-                workingFileName = [string]$manifest.working.fileName
+                saveRoot = [IO.Path]::GetFullPath($SaveRoot).TrimEnd('\')
+                baselinePath = [IO.Path]::GetFullPath($baselinePath); baselineSha256 = [string]$manifest.baseline.sha256
+                workingPath = [IO.Path]::GetFullPath($workingPath)
                 protectedInventory = (Get-KbpProtectedSaveMap @([string]$manifest.baseline.fileName, [string]$manifest.working.fileName))
                 status = 'Deleting'; deleted = @(); createdAtUtc = [DateTime]::UtcNow.ToString('o')
             }
@@ -666,9 +730,10 @@ if ($Teardown) {
         finally {
             # A refusal before the journal releases the lock; an interrupted
             # deletion keeps it (and the journal) for -Recover.
-            if (-not $deleting) { Remove-KbpOwnedLock $lockPath $RunId $teardownToken }
+            if (-not $deleting) { Remove-KbpOwnedLock $lockPath $RunId $teardownToken; $fixtureSettled = $true }
         }
         $fixtureVerified = $true
+        $fixtureSettled = $true
         Write-Host "Fixture teardown PASS: removed exactly the manifest-owned pair (both verified absent); $(@($teardownJournal.protectedInventory.Keys).Count) other save(s) byte-identical."
     return
 }
@@ -755,6 +820,7 @@ New-Item -ItemType Directory -Path $StateRoot -Force | Out-Null
 $script:rollbackSucceeded = $false
 $script:failAfterJournal = $FailAfterJournal
 New-KbpOwnedLock $lockPath $RunId $token
+$fixtureLockTaken = $true
 $transaction = [ordered]@{
     schemaVersion = 1; runId = $RunId; token = $token
     reservationToken = $(if ($null -ne $fixtureLease) { [string]$fixtureLease.token } else { $null })
@@ -861,6 +927,7 @@ try {
     $transaction.status = 'Completed'
     $transaction.completedAtUtc = [DateTime]::UtcNow.ToString('o')
     $transaction.inventoryVerifiedAtUtc = $transaction.completedAtUtc
+    $transaction.inventoryVerifiedSha256 = Get-KbpInventoryDigest $protectedBefore
     Write-KbpJsonAtomic $transactionPath $transaction
     $script:rollbackSucceeded = $true
 }
@@ -903,11 +970,12 @@ finally {
     # mismatch or a failed removal keeps both guards and fails the run.
     # After a save-folder change, only with the protected saves verified.
     if (($script:rollbackSucceeded -or $transaction.status -ceq 'Completed') -and -not $transaction.Contains('protectedSaveDrift') -and
-        (-not $fixtureMutated -or ($transaction.Contains('inventoryVerifiedAtUtc') -and $null -ne $transaction.inventoryVerifiedAtUtc)) -and
+        (-not $fixtureMutated -or (Test-KbpInventoryVerified $transaction)) -and
         (Test-Path -LiteralPath $lockPath)) {
         # Test-only: hold here (a test replaces the lock meanwhile).
         Invoke-KbpTestPause 'bootstrap-lock-release'
         Remove-KbpOwnedLock $lockPath $RunId $token
+        $fixtureSettled = $true
     }
 }
 
@@ -922,21 +990,25 @@ finally {
     if ($null -ne $fixtureLease) {
         $ownLock = $false
         if (Test-Path -LiteralPath $lockPath) { try { $ownLock = [string](Read-KbpJson $lockPath).runId -ceq $RunId } catch { $ownLock = $true } }
-        # A fresh reservation refused before any save-folder change is released
-        # whatever lock exists (none is this invocation's). After a change, and
-        # always for an adopted one: only when verified and this run's fixture
-        # lock is gone.
-        $verifiedAndUnlocked = $fixtureVerified -and -not $ownLock
-        if ($verifiedAndUnlocked -or (-not $leaseAdopted -and -not $fixtureMutated)) {
-            Exit-KbpNativeReservation -RunId $RunId -Token $fixtureLease.token -StateRoot $StateRoot -Targets $fixtureTargets `
-                -IncidentDirectory $(if (Test-Path -LiteralPath $runRoot) { $runRoot } else { $null })
-            foreach ($journalPath in @($transactionPath, $teardownPath)) {
-                if (-not (Test-Path -LiteralPath $journalPath -PathType Leaf)) { continue }
-                $journalAfter = Read-KbpJson $journalPath
-                if ([string](Get-KbpRecordField $journalAfter 'reservationToken') -ceq [string]$fixtureLease.token) {
-                    $journalAfter | Add-Member -NotePropertyName reservationReleasedAtUtc -NotePropertyValue ([DateTime]::UtcNow.ToString('o')) -Force
-                    Write-KbpJsonAtomic $journalPath $journalAfter
-                }
+        # Released when this invocation settled what it held (its own lock
+        # removed after a verified rollback, teardown or recovery, with no
+        # lock of the run left), or - for a fresh reservation that took no
+        # fixture lock - when it stopped before any save-folder change. An
+        # adopted reservation, or a lock this invocation could not remove,
+        # keeps it for the owner.
+        $release = if ($leaseAdopted -or $fixtureLockTaken) { $fixtureSettled -and -not $ownLock } else { -not $fixtureMutated }
+        if ($release) {
+            $journalPath = $null
+            foreach ($candidate in @($teardownPath, $transactionPath)) {
+                if ($null -eq $journalPath -and (Test-Path -LiteralPath $candidate -PathType Leaf) -and
+                    [string](Get-KbpRecordField (Read-KbpJson $candidate) 'reservationToken') -ceq [string]$fixtureLease.token) { $journalPath = $candidate }
+            }
+            if ($null -ne $journalPath) {
+                Complete-KbpRunReservation -StateRoot $StateRoot -RunId $RunId -Token $fixtureLease.token -Targets $fixtureTargets -JournalPath $journalPath
+            }
+            else {
+                Exit-KbpNativeReservation -RunId $RunId -Token $fixtureLease.token -StateRoot $StateRoot -Targets $fixtureTargets `
+                    -IncidentDirectory $(if (Test-Path -LiteralPath $runRoot) { $runRoot } else { $null })
             }
         }
         else {

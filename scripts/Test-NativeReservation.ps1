@@ -229,7 +229,7 @@ function Get-DeadProcessId {
 
 function New-SeedSaves([string]$SaveRoot) {
     New-Item -ItemType Directory -Path $SaveRoot -Force | Out-Null
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
     foreach ($save in @(@{ File = 'Manual_400_PlayerCampaign.zks'; Name = 'PlayerCampaign' }, @{ File = 'Manual_401_KBP_AUTOMATION_SEED.zks'; Name = 'KBP_AUTOMATION_SEED' })) {
         $archive = [IO.Compression.ZipFile]::Open((Join-Path $SaveRoot $save.File), [IO.Compression.ZipArchiveMode]::Create, [Text.Encoding]::UTF8)
         try {
@@ -361,12 +361,17 @@ try {
             $own.Replace('0123456789abcdef0123456789abcdef', 'NOT-HEX'),
             $own.Replace('kingmaker-native-test-reservation/1', 'Kingmaker-Native-Test-Reservation/1'),
             $own.Replace('"lab":"KingmakerBuffPlanner"', '"lab":"KingmakerFlight","lab":"KingmakerBuffPlanner"'),
-            $own.Replace('"lab":"KingmakerBuffPlanner"', '"lab":"KingmakerFlight","lab":"KingmakerBuffPlanner"'),
+            $own.Replace('"lab":"KingmakerBuffPlanner"', '"lab":"KingmakerFlight","l' + [char]92 + 'u0061b":"KingmakerBuffPlanner"'),
             $own.Replace('"token":"0123456789abcdef0123456789abcdef"', '"token":"ffffffffffffffffffffffffffffffff","token":"0123456789abcdef0123456789abcdef"'),
             $own.Replace('"lab":"KingmakerBuffPlanner"', '"lab":"KingmakerBuffPlanner",''lab'':"KingmakerFlight"'),
             $own.Replace('"lab":"KingmakerBuffPlanner"', '"lab":"KingmakerBuffPlanner",lab:"KingmakerFlight"'),
             ($own.Substring(0, $own.Length - 1) + ',}'),
             $own.Replace('"purpose":"p"', '"purpose":"p" /* note */'))
+        # The escaped duplicate is a genuine JSON escape in the record bytes (lab), not the literal one again.
+        [IO.File]::WriteAllText($path, $bad[10])
+        $escapedBytes = [IO.File]::ReadAllBytes($path)
+        Assert-That ($bad[9] -cne $bad[10] -and [Text.Encoding]::ASCII.GetString($escapedBytes).Contains([string][char]92 + 'u0061b":') -and
+            $escapedBytes.Length -eq [Text.Encoding]::UTF8.GetBytes($bad[9]).Length + 5) 'the escaped-key fixture is not a genuine JSON escape'
         foreach ($text in $bad) {
             [IO.File]::WriteAllText($path, $text)
             $hash = Get-LeaseHash
@@ -707,6 +712,14 @@ try {
         $journal = Read-KbpJson $failJournal
         Assert-That ($outcome.What -ceq 'done' -and -not (Test-Path -LiteralPath (Get-LeasePath)) -and $null -ne $journal.PSObject.Properties['inventoryVerifiedAtUtc'] -and
             $null -ne $journal.PSObject.Properties['reservationReleasedAtUtc']) "the verified terminal recovery did not retire: $($outcome.Text)"
+        # A cached verification marker never stands in for the journaled inventory.
+        $journal.PSObject.Properties.Remove('reservationReleasedAtUtc'); $journal.PSObject.Properties.Remove('protectedInventory')
+        $journal.inventoryVerifiedAtUtc = 'cached'
+        Write-KbpJsonAtomic $failJournal $journal
+        Set-Lease 'KingmakerBuffPlanner' (Get-DeadProcessId) 'fail' $state ([string]$journal.reservationToken)
+        [void](Start-ScriptChild $case 'recover-cached' $fixtureScript @{ RunId = 'fail'; SaveRoot = $saveRoot; StateRoot = $state } @('Recover'))
+        $outcome = Wait-Signal $case 'recover-cached' @('done', 'refused')
+        Assert-That ($outcome.What -ceq 'refused' -and $outcome.Text -like '*journaled no protected-save inventory*' -and (Get-Lease).runId -ceq 'fail') "a cached marker retired a run without its inventory: $($outcome.Text)"
     }
     }
 
@@ -778,12 +791,26 @@ try {
         Assert-That (((Get-KbpRunUnsettledReasons $state 'r') -join ';') -like '*obligations were never journaled*') 'a journal without obligations (legacy or interrupted) counts as settled'
         Write-KbpJsonAtomic $path ([ordered]@{ status = 'Restored'; restorationVerified = $true; obligations = [ordered]@{} })
         Assert-That ((Get-KbpRunUnsettledReasons $state 'r').Count -eq 0) 'a proven standalone run with no obligations is unsettled'
+        # The Heroism preparation in the run's evidence folder is reconciled
+        # too: undeclared, or declared elsewhere, it is unsettled.
+        $evidenceRoot = Join-Path $case 'evidence-root'
+        New-Item -ItemType Directory -Path (Join-Path $evidenceRoot 'r') -Force | Out-Null
+        Write-KbpJsonAtomic (Join-Path $evidenceRoot 'r\heroism-preparation-transaction.json') ([ordered]@{ runId = 'r'; status = 'BackedUp'
+            workingPath = (Join-Path $case 'absent-working.zks'); originalSha256 = ('0' * 64) })
+        Assert-That (-not (Test-KbpRunSettled $state 'r' $null $null $null $evidenceRoot)) 'an undeclared, unfinished Heroism preparation was ignored'
+        Write-KbpJsonAtomic $path ([ordered]@{ status = 'Restored'; restorationVerified = $true
+            obligations = [ordered]@{ heroismPreparation = (Join-Path $case 'elsewhere\r\heroism-preparation-transaction.json') } })
+        Assert-That (((Get-KbpRunUnsettledReasons $state 'r' $null $null $null $evidenceRoot) -join ';') -like '*heroismPreparation is unknown or names another location*') 'a declared alternate location superseded the actual receipt'
+        Write-KbpJsonAtomic $path ([ordered]@{ status = 'Restored'; restorationVerified = $true; obligations = [ordered]@{ displayRegistry = '' } })
+        Assert-That (-not (Test-KbpRunSettled $state 'r')) 'an empty obligation value counted'
+        Remove-Item -LiteralPath $evidenceRoot -Recurse -Force
+        Write-KbpJsonAtomic $path ([ordered]@{ status = 'Restored'; restorationVerified = $true; obligations = [ordered]@{} })
         Write-KbpJsonAtomic (Join-Path $directory 'display-physical.json') ([ordered]@{ runId = 'r'; restored = $false })
         Assert-That (-not (Test-KbpRunSettled $state 'r')) 'an unlisted run-bound sidecar was ignored'
         Remove-Item -LiteralPath (Join-Path $directory 'display-physical.json') -Force
-        $evidence = Join-Path $case 'evidence'; New-Item -ItemType Directory -Path $evidence | Out-Null
+        $evidence = Join-Path $case 'evidence'; New-Item -ItemType Directory -Path (Join-Path $evidence 'r') -Force | Out-Null
         $obligations = [ordered]@{ protectedSaves = (Join-Path $directory 'protected-saves-before.json'); displayRegistry = (Join-Path $directory 'display-registry.json')
-            displayPhysical = (Join-Path $directory 'display-physical.json'); heroismPreparation = (Join-Path $evidence 'heroism-preparation-transaction.json') }
+            displayPhysical = (Join-Path $directory 'display-physical.json'); heroismPreparation = (Join-Path $evidence 'r\heroism-preparation-transaction.json') }
         Write-KbpJsonAtomic $path ([ordered]@{ status = 'Restored'; restorationVerified = $true; obligations = $obligations })
         Assert-That (-not (Test-KbpRunSettled $state 'r')) 'missing obligation evidence counts as settled'
         Write-KbpJsonAtomic $obligations.protectedSaves ([ordered]@{ runId = 'r'; compared = $true; blocking = @('changed:Manual_1.zks') })
@@ -810,7 +837,7 @@ try {
         Assert-That (-not (Test-KbpRunSettled $state 'r')) 'a run with its own lock counts as settled'
     }
 
-    Test-Case 'entry obligations, baselines and provenance (R2-F6, R2-F7, R3-F5, R3-F4): obligations journaled with the first state; baselines taken under the lock before staging; a failure after them keeps the reservation; a pre-existing run path is kept and is not the caller''s residue' {
+    Test-Case 'entry obligations, baselines and provenance (R2-F6, R2-F7, R3-F5, R3-F4, R5-F1): obligations journaled with the first state; baselines taken under the lock before staging; a failure after them keeps the lock and reservation and is settled under that lock; a pre-existing run path is kept and is not the caller''s residue; an owned entry releases only after its local mutex' {
         param($case)
         $hookLab = New-StandInLab $case 'hooked'
         $seen = @{}
@@ -827,11 +854,25 @@ try {
         [void](Restore-InProcess $hookLab 'hooked')
         Assert-That ((Get-Lease).runId -ceq 'hooked') 'a restored run with an outstanding baseline comparison released its reservation'
         Remove-Item -LiteralPath (Get-LeasePath) -Force
+        # A failure after a durable baseline: no in-entry rollback; the run
+        # keeps its lock and reservation, and recovery compares the saves
+        # under that lock before it restores and releases (lock, then lease).
         $failing = New-StandInLab $case 'failing'
-        $failingStep = { param([string]$TransactionDirectory) Write-KbpJsonAtomic (Join-Path $TransactionDirectory 'display-physical.json') ([ordered]@{ runId = 'failing'; restored = $false }); throw 'baseline step failed' }
-        Assert-Throws { Enter-InProcess $case $failing 'failing' -Extra @{ Obligations = [ordered]@{}; BeforeStaging = $failingStep } } 'baseline step failed' 'a failing baseline step'
-        Assert-That ([string](Read-KbpJson (Join-Path $failing 'state\transactions\failing\transaction.json')).status -ceq 'Restored' -and (Get-Lease).runId -ceq 'failing') 'a failure after a baseline released the reservation or did not roll back'
-        Remove-Item -LiteralPath (Get-LeasePath) -Force
+        $failingSaves = Join-Path $case 'failing-saves'; New-SeedSaves $failingSaves
+        $failingBaseline = Join-Path $failing 'state\transactions\failing\protected-saves-before.json'
+        $failingStep = {
+            param([string]$TransactionDirectory)
+            [void](Save-KbpProtectedSaveBaseline -TransactionDirectory $TransactionDirectory -RunId 'failing' -Scenario 'live-cast-qual' -FixtureFamily 'Automation' `
+                -WorkingFileName 'Manual_2_KBP_AUTOMATION_WORKING.zks' -SaveRoot $failingSaves -Snapshot (Get-KbpSaveFolderSnapshot -SaveRoot $failingSaves))
+            throw 'baseline step failed'
+        }
+        Assert-Throws { Enter-InProcess $case $failing 'failing' -Extra @{ Obligations = [ordered]@{ protectedSaves = $failingBaseline }; BeforeStaging = $failingStep } } 'baseline step failed' 'a failing baseline step'
+        Assert-That ([string](Read-KbpJson (Join-Path $failing 'state\transactions\failing\transaction.json')).status -ceq 'Preparing' -and
+            (Test-Path -LiteralPath (Join-Path $failing 'state\deployment.lock')) -and (Get-Lease).runId -ceq 'failing') 'a failure after a baseline rolled back, released its lock or released the reservation'
+        & $restoreLocal -RunId 'failing' -StateRoot (Join-Path $failing 'state') -EvidenceRoot (Join-Path $failing 'evidence') -Confirm:$false | Out-Null
+        $compared = Read-KbpJson $failingBaseline
+        Assert-That ((Test-KbpTrue $compared.compared) -and @($compared.blocking).Count -eq 0 -and -not (Test-Path -LiteralPath (Join-Path $failing 'state\protected-save-violations\failing.json')) -and
+            -not (Test-Path -LiteralPath (Join-Path $failing 'state\deployment.lock')) -and -not (Test-Path -LiteralPath (Get-LeasePath))) 'the kept run was not compared under its lock, restored and released'
         $lab = New-StandInLab $case 'lab'
         $lease = Enter-KbpNativeReservation -RunId 'prov' -Purpose 'test' -StateRoot (Join-Path $lab 'state')
         New-Item -ItemType Directory -Path (Join-Path $lab 'backups\prov') | Out-Null
@@ -842,13 +883,24 @@ try {
             (Test-KbpRunSettled (Join-Path $lab 'state') 'prov' (Join-Path $lab 'staging') (Join-Path $lab 'backups') $provenance) -and
             -not (Test-KbpRunSettled (Join-Path $lab 'state') 'prov' (Join-Path $lab 'staging') (Join-Path $lab 'backups'))) 'provenance did not tell a pre-existing path from the entry''s residue'
         Exit-KbpNativeReservation -RunId 'prov' -Token $lease.token -StateRoot (Join-Path $lab 'state')
+        # An owned entry whose staging fails rolls back; its reservation goes
+        # only after its per-run mutex (observed free when the record is gone).
         $owned = New-StandInLab $case 'owned'
-        $ownedStep = { param([string]$TransactionDirectory) throw 'stop before staging' }
-        Assert-Throws { Enter-InProcess $case $owned 'owned' -Extra @{ BeforeStaging = $ownedStep } } 'stop before staging' 'an owned entry that fails before staging'
-        Assert-That (-not (Test-Path -LiteralPath (Get-LeasePath))) 'the owned, rolled-back and settled entry kept its reservation'
+        $badContent = Join-Path $case 'bad-package\KingmakerBuffPlanner'
+        New-Item -ItemType Directory -Path $badContent -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $badContent 'Info.json') -Value '{"Id":"KingmakerBuffPlanner"}' -Encoding Ascii
+        $badPackage = Join-Path $case 'bad-package.zip'
+        [IO.Compression.ZipFile]::CreateFromDirectory((Split-Path -Parent $badContent), $badPackage)
+        Assert-Throws { Enter-InProcess $case $owned 'owned' -Extra @{ PackagePath = $badPackage } } 'does not contain the expected standalone mod' 'an owned entry whose staging fails'
+        $runMutex = [Threading.Mutex]::new($false, 'Global\KbpRestore-owned')
+        $free = $false
+        try { $free = $runMutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $free = $true }
+        if ($free) { $runMutex.ReleaseMutex() }
+        $runMutex.Dispose()
+        Assert-That ($free -and -not (Test-Path -LiteralPath (Get-LeasePath)) -and [string](Read-KbpJson (Join-Path $owned 'state\transactions\owned\transaction.json')).status -ceq 'Restored') 'the owned, rolled-back entry kept its reservation or its mutex'
     }
 
-    Test-Case 'recovery order and authority (R3-F4, R1-F6, R1-F11): the reservation is claimed before any sidecar decision; inconsistent retirement metadata and missing transaction paths refuse before any change; a redirected transaction folder is outside the private boundary' {
+    Test-Case 'recovery order and authority (R3-F4, R1-F6, R1-F11): the reservation is claimed before any sidecar decision; inconsistent retirement metadata and invalid transaction-path values refuse before any change; destinations are rebuilt after the claim; a redirected transaction folder is outside the private boundary' {
         param($case)
         $lab = New-StandInLab $case 'lab'
         $labState = Join-Path $lab 'state'; $labEvidence = Join-Path $lab 'evidence'
@@ -869,12 +921,15 @@ try {
         $original = [IO.File]::ReadAllBytes($statePath)
         $token = [string](Get-Lease).token
         # Retirement metadata is checked before the reservation is claimed (the
-        # record stays byte-identical); the transaction paths only after it,
-        # under both guards (the claim re-registers the same token).
+        # record stays byte-identical); the transaction-path values only after
+        # it, under both guards (the claim re-registers the same token).
         foreach ($edit in @(
                 @{ Do = { param($j) $j | Add-Member -NotePropertyName reservationReleasedAtUtc -NotePropertyValue $null -Force }; Expect = 'retirement inconsistently'; Claimed = $false },
                 @{ Do = { param($j) $j.status = 'Restored'; $j.restorationVerified = $true; $j | Add-Member -NotePropertyName reservationReleasedAtUtc -NotePropertyValue 'soon' -Force }; Expect = 'retirement inconsistently'; Claimed = $false },
-                @{ Do = { param($j) $j.PSObject.Properties.Remove('stagedQuarantine') }; Expect = 'no stagedQuarantine'; Claimed = $true })) {
+                @{ Do = { param($j) $j.PSObject.Properties.Remove('stagedQuarantine') }; Expect = 'no valid stagedQuarantine'; Claimed = $true },
+                @{ Do = { param($j) $j.lockPath = (Join-Path $lab 'elsewhere\deployment.lock') }; Expect = 'no valid lockPath'; Claimed = $true },
+                @{ Do = { param($j) $j.originalBackup = (Join-Path $lab 'backups\other-run\Mods.original') }; Expect = 'no valid originalBackup'; Claimed = $true },
+                @{ Do = { param($j) $j.modsPath = '' }; Expect = 'no valid modsPath'; Claimed = $true })) {
             $journal = Read-KbpJson $statePath
             & $edit.Do $journal
             Write-KbpJsonAtomic $statePath $journal
@@ -904,30 +959,46 @@ try {
         }
     }
 
-    Test-Case 'fresh recovery and protected-save resolution (R4-F4, R4-F5): a refused retry of a released run releases its fresh reservation; a kept one is bound to the journal and the command fails; the acknowledged, restored change is resolved beside the first comparison and retired' {
+    Test-Case 'released retries and protected-save resolution (R4-F4, R4-F5, R5-F7): a released run is only verified, never rebound; an interrupted retirement is journaled by the next recovery and a successor is kept; a kept run''s acknowledged, restored change is resolved beside the first comparison and retired' {
         param($case)
         $lab = New-StandInLab $case 'lab'
         $labState = Join-Path $lab 'state'; $labEvidence = Join-Path $lab 'evidence'
-        $statePath = Enter-InProcess $case $lab 'res'
-        [void](Restore-InProcess $lab 'res')
-        $directory = Split-Path -Parent $statePath
+        $statePath = Enter-InProcess $case $lab 'done'
+        [void](Restore-InProcess $lab 'done')
+        $journalHash = Get-KbpSha256 $statePath
+        & $restoreLocal -RunId 'done' -StateRoot $labState -EvidenceRoot $labEvidence -Confirm:$false | Out-Null
+        Assert-That ((Get-KbpSha256 $statePath) -ceq $journalHash -and -not (Test-Path -LiteralPath (Get-LeasePath))) 'a settled released run was rebound or kept a reservation'
+        # A released run with outstanding evidence refuses without being reopened.
+        Write-KbpJsonAtomic (Join-Path (Split-Path -Parent $statePath) 'display-physical.json') ([ordered]@{ runId = 'done'; restored = $false })
+        Assert-Throws { & $restoreLocal -RunId 'done' -StateRoot $labState -EvidenceRoot $labEvidence -Confirm:$false } 'retirement is journaled but it is not settled' 'a released run with outstanding evidence'
+        Assert-That ((Get-KbpSha256 $statePath) -ceq $journalHash -and -not (Test-Path -LiteralPath (Get-LeasePath))) 'a refused released retry reopened the run or kept a reservation'
+        Remove-Item -LiteralPath (Join-Path (Split-Path -Parent $statePath) 'display-physical.json') -Force
+        # An interrupted retirement (record removed, completion not journaled) is journaled by the next recovery; a successor's record stays.
+        $journal = Read-KbpJson $statePath
+        $journal.PSObject.Properties.Remove('reservationReleasedAtUtc')
+        $journal | Add-Member -NotePropertyName reservationRetiringToken -NotePropertyValue ([string]$journal.reservationToken)
+        Write-KbpJsonAtomic $statePath $journal
+        Set-Lease 'KingmakerFlight' 4 'successor'
+        $successor = Get-LeaseHash
+        Assert-Throws { & $restoreLocal -RunId 'done' -StateRoot $labState -EvidenceRoot $labEvidence -Confirm:$false } 'reserved by KingmakerFlight run successor' 'recovery of an interrupted retirement under a successor'
+        $journal = Read-KbpJson $statePath
+        Assert-That ((Get-LeaseHash) -ceq $successor -and $null -ne $journal.PSObject.Properties['reservationReleasedAtUtc'] -and
+            $null -eq $journal.PSObject.Properties['reservationRetiringToken']) 'the completed retirement was not journaled, or the successor changed'
+        Remove-Item -LiteralPath (Get-LeasePath) -Force
+        # A kept run (its comparison found a change): acknowledged, then restored by hand, then resolved and retired.
         $saveRoot = Join-Path $case 'saves'; New-SeedSaves $saveRoot
-        $baseline = Save-KbpProtectedSaveBaseline -TransactionDirectory $directory -RunId 'res' -Scenario 'live-cast-qual' -FixtureFamily 'Automation' `
-            -WorkingFileName 'Manual_2_KBP_AUTOMATION_WORKING.zks' -SaveRoot $saveRoot -Snapshot (Get-KbpSaveFolderSnapshot -SaveRoot $saveRoot)
+        $resDirectory = Join-Path $labState 'transactions\res'
+        $baseline = Join-Path $resDirectory 'protected-saves-before.json'
+        $capture = { param([string]$TransactionDirectory)
+            [void](Save-KbpProtectedSaveBaseline -TransactionDirectory $TransactionDirectory -RunId 'res' -Scenario 'live-cast-qual' -FixtureFamily 'Automation' `
+                -WorkingFileName 'Manual_2_KBP_AUTOMATION_WORKING.zks' -SaveRoot $saveRoot -Snapshot (Get-KbpSaveFolderSnapshot -SaveRoot $saveRoot)) }
+        $resState = Enter-InProcess $case $lab 'res' -Extra @{ Obligations = [ordered]@{ protectedSaves = $baseline }; BeforeStaging = $capture }
         $player = Join-Path $saveRoot 'Manual_400_PlayerCampaign.zks'
         $playerBytes = [IO.File]::ReadAllBytes($player)
         [IO.File]::AppendAllText($player, 'changed by the run')
-        New-Item -ItemType Directory -Path (Join-Path $labEvidence 'res') -Force | Out-Null
-        [void](Complete-KbpProtectedSaveComparison -BaselinePath $baseline -EvidenceDirectory (Join-Path $labEvidence 'res') -StateRoot $labState -KnownProcessIds @())
-        $comparison = Read-KbpJson $baseline
-        Assert-That (@($comparison.blocking) -ccontains 'changed:Manual_400_PlayerCampaign.zks') 'the stand-in comparison did not record the change'
-        $journalHash = Get-KbpSha256 $statePath
-        Assert-Throws { & $restoreLocal -RunId 'res' -StateRoot $labState -EvidenceRoot $labEvidence -CloseUnverifiableComparison -Confirm:$false } 'no protected-save comparison of run res is pending' 'closing without a pending comparison'
-        Assert-That (-not (Test-Path -LiteralPath (Get-LeasePath)) -and (Get-KbpSha256 $statePath) -ceq $journalHash) 'a fresh reservation refused before any change was kept or bound'
-        Assert-Throws { & $restoreLocal -RunId 'res' -StateRoot $labState -EvidenceRoot $labEvidence -Confirm:$false } 'is not settled' 'an unresolved change'
-        $journal = Read-KbpJson $statePath
-        Assert-That ((Get-Lease).runId -ceq 'res' -and [string]$journal.reservationToken -ceq (Get-Lease).token -and
-            $null -eq $journal.PSObject.Properties['reservationReleasedAtUtc']) 'the kept fresh reservation is not bound to the journal'
+        Assert-Throws { & $restoreLocal -RunId 'res' -StateRoot $labState -EvidenceRoot $labEvidence -Confirm:$false } 'Protected saves changed during run res' 'the comparison of a changed save'
+        Assert-That ([string](Read-KbpJson $resState).status -ceq 'Restored' -and (Get-Lease).runId -ceq 'res') 'the changed run was not restored with its reservation kept'
+        Assert-Throws { & $restoreLocal -RunId 'res' -StateRoot $labState -EvidenceRoot $labEvidence -Confirm:$false } 'is not settled' 'an unacknowledged change'
         & (Join-Path $PSScriptRoot 'Confirm-KbpProtectedSaveReview.ps1') -RunId 'res' -ReviewedBy 'gate' -Note 'stand-in review' -StateRoot $labState -Confirm:$false | Out-Null
         Assert-Throws { & $restoreLocal -RunId 'res' -StateRoot $labState -EvidenceRoot $labEvidence -Confirm:$false } 'is not settled' 'an acknowledged change whose saves were not restored'
         Assert-That ($null -eq (Read-KbpJson $baseline).PSObject.Properties['resolution'] -and (Get-Lease).runId -ceq 'res') 'an unrestored change was resolved or released'
@@ -935,10 +1006,10 @@ try {
         & $restoreLocal -RunId 'res' -StateRoot $labState -EvidenceRoot $labEvidence -Confirm:$false | Out-Null
         $resolved = Read-KbpJson $baseline
         Assert-That (-not (Test-Path -LiteralPath (Get-LeasePath)) -and $null -ne $resolved.PSObject.Properties['resolution'] -and (Test-KbpTrue $resolved.compared) -and
-            @($resolved.blocking) -ccontains 'changed:Manual_400_PlayerCampaign.zks' -and $null -ne (Read-KbpJson $statePath).PSObject.Properties['reservationReleasedAtUtc']) 'the resolved change was not recorded beside the first comparison and retired'
+            @($resolved.blocking) -ccontains 'changed:Manual_400_PlayerCampaign.zks' -and $null -ne (Read-KbpJson $resState).PSObject.Properties['reservationReleasedAtUtc']) 'the resolved change was not recorded beside the first comparison and retired'
     }
 
-    Test-Case 'retirement command (R3-F6): the owner''s exceptional retirement removes only the inspected record bytes, under the mutex' {
+    Test-Case 'retirement command (R3-F6, R5-F6): the owner''s exceptional retirement deletes only the inspected bytes through the same exclusive handle, under the mutex, and only an ambiguous record or this lab''s own record with an exited writer' {
         param($case)
         $clear = Join-Path $PSScriptRoot 'Clear-KbpNativeReservation.ps1'
         New-Item -ItemType Directory -Path $env:KBP_TEST_RESERVATION_ROOT -Force | Out-Null
@@ -948,20 +1019,36 @@ try {
         $successor = Get-LeaseHash
         Assert-Throws { & $clear -RecordSha256 $inspected -Confirm:$false } 'not the one inspected' 'clearing a replaced record'
         Assert-That ((Get-LeaseHash) -ceq $successor) 'the successor record changed'
+        Assert-Throws { & $clear -RecordSha256 $successor -Confirm:$false } 'resolved in that lab' 'clearing a peer''s record with its exact digest'
+        Assert-That ((Get-LeaseHash) -ceq $successor) 'the peer record changed'
+        Remove-Item -LiteralPath (Get-LeasePath) -Force
+        $live = Enter-KbpNativeReservation -RunId 'live' -Purpose 'test' -StateRoot (Join-Path $case 'state')
+        Assert-Throws { & $clear -RecordSha256 (Get-LeaseHash) -Confirm:$false } 'is running or not conclusively exited' 'clearing a live writer''s record with its exact digest'
+        Assert-That ((Get-Lease).token -ceq $live.token) 'the live record changed'
+        Set-Lease 'KingmakerBuffPlanner' (Get-DeadProcessId) 'abandoned' (Join-Path $case 'state') ('a' * 32)
+        & $clear -RecordSha256 (Get-LeaseHash) -Confirm:$false | Out-Null
+        Assert-That (-not (Test-Path -LiteralPath (Get-LeasePath))) 'an own record with an exited writer was not removed'
+        # A record held open by another process cannot be swapped under the clearing handle: it refuses, and the record stays.
         [IO.File]::WriteAllText((Get-LeasePath), '{ unreadable')
+        $inspected = Get-LeaseHash
+        $shared = [IO.File]::Open((Get-LeasePath), [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)
+        $handles.Add($shared)
+        Assert-Throws { & $clear -RecordSha256 $inspected -Confirm:$false } 'being used by another process' 'clearing a record another handle holds'
+        $shared.Dispose()
+        Assert-That ((Get-LeaseHash) -ceq $inspected) 'the held record changed'
         $convention = Get-KbpReservationConvention
         $holder = New-Object System.Threading.Mutex($false, [string]$convention.MutexName)
         [void]$holder.WaitOne()
         try {
-            $child = Start-ScriptChild $case 'clear-busy' $clear @{ RecordSha256 = $inspected }
+            [void](Start-ScriptChild $case 'clear-busy' $clear @{ RecordSha256 = $inspected })
             Start-Sleep -Milliseconds 1500
             Assert-That (Test-Path -LiteralPath (Get-LeasePath)) 'the record was removed while another process held the mutex'
         }
         finally { $holder.ReleaseMutex(); $holder.Dispose() }
-        Assert-That ((Wait-Signal $case 'clear-busy' @('done', 'refused')).What -ceq 'done' -and -not (Test-Path -LiteralPath (Get-LeasePath))) 'the inspected record was not removed once the mutex was free'
+        Assert-That ((Wait-Signal $case 'clear-busy' @('done', 'refused')).What -ceq 'done' -and -not (Test-Path -LiteralPath (Get-LeasePath))) 'the inspected ambiguous record was not removed once the mutex was free'
     }
 
-    Test-Case 'completion record (R4-F1, R4-F2): a kept reservation is recorded in its own field; an isolated display failure stays recoverable; an added failure is still refused' {
+    Test-Case 'completion record (R4-F1, R4-F2): a kept reservation is recorded in its own field; an isolated display failure stays recoverable; an added failure is still refused; an unreadable journal still yields the record' {
         param($case)
         . (Join-Path $PSScriptRoot 'RuntimeDisplayRecovery.ps1')
         $diagnostic = 'Physical display state changed during run disp: primarySize:1920x1080->1280x720. Refusing to overwrite a potentially newer user change; the pending snapshot must be reviewed before another run.'
@@ -976,9 +1063,13 @@ try {
         Assert-Throws { Assert-KbpDisplayOnlyFailure ([pscustomobject]$added) 'disp' } 'does not establish an isolated display verification failure' 'an added failure'
         $clean = New-KbpRunCompletionRecord @common
         Assert-That ($null -eq $clean.reservationFailure) 'a released reservation was recorded as kept'
+        $unreadable = Join-Path $case 'transaction.json'
+        [IO.File]::WriteAllText($unreadable, '{ not json')
+        $fromUnreadable = New-KbpRunCompletionRecord @common -TransactionStatePath $unreadable
+        Assert-That (-not $fromUnreadable.complete -and -not $fromUnreadable.restorationVerified -and -not [string]::IsNullOrEmpty([string]$fromUnreadable.transactionStateError)) 'an unreadable journal suppressed or passed the terminal record'
     }
 
-    Test-Case 'teardown journal (R4-F3, R4-F8): a delayed confirmation refuses a changed manifest and deletes nothing; a teardown stopped after its first deletion is finished from its journal by a separate -Recover, both files verified absent' {
+    Test-Case 'teardown journal (R4-F3, R4-F8): a delayed confirmation refuses a changed manifest; a teardown stopped after its first deletion is finished from its journal (its root and pair only) by a separate -Recover; a deleted file that is back is an incident; a completed teardown is only verified' {
         param($case)
         $saveRoot = Join-Path $case 'saves'; New-SeedSaves $saveRoot
         $state = Join-Path $case 'fixture-state'; $archive = Join-Path $case 'archive'
@@ -1006,21 +1097,38 @@ try {
         Wait-Pause 'teardown-between-deletions'
         Release-Pause 'teardown-between-deletions' 'abort'
         Assert-That ((Wait-Signal $case 'stopped' @('done', 'refused')).What -ceq 'refused' -and $stopped.WaitForExit(30000)) 'the stopped teardown did not fail'
-        $journal = Read-KbpJson (Join-Path $state 'td\teardown.json')
-        $baselineName = [string](Read-KbpJson $manifestPath).baseline.fileName
-        $workingName = [string](Read-KbpJson $manifestPath).working.fileName
-        Assert-That ([string]$journal.status -ceq 'Deleting' -and @($journal.deleted) -ccontains $baselineName -and -not (Test-Path -LiteralPath (Join-Path $saveRoot $baselineName)) -and
-            (Test-Path -LiteralPath (Join-Path $saveRoot $workingName)) -and (Test-Path -LiteralPath (Join-Path $state 'fixture.lock')) -and (Get-Lease).runId -ceq 'td') 'the stopped teardown did not keep its journal, lock and reservation'
+        $journalPath = Join-Path $state 'td\teardown.json'
+        $journal = Read-KbpJson $journalPath
+        $baselineFile = Join-Path $saveRoot ([string](Read-KbpJson $manifestPath).baseline.fileName)
+        $workingFile = Join-Path $saveRoot ([string](Read-KbpJson $manifestPath).working.fileName)
+        Assert-That ([string]$journal.status -ceq 'Deleting' -and @($journal.deleted) -contains $baselineFile -and [string]$journal.saveRoot -eq $saveRoot -and -not (Test-Path -LiteralPath $baselineFile) -and
+            (Test-Path -LiteralPath $workingFile) -and (Test-Path -LiteralPath (Join-Path $state 'fixture.lock')) -and (Get-Lease).runId -ceq 'td') 'the stopped teardown did not keep its journal, lock and reservation'
         Clear-Pauses
+        # Another save root (a copy with a matching inventory) is never the consented one.
+        $copyRoot = Join-Path $case 'saves-copy'
+        Copy-Item -LiteralPath $saveRoot -Destination $copyRoot -Recurse
+        $copyText = Get-TreeText $copyRoot
+        [void](Start-ScriptChild $case 'recover-copy' $fixtureScript @{ RunId = 'td'; SaveRoot = $copyRoot; StateRoot = $state } @('Recover'))
+        $outcome = Wait-Signal $case 'recover-copy' @('done', 'refused')
+        Assert-That ($outcome.What -ceq 'refused' -and $outcome.Text -like '*names save root*' -and (Get-TreeText $copyRoot) -ceq $copyText -and (Test-Path -LiteralPath $workingFile) -and
+            (Get-Lease).runId -ceq 'td') "recovery used another save root: $($outcome.Text)"
         [void](Start-ScriptChild $case 'recover-td' $fixtureScript @{ RunId = 'td'; SaveRoot = $saveRoot; StateRoot = $state } @('Recover'))
         $outcome = Wait-Signal $case 'recover-td' @('done', 'refused')
-        $journal = Read-KbpJson (Join-Path $state 'td\teardown.json')
+        $journal = Read-KbpJson $journalPath
         Assert-That ($outcome.What -ceq 'done' -and @(Get-FixturePair $saveRoot).Count -eq 0 -and -not (Test-Path -LiteralPath (Join-Path $state 'fixture.lock')) -and
-            -not (Test-Path -LiteralPath (Get-LeasePath)) -and [string]$journal.status -ceq 'Completed' -and $null -ne $journal.PSObject.Properties['inventoryVerifiedAtUtc'] -and
+            -not (Test-Path -LiteralPath (Get-LeasePath)) -and [string]$journal.status -ceq 'Completed' -and $null -ne $journal.PSObject.Properties['inventoryVerifiedSha256'] -and
             $null -ne $journal.PSObject.Properties['reservationReleasedAtUtc']) "the journaled teardown was not finished: $($outcome.Text)"
+        # A completed teardown whose retirement was lost is only verified (nothing is deleted); a deleted file that is back is an incident.
+        $journal.PSObject.Properties.Remove('reservationReleasedAtUtc'); Write-KbpJsonAtomic $journalPath $journal
+        Set-Lease 'KingmakerBuffPlanner' (Get-DeadProcessId) 'td' $state ([string]$journal.reservationToken)
+        Copy-Item -LiteralPath (Join-Path $archive (Split-Path -Leaf $baselineFile)) -Destination $baselineFile
+        [void](Start-ScriptChild $case 'recover-back' $fixtureScript @{ RunId = 'td'; SaveRoot = $saveRoot; StateRoot = $state } @('Recover'))
+        $outcome = Wait-Signal $case 'recover-back' @('done', 'refused')
+        Assert-That ($outcome.What -ceq 'refused' -and $outcome.Text -like '*is back*' -and (Test-Path -LiteralPath $baselineFile) -and (Get-Lease).runId -ceq 'td' -and
+            [string](Read-KbpJson $journalPath).reappeared -eq $baselineFile) "a deleted file that came back was not an incident: $($outcome.Text)"
     }
 
-    Test-Case 'bootstrap cleanup and rollback deletions (R4-F8, R1-F7): a same-run replacement lock is never removed; a record lost between rollback deletions stops the next deletion; an unreadable record still leaves its incident' {
+    Test-Case 'bootstrap retirement from actual results (R5-F2, R4-F8, R1-F7): a lock this run could not remove keeps the reservation (a same-run replacement, a failed staging rollback); a full verified rollback releases it; a record lost between rollback deletions stops the next deletion and an unreadable record still leaves its incident' {
         param($case)
         $saveRoot = Join-Path $case 'saves'; New-SeedSaves $saveRoot
         $state = Join-Path $case 'fixture-state'
@@ -1033,9 +1141,21 @@ try {
         $lockHash = Get-KbpSha256 $lockPath
         Release-Pause 'bootstrap-lock-release'
         Assert-That ((Wait-Signal $case 'replaced' @('done', 'refused')).What -ceq 'refused') 'the failed bootstrap succeeded'
-        Assert-That ((Get-KbpSha256 $lockPath) -ceq $lockHash -and @(Get-FixturePair $saveRoot).Count -eq 0) 'the replacement lock was removed or the save folder changed'
+        Assert-That ((Get-KbpSha256 $lockPath) -ceq $lockHash -and @(Get-FixturePair $saveRoot).Count -eq 0 -and (Get-Lease).runId -ceq 'replaced') 'the replacement lock was removed, the save folder changed, or the reservation was released'
         Remove-Item -LiteralPath $lockPath -Force
+        Remove-Item -LiteralPath (Get-LeasePath) -Force
         Clear-Pauses
+        $stagedState = Join-Path $case 'fixture-state-staged'
+        [void](Start-ScriptChild $case 'staged' $fixtureScript @{ RunId = 'staged'; SaveRoot = $saveRoot; StateRoot = $stagedState; ArchiveRoot = (Join-Path $case 'archive-staged'); FailAfterStage = 'Staged' } @('FailRollback'))
+        Assert-That ((Wait-Signal $case 'staged' @('done', 'refused')).What -ceq 'refused') 'the failed bootstrap succeeded'
+        Assert-That ((Test-Path -LiteralPath (Join-Path $stagedState 'fixture.lock')) -and (Get-Lease).runId -ceq 'staged') 'a failed staging rollback released the reservation while its lock remains'
+        Remove-Item -LiteralPath (Get-LeasePath) -Force
+        [void](Start-ScriptChild $case 'published' $fixtureScript @{ RunId = 'published'; SaveRoot = $saveRoot; StateRoot = $state; ArchiveRoot = (Join-Path $case 'archive-published'); FailAfterStage = 'Published' })
+        Assert-That ((Wait-Signal $case 'published' @('done', 'refused')).What -ceq 'refused') 'the failed bootstrap succeeded'
+        $published = Read-KbpJson (Join-Path $state 'published\transaction.json')
+        Assert-That (-not (Test-Path -LiteralPath $lockPath) -and -not (Test-Path -LiteralPath (Get-LeasePath)) -and [string]$published.status -ceq 'RolledBack' -and
+            $null -ne $published.PSObject.Properties['inventoryVerifiedSha256'] -and $null -ne $published.PSObject.Properties['reservationReleasedAtUtc'] -and
+            @(Get-FixturePair $saveRoot).Count -eq 0) 'a fully verified rollback kept its reservation'
         Request-Pause 'rollback-deleted'
         [void](Start-ScriptChild $case 'rollback' $fixtureScript @{ RunId = 'rb'; SaveRoot = $saveRoot; StateRoot = $state; ArchiveRoot = (Join-Path $case 'archive-rb'); FailAfterStage = 'Published' })
         Wait-Pause 'rollback-deleted'
@@ -1052,7 +1172,37 @@ try {
         Assert-That ([string]$incident.recordSha256 -ceq 'unavailable' -and (Get-Lease).runId -ceq 'rb') 'the unreadable record''s incident was not kept, or the record changed'
     }
 
-    Test-Case 'launcher admission (R4-F8): the public launcher reserves before its first read and refuses a held reservation; without -RunId it reserves under the generated run ID and releases it when stopped before any shared change' {
+    Test-Case 'older fixture journal (R5-F5): a fresh reservation for a journal that names none is bound to it before rollback; a recovery stopped after its first deletion is continued by the next' {
+        param($case)
+        $saveRoot = Join-Path $case 'saves'; New-SeedSaves $saveRoot
+        $state = Join-Path $case 'fixture-state'
+        # A bootstrap whose own rollback stops after its first deletion (lock and journal kept), recorded as an older journal without a token.
+        Request-Pause 'rollback-deleted'
+        [void](Start-ScriptChild $case 'fail' $fixtureScript @{ RunId = 'old'; SaveRoot = $saveRoot; StateRoot = $state; ArchiveRoot = (Join-Path $case 'archive'); FailAfterStage = 'Published' })
+        Wait-Pause 'rollback-deleted'
+        Release-Pause 'rollback-deleted' 'abort'
+        Assert-That ((Wait-Signal $case 'fail' @('done', 'refused')).What -ceq 'refused' -and @(Get-FixturePair $saveRoot).Count -eq 1) 'the stopped bootstrap rollback did not leave one fixture file'
+        $journalPath = Join-Path $state 'old\transaction.json'
+        $journal = Read-KbpJson $journalPath
+        $journal.PSObject.Properties.Remove('reservationToken'); Write-KbpJsonAtomic $journalPath $journal
+        Remove-Item -LiteralPath (Get-LeasePath) -Force
+        Clear-Pauses
+        Request-Pause 'rollback-deleted'
+        [void](Start-ScriptChild $case 'first' $fixtureScript @{ RunId = 'old'; SaveRoot = $saveRoot; StateRoot = $state } @('Recover'))
+        Wait-Pause 'rollback-deleted'
+        Release-Pause 'rollback-deleted' 'abort'
+        Assert-That ((Wait-Signal $case 'first' @('done', 'refused')).What -ceq 'refused') 'the stopped recovery succeeded'
+        $journal = Read-KbpJson $journalPath
+        Assert-That ([string]$journal.reservationToken -ceq [string](Get-Lease).token -and @(Get-FixturePair $saveRoot).Count -eq 0 -and
+            (Test-Path -LiteralPath (Join-Path $state 'fixture.lock')) -and [string]$journal.status -cne 'RolledBack') 'the fresh reservation was not bound before the rollback, or the stopped recovery finished'
+        Clear-Pauses
+        [void](Start-ScriptChild $case 'second' $fixtureScript @{ RunId = 'old'; SaveRoot = $saveRoot; StateRoot = $state } @('Recover'))
+        $outcome = Wait-Signal $case 'second' @('done', 'refused')
+        Assert-That ($outcome.What -ceq 'done' -and @(Get-FixturePair $saveRoot).Count -eq 0 -and -not (Test-Path -LiteralPath (Get-LeasePath)) -and
+            -not (Test-Path -LiteralPath (Join-Path $state 'fixture.lock'))) "the next recovery did not continue the bound reservation: $($outcome.Text)"
+    }
+
+    Test-Case 'launcher admission (R4-F8, R5-F3): an allowance-bound scenario without -RunId refuses before anything is reserved; the public launcher reserves before its first read and refuses a held reservation; without -RunId it reserves under the generated run ID; under private lab roots it always stops at the test boundary and releases' {
         param($case)
         $testLab = Join-Path $case 'lab'
         New-Item -ItemType Directory -Path $testLab | Out-Null
@@ -1060,6 +1210,12 @@ try {
         $priorLabRoot = $env:KBP_TEST_LAB_ROOT
         $env:KBP_TEST_LAB_ROOT = $testLab
         try {
+            foreach ($scenario in @('live-cast-probe', 'live-cast-qual', 'live-classic-cast', 'live-workspace-physical')) {
+                [void](Start-ScriptChild $case "mandatory-$scenario" $launcher @{ Scenario = $scenario; TimeoutSeconds = '900' })
+                $outcome = Wait-Signal $case "mandatory-$scenario" @('done', 'refused')
+                Assert-That ($outcome.What -ceq 'refused' -and $outcome.Text -like "*$scenario requires an explicit -RunId matching the allowance*" -and
+                    -not (Test-Path -LiteralPath (Get-LeasePath)) -and @(Get-ChildItem -LiteralPath $testLab -Force).Count -eq 0) "the mandatory run ID of ${scenario}: $($outcome.Text)"
+            }
             Set-Lease 'KingmakerWakingRune' 4 'wr'
             $hash = Get-LeaseHash
             [void](Start-ScriptChild $case 'held' $launcher @{ RunId = 'explicit-run' })
@@ -1077,6 +1233,11 @@ try {
             $outcome = Wait-Signal $case 'generated' @('done', 'refused')
             Assert-That ($outcome.What -ceq 'refused' -and $outcome.Text -like '*Stopped by the test at launch-reserved*' -and -not (Test-Path -LiteralPath (Get-LeasePath)) -and
                 @(Get-ChildItem -LiteralPath $testLab -Force).Count -eq 0) "the stopped launcher kept its reservation or created something: $($outcome.Text)"
+            Clear-Pauses
+            [void](Start-ScriptChild $case 'boundary' $launcher @{ RunId = 'boundary-run' })
+            $outcome = Wait-Signal $case 'boundary' @('done', 'refused')
+            Assert-That ($outcome.What -ceq 'refused' -and $outcome.Text -like '*Stopped at the private test boundary*' -and -not (Test-Path -LiteralPath (Get-LeasePath)) -and
+                @(Get-ChildItem -LiteralPath $testLab -Force).Count -eq 0) "the launcher went past the private test boundary: $($outcome.Text)"
         }
         finally { $env:KBP_TEST_LAB_ROOT = $priorLabRoot }
     }

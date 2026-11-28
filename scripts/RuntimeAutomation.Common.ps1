@@ -2500,11 +2500,17 @@ function New-KbpRunCompletionRecord {
         # own field, apart from restorationFailure, and never complete.
         [string]$ReservationFailure)
     $restored = $false
+    # An unreadable journal is recorded as unverified (its error kept), never
+    # a reason to omit the record.
+    $transactionStateError = $null
     if (-not [string]::IsNullOrWhiteSpace($TransactionStatePath) -and
         (Test-Path -LiteralPath $TransactionStatePath -PathType Leaf)) {
-        $state = Read-KbpJson $TransactionStatePath
-        $restored = @($state.PSObject.Properties | ForEach-Object Name) -ccontains 'restorationVerified' -and
-            [bool]$state.restorationVerified
+        try {
+            $state = Read-KbpJson $TransactionStatePath
+            $restored = @($state.PSObject.Properties | ForEach-Object Name) -ccontains 'restorationVerified' -and
+                [bool]$state.restorationVerified
+        }
+        catch { $restored = $false; $transactionStateError = $_.Exception.Message }
     }
     if (-not [string]::IsNullOrWhiteSpace($RestoreFailure)) { $restored = $false }
     $game = if ([string]::IsNullOrWhiteSpace($GameResultStatus)) { 'none' } else { $GameResultStatus }
@@ -2525,6 +2531,7 @@ function New-KbpRunCompletionRecord {
         kingmakerExited = $KingmakerExited
         restorationVerified = $restored
         restorationFailure = if ([string]::IsNullOrWhiteSpace($RestoreFailure)) { $null } else { $RestoreFailure }
+        transactionStateError = $transactionStateError
         protectedSavesApplicable = $ProtectedSavesApplicable
         protectedSavesCompared = $ProtectedSavesCompared
         protectedSavesClean = $clean
