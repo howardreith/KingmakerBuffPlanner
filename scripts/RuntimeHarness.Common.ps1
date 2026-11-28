@@ -708,6 +708,13 @@ function Get-KbpReservationConvention {
     return [pscustomobject]@{ MutexName = 'Global\KbpHarnessTestReservation-' + $digest; RecordPath = Join-Path $full 'reservation.v1.json'; Private = $true }
 }
 
+# The convention for one run's reservation call: the private boundary also
+# covers the run's transaction folder (journal, baselines, incident) and the
+# incident folder the call names.
+function Get-KbpRunReservationConvention([string]$StateRoot, [string]$RunId, [string[]]$Targets, [string]$IncidentDirectory) {
+    return Get-KbpReservationConvention -Targets (@($StateRoot, (Join-Path $StateRoot ('transactions\' + $RunId)), $IncidentDirectory) + @($Targets))
+}
+
 # Runs $Body while holding the reservation mutex: a short critical section
 # around the lease record, never held across a transaction. An abandoned mutex
 # is owned all the same; the record stays the authority.
@@ -726,35 +733,109 @@ function Invoke-KbpUnderReservationMutex($Convention, [scriptblock]$Body) {
     }
 }
 
-# Whether a JSON object's top-level property names repeat once decoded
-# (PowerShell's conversion would silently keep the last value, and an escaped
-# spelling of a name is the same name).
-function Test-KbpJsonDuplicateKeys([string]$Text) {
-    $keys = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
-    $depth = 0; $i = 0; $expectKey = $false
-    while ($i -lt $Text.Length) {
-        $c = $Text[$i]
-        if ($c -eq '"') {
-            $start = $i
-            $i++
-            while ($i -lt $Text.Length -and $Text[$i] -ne '"') {
-                if ($Text[$i] -eq '\') { $i++ }
-                $i++
+# A strict JSON reader (RFC 8259) used only to admit a lease record before the
+# permissive ConvertFrom-Json sees it: one object, double-quoted names and
+# strings with valid escapes, no comments, no trailing commas, no single-quoted
+# or unquoted names, and no name repeated (after decoding) within any object.
+function Get-KbpJsonChar {
+    if ($script:KbpJsonPos -ge $script:KbpJsonText.Length) { return [char]0 }
+    return $script:KbpJsonText[$script:KbpJsonPos]
+}
+
+function Skip-KbpJsonSpace {
+    while ($script:KbpJsonPos -lt $script:KbpJsonText.Length -and " `t`r`n".IndexOf($script:KbpJsonText[$script:KbpJsonPos]) -ge 0) { $script:KbpJsonPos++ }
+}
+
+function Read-KbpJsonString {
+    if ((Get-KbpJsonChar) -ne [char]'"') { throw 'json: string expected' }
+    $script:KbpJsonPos++
+    $builder = New-Object System.Text.StringBuilder
+    while ($true) {
+        if ($script:KbpJsonPos -ge $script:KbpJsonText.Length) { throw 'json: unterminated string' }
+        $c = $script:KbpJsonText[$script:KbpJsonPos]
+        if ($c -eq [char]'"') { $script:KbpJsonPos++; return $builder.ToString() }
+        if ([int]$c -lt 0x20) { throw 'json: control character in string' }
+        if ($c -eq [char]'\') {
+            $script:KbpJsonPos++
+            $e = Get-KbpJsonChar
+            switch -CaseSensitive ([string]$e) {
+                '"' { [void]$builder.Append('"') } '\' { [void]$builder.Append('\') } '/' { [void]$builder.Append('/') }
+                'b' { [void]$builder.Append([char]8) } 'f' { [void]$builder.Append([char]12) } 'n' { [void]$builder.Append("`n") }
+                'r' { [void]$builder.Append("`r") } 't' { [void]$builder.Append("`t") }
+                'u' {
+                    $hex = if ($script:KbpJsonPos + 4 -lt $script:KbpJsonText.Length) { $script:KbpJsonText.Substring($script:KbpJsonPos + 1, 4) } else { '' }
+                    if ($hex -cnotmatch '^[0-9A-Fa-f]{4}$') { throw 'json: bad unicode escape' }
+                    [void]$builder.Append([char][Convert]::ToInt32($hex, 16))
+                    $script:KbpJsonPos += 4
+                }
+                default { throw 'json: bad escape' }
             }
-            $j = $i + 1
-            while ($j -lt $Text.Length -and [char]::IsWhiteSpace($Text[$j])) { $j++ }
-            if ($depth -eq 1 -and $expectKey -and $j -lt $Text.Length -and $Text[$j] -eq ':') {
-                $decoded = [string]($Text.Substring($start, $i - $start + 1) | ConvertFrom-Json)
-                if (-not $keys.Add($decoded)) { return $true }
-            }
-            $expectKey = $false
+            $script:KbpJsonPos++
+            continue
         }
-        elseif ($c -eq '{' -or $c -eq '[') { $depth++; $expectKey = ($c -eq '{' -and $depth -eq 1) }
-        elseif ($c -eq '}' -or $c -eq ']') { $depth-- }
-        elseif ($c -eq ',' -and $depth -eq 1) { $expectKey = $true }
-        $i++
+        [void]$builder.Append($c)
+        $script:KbpJsonPos++
     }
-    return $false
+}
+
+function Read-KbpJsonValue([switch]$RequireObject) {
+    Skip-KbpJsonSpace
+    $c = Get-KbpJsonChar
+    if ($c -eq [char]'{') {
+        $script:KbpJsonPos++
+        $names = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+        Skip-KbpJsonSpace
+        if ((Get-KbpJsonChar) -eq [char]'}') { $script:KbpJsonPos++; return }
+        while ($true) {
+            Skip-KbpJsonSpace
+            $name = Read-KbpJsonString
+            if (-not $names.Add($name)) { throw "json: repeated name $name" }
+            Skip-KbpJsonSpace
+            if ((Get-KbpJsonChar) -ne [char]':') { throw 'json: colon expected' }
+            $script:KbpJsonPos++
+            Read-KbpJsonValue
+            Skip-KbpJsonSpace
+            $next = Get-KbpJsonChar
+            if ($next -eq [char]',') { $script:KbpJsonPos++; continue }
+            if ($next -eq [char]'}') { $script:KbpJsonPos++; return }
+            throw 'json: comma or closing brace expected'
+        }
+    }
+    if ($RequireObject) { throw 'json: object expected' }
+    if ($c -eq [char]'[') {
+        $script:KbpJsonPos++
+        Skip-KbpJsonSpace
+        if ((Get-KbpJsonChar) -eq [char]']') { $script:KbpJsonPos++; return }
+        while ($true) {
+            Read-KbpJsonValue
+            Skip-KbpJsonSpace
+            $next = Get-KbpJsonChar
+            if ($next -eq [char]',') { $script:KbpJsonPos++; continue }
+            if ($next -eq [char]']') { $script:KbpJsonPos++; return }
+            throw 'json: comma or closing bracket expected'
+        }
+    }
+    if ($c -eq [char]'"') { [void](Read-KbpJsonString); return }
+    foreach ($literal in @('true', 'false', 'null')) {
+        if ($script:KbpJsonPos + $literal.Length -le $script:KbpJsonText.Length -and
+            [string]::CompareOrdinal($script:KbpJsonText, $script:KbpJsonPos, $literal, 0, $literal.Length) -eq 0) {
+            $script:KbpJsonPos += $literal.Length; return
+        }
+    }
+    $number = [regex]::new('\G-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?').Match($script:KbpJsonText, $script:KbpJsonPos)
+    if ($number.Success -and $number.Length -gt 0) { $script:KbpJsonPos += $number.Length; return }
+    throw 'json: value expected'
+}
+
+function Test-KbpStrictJsonObject([string]$Text) {
+    $script:KbpJsonText = $Text
+    $script:KbpJsonPos = 0
+    try {
+        Read-KbpJsonValue -RequireObject
+        Skip-KbpJsonSpace
+        return $script:KbpJsonPos -eq $Text.Length
+    }
+    catch { return $false }
 }
 
 function Test-KbpRecordTime($Value) {
@@ -764,7 +845,7 @@ function Test-KbpRecordTime($Value) {
 }
 
 # The lease record, or $null when the resources are free. Valid UTF-8 (an
-# optional UTF-8 BOM aside), one JSON object without repeated (decoded) keys,
+# optional UTF-8 BOM aside), one strictly valid JSON object (Test-KbpStrictJsonObject),
 # and every documented common field: protocol (exact), lab, runId, purpose,
 # token (any non-empty string), holderProcessId (positive integer),
 # holderStartUtc and createdUtc (times), host. This lab's own records must
@@ -778,7 +859,7 @@ function Read-KbpReservationRecord($Convention) {
         $bytes = [IO.File]::ReadAllBytes($path)
         $offset = if ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) { 3 } else { 0 }
         $text = [Text.UTF8Encoding]::new($false, $true).GetString($bytes, $offset, $bytes.Length - $offset)
-        if (-not (Test-KbpJsonDuplicateKeys $text)) { $record = $text | ConvertFrom-Json }
+        if (Test-KbpStrictJsonObject $text) { $record = $text | ConvertFrom-Json }
     }
     catch { $record = $null }
     $valid = $null -ne $record -and $record -is [pscustomobject]
@@ -850,7 +931,10 @@ function Write-KbpReservationIncident([string]$Directory, [string]$RunId, [strin
     if ([string]::IsNullOrEmpty($Directory) -or -not (Test-Path -LiteralPath $Directory -PathType Container)) { return }
     $path = Join-Path $Directory 'reservation-incident.json'
     if (Test-Path -LiteralPath $path) { return }
-    $recordSha = if (Test-Path -LiteralPath $Convention.RecordPath -PathType Leaf) { Get-KbpSha256 $Convention.RecordPath } else { $null }
+    # An unreadable replacement record is recorded as such; the incident is kept regardless.
+    $recordSha = $null
+    try { if (Test-Path -LiteralPath $Convention.RecordPath -PathType Leaf) { $recordSha = Get-KbpSha256 $Convention.RecordPath } }
+    catch { $recordSha = 'unavailable' }
     $bytes = [Text.UTF8Encoding]::new($false).GetBytes(([ordered]@{ schemaVersion = 1; runId = $RunId; kind = 'lost Kingmaker native-test reservation'
         observed = $Observed; progress = $Progress; recordSha256 = $recordSha; recordedAtUtc = [DateTime]::UtcNow.ToString('o') } | ConvertTo-Json))
     try {
@@ -877,7 +961,7 @@ function Enter-KbpNativeReservation {
         [Parameter(Mandatory = $true)][string]$Purpose,
         [Parameter(Mandatory = $true)][string]$StateRoot,
         [string[]]$Targets = @())
-    $leaseConvention = Get-KbpReservationConvention -Targets (@($StateRoot) + @($Targets))
+    $leaseConvention = Get-KbpRunReservationConvention $StateRoot $RunId $Targets
     $stateFull = [IO.Path]::GetFullPath($StateRoot).TrimEnd('\')
     return Invoke-KbpUnderReservationMutex $leaseConvention {
         $directory = Split-Path -Parent $leaseConvention.RecordPath
@@ -908,7 +992,7 @@ function Enter-KbpNativeReservation {
 # byte-for-byte; a missing, replaced or unreadable record refuses (incident).
 function Resume-KbpNativeReservation {
     param([string]$RunId, [string]$Token, [string]$StateRoot, [string[]]$Targets = @(), [string]$IncidentDirectory)
-    $leaseConvention = Get-KbpReservationConvention -Targets (@($StateRoot) + @($Targets))
+    $leaseConvention = Get-KbpRunReservationConvention $StateRoot $RunId $Targets $IncidentDirectory
     Invoke-KbpUnderReservationMutex $leaseConvention {
         $current = $null; $readFailure = $null
         try { $current = Read-KbpReservationRecord $leaseConvention } catch { $readFailure = $_.Exception.Message }
@@ -938,7 +1022,7 @@ function Resume-KbpNativeReservation {
 # and the first loss is kept in -IncidentDirectory.
 function Assert-KbpNativeReservation {
     param([string]$RunId, [string]$Token, [string]$StateRoot, [string[]]$Targets = @(), [string]$IncidentDirectory, [string]$Progress)
-    $leaseConvention = Get-KbpReservationConvention -Targets (@($StateRoot) + @($Targets))
+    $leaseConvention = Get-KbpRunReservationConvention $StateRoot $RunId $Targets $IncidentDirectory
     $current = $null; $readFailure = $null
     try { $current = Read-KbpReservationRecord $leaseConvention } catch { $readFailure = 'an unreadable or malformed record' }
     if ($null -eq $readFailure -and (Test-KbpRecordBinding $current $RunId $Token $StateRoot)) {
@@ -955,7 +1039,7 @@ function Assert-KbpNativeReservation {
 # exactly this run's and this process's; non-interactive, and verified gone.
 function Exit-KbpNativeReservation {
     param([string]$RunId, [string]$Token, [string]$StateRoot, [string[]]$Targets = @(), [string]$IncidentDirectory)
-    $leaseConvention = Get-KbpReservationConvention -Targets (@($StateRoot) + @($Targets))
+    $leaseConvention = Get-KbpRunReservationConvention $StateRoot $RunId $Targets $IncidentDirectory
     Invoke-KbpUnderReservationMutex $leaseConvention {
         Assert-KbpNativeReservation -RunId $RunId -Token $Token -StateRoot $StateRoot -Targets $Targets -IncidentDirectory $IncidentDirectory -Progress 'release'
         [IO.File]::Delete($leaseConvention.RecordPath)
@@ -967,12 +1051,61 @@ function Exit-KbpNativeReservation {
 # installation: what a tool names as its reservation target before it holds
 # the reservation.
 function Get-KbpConfiguredGamePath {
+    if ($null -ne $script:KbpTestGamePath) { return $script:KbpTestGamePath }
     $propsPath = Join-Path (Get-KbpRepositoryRoot) 'GamePath.props'
     if (-not (Test-Path -LiteralPath $propsPath -PathType Leaf)) { throw 'GamePath.props is missing. Create the ignored machine-local file first.' }
     [xml]$props = Get-Content -LiteralPath $propsPath -Raw
     $path = [string]$props.Project.PropertyGroup.KingmakerInstallDir
     if ([string]::IsNullOrWhiteSpace($path)) { throw 'GamePath.props does not name a Kingmaker folder.' }
     return [IO.Path]::GetFullPath($path).TrimEnd('\')
+}
+
+# The owner's exceptional retirement of a reservation record they inspected
+# (scripts\Clear-KbpNativeReservation.ps1): under the reservation mutex, with
+# the record opened exclusively, it is removed only while its bytes still
+# have exactly the SHA-256 the owner names; any other record is kept.
+function Remove-KbpReservationRecordIfUnchanged($Convention, [string]$ExpectedSha256) {
+    Invoke-KbpUnderReservationMutex $Convention {
+        $path = [string]$Convention.RecordPath
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "No Kingmaker native-test reservation record exists: $path" }
+        $stream = [IO.File]::Open($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Delete)
+        try {
+            $buffer = New-Object byte[] $stream.Length
+            $read = 0
+            while ($read -lt $buffer.Length) {
+                $chunk = $stream.Read($buffer, $read, $buffer.Length - $read)
+                if ($chunk -le 0) { break }
+                $read += $chunk
+            }
+            $sha = [Security.Cryptography.SHA256]::Create()
+            try { $actual = -join ($sha.ComputeHash($buffer, 0, $read) | ForEach-Object { $_.ToString('x2') }) } finally { $sha.Dispose() }
+            if ($actual -cne $ExpectedSha256.ToLowerInvariant()) {
+                throw "The Kingmaker native-test reservation record is not the one inspected (now SHA-256 $actual); it is kept: $path"
+            }
+            [IO.File]::Delete($path)
+        }
+        finally { $stream.Dispose() }
+        if (Test-Path -LiteralPath $path) { throw "The Kingmaker native-test reservation record could not be removed: $path" }
+    }
+}
+
+# Offline tests only: in private test mode a test holds a public entrypoint
+# at a named point by creating pause-<name>.request in the private
+# reservation folder; the entrypoint writes pause-<name>.reached and waits
+# for pause-<name>.release (whose text 'abort' stops it there). Without the
+# private test folder this does nothing.
+function Invoke-KbpTestPause([string]$Name) {
+    $privateRoot = [string]$env:KBP_TEST_RESERVATION_ROOT
+    if ([string]::IsNullOrWhiteSpace($privateRoot) -or -not (Test-Path -LiteralPath (Join-Path $privateRoot "pause-$Name.request"))) { return }
+    if (-not (Test-KbpHarnessTestPath $privateRoot)) { return }
+    [IO.File]::WriteAllText((Join-Path $privateRoot "pause-$Name.reached"), [string]$PID)
+    $release = Join-Path $privateRoot "pause-$Name.release"
+    $deadline = [DateTime]::UtcNow.AddMinutes(3)
+    while (-not (Test-Path -LiteralPath $release)) {
+        if ([DateTime]::UtcNow -gt $deadline) { throw "Test pause $Name was never released." }
+        Start-Sleep -Milliseconds 100
+    }
+    if (([IO.File]::ReadAllText($release)).Trim() -ceq 'abort') { throw "Stopped by the test at $Name." }
 }
 
 function Get-KbpStateReservationToken($State) {
@@ -998,14 +1131,41 @@ function Complete-KbpRunReservation([string]$StateRoot, [string]$RunId, [string]
 
 function Test-KbpTrue($Value) { return $Value -is [bool] -and $Value }
 
-# The reasons a run is not settled (empty when it is): its own lock; any
-# run-owned staging or backup path left by an entry that never journaled; a
-# transaction not Restored and verified; and each obligation the launcher
-# journaled (protected-save comparison made with no blocking change and no
-# violation record, game registry restored, physical display verified,
-# Heroism preparation Prepared or RolledBack) without its typed evidence.
-function Get-KbpRunUnsettledReasons([string]$StateRoot, [string]$RunId, [string]$StagingRoot, [string]$BackupRoot) {
+# A run's protected-save violation record and its owner acknowledgement, as
+# their SHA-256 values, when the acknowledgement names the run and the exact
+# bytes of the record (scripts\Confirm-KbpProtectedSaveReview.ps1); else $null.
+function Get-KbpViolationAcknowledgement([string]$StateRoot, [string]$RunId) {
+    $record = Join-Path $StateRoot "protected-save-violations\$RunId.json"
+    $acknowledgement = Join-Path $StateRoot "protected-save-violations\acknowledged\$RunId.json"
+    if (-not (Test-Path -LiteralPath $record -PathType Leaf) -or -not (Test-Path -LiteralPath $acknowledgement -PathType Leaf)) { return $null }
+    try {
+        $violation = Read-KbpJson $record
+        $ack = Read-KbpJson $acknowledgement
+        $recordSha = Get-KbpSha256 $record
+        if ($null -eq $violation.PSObject.Properties['runId'] -or [string]$violation.runId -cne $RunId -or
+            $null -eq $ack.PSObject.Properties['runId'] -or [string]$ack.runId -cne $RunId -or
+            $null -eq $ack.PSObject.Properties['violationRecordSha256'] -or [string]$ack.violationRecordSha256 -cne $recordSha) { return $null }
+        return [pscustomobject]@{ violationRecordSha256 = $recordSha; acknowledgementSha256 = (Get-KbpSha256 $acknowledgement) }
+    }
+    catch { return $null }
+}
+
+# The reasons a run is not settled (empty when it is), returned as one array
+# (callers use it as it is, never wrapped in @()):
+# - $Provenance (the entry's record of what this invocation created): an
+#   invocation that created nothing leaves nothing of its own (a pre-existing
+#   path of the same run is not its residue);
+# - its own lock; any run-owned staging or backup path left by an entry that
+#   never journaled; a transaction not Restored and verified;
+# - a journal without its obligations (a legacy or interrupted run: never
+#   settled by a tool), and each journaled obligation (or run-bound sidecar
+#   beside the journal) without its typed evidence: the protected-save comparison made with no blocking change, or
+#   a blocking change acknowledged and resolved (Restore-Local.ps1 records the
+#   resolution); the game registry restored; the physical display verified;
+#   the Heroism preparation Prepared or RolledBack.
+function Get-KbpRunUnsettledReasons([string]$StateRoot, [string]$RunId, [string]$StagingRoot, [string]$BackupRoot, $Provenance) {
     $reasons = New-Object System.Collections.Generic.List[string]
+    if ($null -ne $Provenance -and -not (Test-KbpTrue $Provenance.created)) { return ,$reasons.ToArray() }
     $lockPath = Join-Path $StateRoot 'deployment.lock'
     if (Test-Path -LiteralPath $lockPath) {
         $lockRun = '?'
@@ -1014,38 +1174,56 @@ function Get-KbpRunUnsettledReasons([string]$StateRoot, [string]$RunId, [string]
     }
     $directory = Join-Path $StateRoot ('transactions\' + $RunId)
     $statePath = Join-Path $directory 'transaction.json'
-    if (-not (Test-Path -LiteralPath $directory)) {
-        foreach ($owned in @($(if ($StagingRoot) { Join-Path $StagingRoot $RunId }), $(if ($BackupRoot) { Join-Path $BackupRoot $RunId }))) {
+    if (-not (Test-Path -LiteralPath $statePath -PathType Leaf)) {
+        foreach ($owned in @($directory, $(if ($StagingRoot) { Join-Path $StagingRoot $RunId }), $(if ($BackupRoot) { Join-Path $BackupRoot $RunId }))) {
             if ($owned -and (Test-Path -LiteralPath $owned)) { $reasons.Add("its owned path remains: $owned") }
         }
         return ,$reasons.ToArray()
     }
     $state = $null
     try { $state = Read-KbpJson $statePath } catch { }
-    if ($null -eq $state -or [string]$state.status -cne 'Restored' -or -not (Test-KbpTrue $state.restorationVerified)) {
+    if ($null -eq $state -or $null -eq $state.PSObject.Properties['status'] -or [string]$state.status -cne 'Restored' -or
+        $null -eq $state.PSObject.Properties['restorationVerified'] -or -not (Test-KbpTrue $state.restorationVerified)) {
         $reasons.Add('its transaction is not Restored and verified')
         return ,$reasons.ToArray()
     }
-    $obligations = if ($null -ne $state.PSObject.Properties['obligations']) { $state.obligations } else { $null }
-    if ($null -eq $obligations) { return ,$reasons.ToArray() }
+    if ($null -eq $state.PSObject.Properties['obligations'] -or $state.obligations -isnot [pscustomobject]) {
+        $reasons.Add('its restoration obligations were never journaled (a legacy or interrupted run; the owner resolves it)')
+        return ,$reasons.ToArray()
+    }
+    # The journaled obligations, and every run-bound sidecar present beside
+    # the journal whether or not it is listed there.
+    $obligations = [ordered]@{}
+    foreach ($property in $state.obligations.PSObject.Properties) { $obligations[$property.Name] = [string]$property.Value }
+    foreach ($conventional in @(@('protectedSaves', 'protected-saves-before.json'), @('displayRegistry', 'display-registry.json'), @('displayPhysical', 'display-physical.json'))) {
+        $sidecarPath = Join-Path $directory $conventional[1]
+        if (-not $obligations.Contains($conventional[0]) -and (Test-Path -LiteralPath $sidecarPath -PathType Leaf)) { $obligations[$conventional[0]] = $sidecarPath }
+    }
     $read = { param([string]$Path) if ($Path -and (Test-Path -LiteralPath $Path -PathType Leaf)) { try { Read-KbpJson $Path } catch { $null } } else { $null } }
     $boundTo = { param($Record) $null -ne $Record -and $null -ne $Record.PSObject.Properties['runId'] -and [string]$Record.runId -ceq $RunId }
-    if ($null -ne $obligations.PSObject.Properties['protectedSaves']) {
-        $baseline = & $read ([string]$obligations.protectedSaves)
-        if (-not (& $boundTo $baseline) -or -not (Test-KbpTrue $baseline.compared) -or @($baseline.blocking).Count -ne 0 -or
-            (Test-Path -LiteralPath (Join-Path $StateRoot "protected-save-violations\$RunId.json"))) {
-            $reasons.Add('its protected-save comparison is not made clean')
+    if ($obligations.Contains('protectedSaves')) {
+        $baseline = & $read $obligations['protectedSaves']
+        $clean = (& $boundTo $baseline) -and $null -ne $baseline.PSObject.Properties['compared'] -and (Test-KbpTrue $baseline.compared)
+        if ($clean -and (@($baseline.blocking).Count -ne 0 -or (Test-Path -LiteralPath (Join-Path $StateRoot "protected-save-violations\$RunId.json")))) {
+            $resolution = if ($null -ne $baseline.PSObject.Properties['resolution']) { $baseline.resolution } else { $null }
+            $acknowledged = Get-KbpViolationAcknowledgement $StateRoot $RunId
+            $clean = $null -ne $resolution -and $null -ne $acknowledged -and
+                $null -ne $resolution.PSObject.Properties['violationRecordSha256'] -and [string]$resolution.violationRecordSha256 -ceq $acknowledged.violationRecordSha256 -and
+                $null -ne $resolution.PSObject.Properties['acknowledgementSha256'] -and [string]$resolution.acknowledgementSha256 -ceq $acknowledged.acknowledgementSha256
         }
+        if (-not $clean) { $reasons.Add('its protected-save comparison is neither clean nor an acknowledged, resolved change') }
     }
     foreach ($name in @('displayRegistry', 'displayPhysical')) {
-        if ($null -ne $obligations.PSObject.Properties[$name]) {
-            $sidecar = & $read ([string]$obligations.$name)
-            if (-not (& $boundTo $sidecar) -or -not (Test-KbpTrue $sidecar.restored)) { $reasons.Add("its $name snapshot is not restored and verified") }
+        if ($obligations.Contains($name)) {
+            $sidecar = & $read $obligations[$name]
+            if (-not (& $boundTo $sidecar) -or $null -eq $sidecar.PSObject.Properties['restored'] -or -not (Test-KbpTrue $sidecar.restored)) {
+                $reasons.Add("its $name snapshot is not restored and verified")
+            }
         }
     }
-    if ($null -ne $obligations.PSObject.Properties['heroismPreparation']) {
-        $preparation = & $read ([string]$obligations.heroismPreparation)
-        $status = if ($null -ne $preparation -and $preparation.status -is [string]) { [string]$preparation.status } else { '' }
+    if ($obligations.Contains('heroismPreparation')) {
+        $preparation = & $read $obligations['heroismPreparation']
+        $status = if ($null -ne $preparation -and $null -ne $preparation.PSObject.Properties['status'] -and $preparation.status -is [string]) { [string]$preparation.status } else { '' }
         $settled = (& $boundTo $preparation) -and @('Prepared', 'RolledBack') -ccontains $status
         if (-not $settled -and (& $boundTo $preparation) -and $status -ceq 'BackedUp' -and $null -ne $preparation.PSObject.Properties['workingPath'] -and
             (Test-Path -LiteralPath ([string]$preparation.workingPath) -PathType Leaf)) {
@@ -1056,8 +1234,9 @@ function Get-KbpRunUnsettledReasons([string]$StateRoot, [string]$RunId, [string]
     return ,$reasons.ToArray()
 }
 
-function Test-KbpRunSettled([string]$StateRoot, [string]$RunId, [string]$StagingRoot, [string]$BackupRoot) {
-    return (Get-KbpRunUnsettledReasons $StateRoot $RunId $StagingRoot $BackupRoot).Count -eq 0
+function Test-KbpRunSettled([string]$StateRoot, [string]$RunId, [string]$StagingRoot, [string]$BackupRoot, $Provenance) {
+    $reasons = Get-KbpRunUnsettledReasons $StateRoot $RunId $StagingRoot $BackupRoot $Provenance
+    return $reasons.Count -eq 0
 }
 
 # Focused re-review: a harness test path is inside this checkout's
@@ -1235,7 +1414,18 @@ function Enter-KbpRuntimeTransaction {
         # The Kingmaker native-test reservation the calling tool (Deploy-Local
         # or the launcher) already holds for exactly this run; it stays the
         # caller's. Without it the entry acquires its own.
-        [string]$ReservationToken
+        [string]$ReservationToken,
+        # The caller's restoration obligations (name -> evidence path),
+        # journaled with the first transaction state, before any is incurred
+        # (none for a standalone deployment).
+        [System.Collections.IDictionary]$Obligations,
+        # Run under this run's lock, after the first transaction state and
+        # before anything is staged: the caller takes and journals its
+        # restoration baselines (argument: the transaction folder).
+        [scriptblock]$BeforeStaging,
+        # Filled for the caller that owns the reservation: created = $true
+        # once this entry created anything of the run (its lock first).
+        [hashtable]$Provenance
     )
     # The Kingmaker native-test reservation comes first (docs/NATIVE-RESERVATION.md),
     # before any process, installation or state observation: borrowed only for
@@ -1253,6 +1443,7 @@ function Enter-KbpRuntimeTransaction {
     # per-run mutex) cannot interleave with this entry.
     $runMutex = [Threading.Mutex]::new($false, ('Global\KbpRestore-' + $RunId.ToLowerInvariant()))
     $runMutexHeld = $false
+    $retireOwnedLease = $false
     try {
     try { $runMutexHeld = $runMutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $runMutexHeld = $true }
     $lockTaken = $false
@@ -1286,6 +1477,7 @@ function Enter-KbpRuntimeTransaction {
         if (Test-Path -LiteralPath $path) { throw "Run-owned path already exists: $path" }
     }
     $lockTaken = $true
+    if ($null -ne $Provenance) { $Provenance.created = $true }
     New-KbpOwnedLock $lockPath $RunId $token
     $fixtureLock = Get-KbpDefaultFixtureLockPath $StateRoot
     if ($PSBoundParameters.ContainsKey('KnownKingmakerProcessIds')) {
@@ -1360,6 +1552,7 @@ function Enter-KbpRuntimeTransaction {
         compatibilityMods = @()
         externallyStagedMods = @($externallyStaged); externallyStagedModsRestored = $false
         activatedAtUtc = $null; restoredAtUtc = $null; restorationFailure = $null
+        obligations = $(if ($null -ne $Obligations) { $Obligations } else { [ordered]@{} })
     }
     Write-KbpJsonAtomic $statePath $state
     }
@@ -1403,7 +1596,14 @@ function Enter-KbpRuntimeTransaction {
         }
         throw $preStateFailure
     }
+    $leaseCheck = { Assert-KbpNativeReservation -RunId $RunId -Token $entryToken -StateRoot $StateRoot -Targets $leaseTargets `
+        -IncidentDirectory $transactionRoot -Progress "entry $($state.status)" }
     try {
+        if ($null -ne $BeforeStaging) {
+            # The caller's baselines, under this run's lock and before staging.
+            & $leaseCheck
+            & $BeforeStaging $transactionRoot | Out-Null
+        }
         $mod = Expand-KbpPackageToStaging -PackagePath $ownedPackage -StagingRunRoot $stagingRunRoot
         $stagedMods = Join-Path $stagingRunRoot 'Mods'
         New-Item -ItemType Directory -Path $stagedMods | Out-Null
@@ -1439,8 +1639,6 @@ function Enter-KbpRuntimeTransaction {
         Write-KbpJsonAtomic $statePath $state
 
         $originalMoveAttempts = 0
-        $leaseCheck = { Assert-KbpNativeReservation -RunId $RunId -Token $entryToken -StateRoot $StateRoot -Targets $leaseTargets `
-            -IncidentDirectory $transactionRoot -Progress "entry $($state.status)" }
         if ($originalExisted) {
             $originalMoveAttempts = Move-KbpDirectoryWithRetry -Source $mods -Destination $originalBackup `
                 -Attempts $MoveAttempts -DelayMilliseconds $MoveDelayMilliseconds -BeforeAttempt $leaseCheck
@@ -1470,16 +1668,18 @@ function Enter-KbpRuntimeTransaction {
         catch {
             throw "Runtime entry failed and restoration also failed. Entry: $($entryFailure.Exception.Message) Restore: $($_.Exception.Message)"
         }
-        # The rollback verified the run's restoration: an own reservation goes last.
-        if ($ownsLease -and (Test-KbpRunSettled $StateRoot $RunId $StagingRoot $BackupRoot)) {
-            Complete-KbpRunReservation -StateRoot $StateRoot -RunId $RunId -Token $entryToken -Targets $leaseTargets
-        }
+        # The rollback verified the run's restoration: an own reservation goes
+        # last, after the local mutex (below).
+        $retireOwnedLease = $ownsLease
         throw $entryFailure
     }
     }
     finally {
         if ($runMutexHeld) { $runMutex.ReleaseMutex() }
         $runMutex.Dispose()
+        if ($retireOwnedLease -and (Test-KbpRunSettled $StateRoot $RunId $StagingRoot $BackupRoot)) {
+            Complete-KbpRunReservation -StateRoot $StateRoot -RunId $RunId -Token $entryToken -Targets $leaseTargets
+        }
     }
 }
 
@@ -1677,9 +1877,14 @@ function Restore-KbpRuntimeTransaction {
         $state.restoredAtUtc = [DateTime]::UtcNow.ToString('o')
         Write-KbpJsonAtomic $statePath $state
         Remove-KbpOwnedLock $state.lockPath $RunId $state.token
-        # Released last, after the verified restoration and its lock; a failed
-        # restoration (below) keeps it for the owner.
-        if ($releaseLease) { Complete-KbpRunReservation -StateRoot $StateRoot -RunId $RunId -Token $restoreToken -Targets $leaseTargets }
+        # Released last, after the verified restoration and its lock, and only
+        # when the run is settled; a failed restoration (below) or an
+        # outstanding obligation keeps it for the owner.
+        if ($releaseLease) {
+            $unsettled = Get-KbpRunUnsettledReasons $StateRoot $RunId
+            if ($unsettled.Count -eq 0) { Complete-KbpRunReservation -StateRoot $StateRoot -RunId $RunId -Token $restoreToken -Targets $leaseTargets }
+            else { Write-Warning ("Run $RunId keeps its Kingmaker native-test reservation for the owner: " + ($unsettled -join '; ')) }
+        }
         return $state
     }
     catch {
@@ -1693,4 +1898,18 @@ function Restore-KbpRuntimeTransaction {
         Write-KbpJsonAtomic $statePath $state
         throw "Runtime restoration failed closed for run $RunId. State: $statePath Cause: $($_.Exception.Message)"
     }
+}
+
+# Offline tests of the public entrypoints only: with a private test
+# reservation, KBP_TEST_LAB_ROOT (a harness test folder) stands in for the
+# lab's runtime roots and its game folder for the configured installation.
+$script:KbpTestGamePath = $null
+if (-not [string]::IsNullOrWhiteSpace([string]$env:KBP_TEST_RESERVATION_ROOT) -and -not [string]::IsNullOrWhiteSpace([string]$env:KBP_TEST_LAB_ROOT)) {
+    if (-not (Test-KbpHarnessTestPath $env:KBP_TEST_LAB_ROOT)) { throw "KBP_TEST_LAB_ROOT is not inside this checkout's artifacts\runtime-harness-tests: $env:KBP_TEST_LAB_ROOT" }
+    $script:KbpLabRoot = [IO.Path]::GetFullPath($env:KBP_TEST_LAB_ROOT).TrimEnd('\')
+    $script:KbpRuntimeStateRoot = Join-Path $script:KbpLabRoot 'runtime-state'
+    $script:KbpRuntimeStagingRoot = Join-Path $script:KbpLabRoot 'runtime-staging'
+    $script:KbpRuntimeBackupRoot = Join-Path $script:KbpLabRoot 'runtime-backups'
+    $script:KbpRuntimeEvidenceRoot = Join-Path $script:KbpLabRoot 'runtime-evidence'
+    $script:KbpTestGamePath = Join-Path $script:KbpLabRoot 'game'
 }

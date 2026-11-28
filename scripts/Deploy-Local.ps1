@@ -9,7 +9,13 @@ param(
     [ValidatePattern('^([0-9a-f]{64})?$')][string]$ExpectedPackageSha256,
     # The Kingmaker native-test reservation the public launcher holds for this
     # run (it keeps it); a real standalone deployment acquires its own first.
-    [ValidatePattern('^([0-9a-f]{32})?$')][string]$ReservationToken
+    [ValidatePattern('^([0-9a-f]{32})?$')][string]$ReservationToken,
+    # The launcher's restoration obligations and its baseline step, run by the
+    # transaction under its lock before staging (Enter-KbpRuntimeTransaction).
+    [System.Collections.IDictionary]$Obligations,
+    [scriptblock]$BeforeStaging,
+    # What the entry created for this run (the launcher's settlement reads it).
+    [hashtable]$Provenance
 )
 
 Set-StrictMode -Version Latest
@@ -22,6 +28,7 @@ $WhatIfPreference = $false
 # A real standalone deployment reserves before any mutable read and keeps the
 # reservation with the transaction it enters; a refusal before that releases.
 $deployLease = $null
+if ($null -eq $Provenance) { $Provenance = @{ created = $false } }
 # Configuration only before the reservation; the installation is inspected under it.
 $gameForLease = if ($KingmakerInstallDir) { [IO.Path]::GetFullPath($KingmakerInstallDir) } else { Get-KbpConfiguredGamePath }
 $deployTargets = @($script:KbpRuntimeStagingRoot, $script:KbpRuntimeBackupRoot, $gameForLease)
@@ -61,13 +68,15 @@ if (-not $PSCmdlet.ShouldProcess(
 Enter-KbpRuntimeTransaction -PackagePath $PackagePath -KingmakerInstallDir $KingmakerInstallDir `
     -StateRoot $script:KbpRuntimeStateRoot -StagingRoot $script:KbpRuntimeStagingRoot `
     -BackupRoot $script:KbpRuntimeBackupRoot -RunId $RunId `
-    -CompatibilityProfile $compatibilityProfile -ExpectedPackageSha256 $ExpectedPackageSha256 -ReservationToken $ReservationToken
+    -CompatibilityProfile $compatibilityProfile -ExpectedPackageSha256 $ExpectedPackageSha256 -ReservationToken $ReservationToken `
+    -Obligations $Obligations -BeforeStaging $BeforeStaging -Provenance $Provenance
 }
 finally {
     # An own reservation stays with an entered (active) transaction; it is
-    # released only when nothing of the run remains unresolved (refused before
-    # any change, or rolled back and verified).
-    if ($null -ne $deployLease -and (Test-KbpRunSettled $script:KbpRuntimeStateRoot $RunId $script:KbpRuntimeStagingRoot $script:KbpRuntimeBackupRoot)) {
+    # released only when nothing of the run remains unresolved: the entry
+    # created nothing (a pre-existing path of the run is not its residue), or
+    # rolled back and verified what it created.
+    if ($null -ne $deployLease -and (Test-KbpRunSettled $script:KbpRuntimeStateRoot $RunId $script:KbpRuntimeStagingRoot $script:KbpRuntimeBackupRoot $Provenance)) {
         Complete-KbpRunReservation -StateRoot $script:KbpRuntimeStateRoot -RunId $RunId -Token $deployLease.token -Targets $deployTargets
     }
 }

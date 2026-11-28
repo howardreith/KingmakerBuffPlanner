@@ -416,6 +416,41 @@ function Complete-KbpProtectedSaveComparison {
     return $comparison
 }
 
+# The owner's resolution of a run's blocking protected-save change, decided
+# once its comparison is complete (the first comparison is kept as it was):
+# the violation record must carry the owner's exact acknowledgement, and the
+# save folder must again match the run's baseline under the run's policy (the
+# owner restored the bytes). Recorded in the baseline as resolution; returns
+# $null when recorded (or nothing is blocking), else why it is not resolved.
+function Resolve-KbpProtectedSaveViolation {
+    param([Parameter(Mandatory = $true)][string]$BaselinePath, [string]$StateRoot = $script:KbpRuntimeStateRoot)
+    $baseline = Read-KbpJson $BaselinePath
+    if (-not (Test-KbpTrue $baseline.compared)) { return 'the comparison is not complete' }
+    $runId = [string]$baseline.runId
+    $recorded = Test-Path -LiteralPath (Join-Path $StateRoot "protected-save-violations\$runId.json")
+    if (@($baseline.blocking).Count -eq 0 -and -not $recorded) { return $null }
+    if ($null -ne $baseline.PSObject.Properties['resolution']) { return $null }
+    $acknowledged = Get-KbpViolationAcknowledgement $StateRoot $runId
+    if ($null -eq $acknowledged) { return 'the violation record has no exact owner acknowledgement' }
+    if (@($baseline.files).Count -eq 0) { return 'the baseline has no file inventory to compare with' }
+    Assert-KbpNotRunning
+    $before = [ordered]@{}
+    foreach ($file in @($baseline.files)) {
+        $before[[string]$file.name] = [pscustomobject]@{ length = [long]$file.length; sha256 = [string]$file.sha256 }
+    }
+    $savePolicy = Get-KbpProtectedSavePolicy -Scenario ([string]$baseline.scenario) -FixtureFamily ([string]$baseline.fixtureFamily) `
+        -WorkingFileName ([string]$baseline.workingFileName)
+    $violations = Compare-KbpSaveFolderSnapshot -Before $before -After (Get-KbpSaveFolderSnapshot -SaveRoot ([string]$baseline.saveRoot)) `
+        -AllowedChangedFileNames @($savePolicy.allowedChanged)
+    $remaining = @($violations | Where-Object { $_ -notlike 'new:*' -or $savePolicy.newFilesBlocking })
+    if ($remaining.Count -ne 0) { return 'the save folder still differs from the baseline: ' + ($remaining -join ', ') }
+    $baseline | Add-Member -NotePropertyName resolution -NotePropertyValue ([ordered]@{
+        violationRecordSha256 = $acknowledged.violationRecordSha256; acknowledgementSha256 = $acknowledged.acknowledgementSha256
+        savesMatchBaselineAtUtc = [DateTime]::UtcNow.ToString('o') }) -Force
+    Write-KbpJsonAtomic $BaselinePath $baseline
+    return $null
+}
+
 # Focused re-review: what the launcher does with the Mods folder at the end
 # of a run, as one tested rule: nothing without a transaction; blocked while
 # the game runs; withheld while a kept protected-save comparison is
@@ -2459,7 +2494,11 @@ function New-KbpRunCompletionRecord {
         # Re-review (harness): a scenario without a fixture save compares
         # no saves; focused re-review: its saves are then recorded as not
         # known (null), never as clean, and a reported failure still counts.
-        [bool]$ProtectedSavesApplicable = $true)
+        [bool]$ProtectedSavesApplicable = $true,
+        # The Kingmaker native-test reservation's disposition when it was not
+        # released (kept for the owner, or a failed release): recorded in its
+        # own field, apart from restorationFailure, and never complete.
+        [string]$ReservationFailure)
     $restored = $false
     if (-not [string]::IsNullOrWhiteSpace($TransactionStatePath) -and
         (Test-Path -LiteralPath $TransactionStatePath -PathType Leaf)) {
@@ -2490,7 +2529,9 @@ function New-KbpRunCompletionRecord {
         protectedSavesCompared = $ProtectedSavesCompared
         protectedSavesClean = $clean
         manualRehearsal = $ManualRehearsal
-        complete = ($game -ceq 'PASS') -and $HarnessSucceeded -and $KingmakerExited -and $restored -and $savesSettled
+        reservationFailure = if ([string]::IsNullOrWhiteSpace($ReservationFailure)) { $null } else { $ReservationFailure }
+        complete = ($game -ceq 'PASS') -and $HarnessSucceeded -and $KingmakerExited -and $restored -and $savesSettled -and
+            [string]::IsNullOrWhiteSpace($ReservationFailure)
         completedAtUtc = [DateTime]::UtcNow.ToString('o')
     }
 }

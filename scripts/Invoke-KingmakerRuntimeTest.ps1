@@ -166,9 +166,11 @@ if (-not $requestedWhatIf) {
     $launchLease = Enter-KbpNativeReservation -RunId $launchRunId -Purpose 'runtime-launch' -StateRoot $script:KbpRuntimeStateRoot -Targets $launchTargets
 }
 $launchLeaseLost = $null
-# A fresh ownership check (never cached) before each shared action.
+# A fresh ownership check (never cached) before each shared action; a detected
+# loss is terminal for every later shared action of this run.
 function Test-KbpLaunchLease([string]$Progress = 'launcher') {
     if ($null -eq $launchLease) { return $true }
+    if ($null -ne $script:launchLeaseLost) { return $false }
     $incident = Join-Path $script:KbpRuntimeStateRoot "transactions\$launchRunId"
     try {
         Assert-KbpNativeReservation -RunId $launchRunId -Token $launchLease.token -StateRoot $script:KbpRuntimeStateRoot -Targets $launchTargets `
@@ -178,6 +180,7 @@ function Test-KbpLaunchLease([string]$Progress = 'launcher') {
     catch { if ($null -eq $script:launchLeaseLost) { $script:launchLeaseLost = $_.Exception.Message }; return $false }
 }
 try {
+if ($null -ne $launchLease) { Invoke-KbpTestPause 'launch-reserved' }
 # Review of f7726c9..1332ed8, P3-J: ValidateSet binds case-insensitively,
 # but every later comparison is case-sensitive; continue with the
 # canonical spelling of each value (for example -Scenario LIVE-CAST-QUAL).
@@ -494,87 +497,108 @@ $screenEvidence = $null
 $screenEvidenceFailure = $null
 $displayFailure = $null
 $restoreFailure = $null
+$reservationFailure = $null
 $runFailure = $null
 $runSucceeded = $false
 $result = $null
 try {
-    # Every restoration baseline the scenario needs is taken and checked under
-    # the reservation before deployment changes anything; it is journaled
-    # beside the transaction once that exists. A baseline that cannot be taken
-    # stops the run with nothing deployed.
-    $capturedSaves = $null
-    $capturedDisplay = $null
-    $capturedRegistry = $null
-    if ($null -ne $savePair) {
-        $capturedSaves = Get-KbpSaveFolderSnapshot -SaveRoot $protectedSaveRoot
-        $capturedWorking = $capturedSaves[[string]$savePair.working.fileName]
-        if ($null -eq $capturedWorking -or [string]$capturedWorking.sha256 -cne [string]$savePair.working.sha256) {
-            throw "The WORKING save changed after it was bound: $($savePair.working.fileName)"
-        }
+    # Pure checks under the reservation, before any shared change (a refusal
+    # here releases it): the WORKING save still has its bound bytes and the
+    # display mode still fits the session.
+    if ($null -ne $savePair -and (Get-KbpSha256 ([string]$savePair.working.path)) -cne [string]$savePair.working.sha256) {
+        throw "The WORKING save no longer has its bound bytes: $($savePair.working.fileName)"
     }
+    if ($null -ne $displaySize -and -not (Test-KbpDisplayModeSupported -Size $displaySize -DisplaySize ([string](Get-KbpSessionDisplaySnapshot).primarySize))) {
+        throw "DisplayMode $DisplayMode no longer fits the session display; nothing was launched."
+    }
+    # The run's restoration obligations, journaled with the transaction's
+    # first state (before any is incurred), so release requires their typed
+    # completion evidence.
+    $runObligations = [ordered]@{}
+    if ($null -ne $savePair) { $runObligations.protectedSaves = Join-Path $transactionRecord 'protected-saves-before.json' }
+    if ($Scenario -ceq 'live-heroism-fixture-prepare' -and $null -ne $savePair) { $runObligations.heroismPreparation = Join-Path $evidence 'heroism-preparation-transaction.json' }
     if ($null -ne $displaySize) {
-        $capturedDisplay = Get-KbpSessionDisplaySnapshot
-        if (-not (Test-KbpDisplayModeSupported -Size $displaySize -DisplaySize ([string]$capturedDisplay.primarySize))) {
-            throw "DisplayMode $DisplayMode no longer fits the session display $($capturedDisplay.primarySize); nothing was launched."
-        }
-        $capturedRegistry = Get-KbpRegistryValueSnapshot -KeyPath $script:KbpGameRegistryKey
+        $runObligations.displayPhysical = Join-Path $transactionRecord 'display-physical.json'
+        $runObligations.displayRegistry = Join-Path $transactionRecord 'display-registry.json'
     }
+    # Final review C2 and its re-reviews: every restoration baseline is taken
+    # by the transaction once this run holds its deployment lock (the other
+    # lab checks it) and before anything is staged, and is durable before it
+    # returns: the saves (the WORKING save, bound above and by any allowance,
+    # re-read as bytes), the Heroism preimage, the session display and the
+    # game registry key, each observed there.
+    $launchCapture = @{}
+    $launchRegistryKey = $script:KbpGameRegistryKey
+    $launchBaselines = {
+        param([string]$TransactionDirectory)
+        if ($null -ne $displaySize) {
+            $displayLocked = Get-KbpSessionDisplaySnapshot
+            if (-not (Test-KbpDisplayModeSupported -Size $displaySize -DisplaySize ([string]$displayLocked.primarySize))) {
+                throw "DisplayMode $DisplayMode no longer fits the session display $($displayLocked.primarySize); nothing was launched."
+            }
+            $registryLocked = Get-KbpRegistryValueSnapshot -KeyPath $launchRegistryKey
+        }
+        if ($null -ne $savePair) {
+            $savesLocked = Get-KbpSaveFolderSnapshot -SaveRoot $protectedSaveRoot
+            $workingLocked = $savesLocked[[string]$savePair.working.fileName]
+            if ($null -eq $workingLocked -or [string]$workingLocked.sha256 -cne [string]$savePair.working.sha256) {
+                throw "The WORKING save changed after it was bound: $($savePair.working.fileName)"
+            }
+            $launchCapture.protectedBaselinePath = Save-KbpProtectedSaveBaseline -TransactionDirectory $TransactionDirectory `
+                -RunId $runId -Scenario $Scenario -FixtureFamily $FixtureFamily `
+                -WorkingFileName ([string]$savePair.working.fileName) -SaveRoot $protectedSaveRoot -Snapshot $savesLocked
+            $launchCapture.protectedBefore = $savesLocked
+            if ($Scenario -ceq 'live-heroism-fixture-prepare') {
+                Save-KbpHeroismWorkingBackup -WorkingPath $savePair.working.path -EvidenceDirectory $evidence `
+                    -ExpectedSha256 $savePair.working.sha256 -RunId $runId
+            }
+        }
+        if ($null -ne $displaySize) {
+            # The physical state the run owns for verification, observed under
+            # the lock; a pre-lock user change is not misattributed to the run.
+            Save-KbpPhysicalDisplaySnapshotFile -Path (Join-Path $TransactionDirectory 'display-physical.json') `
+                -Snapshot $displayLocked -RunId $runId -ExpectedWindowSize $displaySize
+            $launchCapture.displayPhysicalBefore = $displayLocked
+            $launchCapture.displayPhysicalPath = Join-Path $TransactionDirectory 'display-physical.json'
+            Save-KbpRegistrySnapshotFile -Path (Join-Path $TransactionDirectory 'display-registry.json') -KeyPath $launchRegistryKey `
+                -Snapshot $registryLocked -RunId $runId
+            $launchCapture.displayRegistryPath = Join-Path $TransactionDirectory 'display-registry.json'
+        }
+    }
+    $launchProvenance = @{ created = $false }
     $sharedMutationStarted = $true
-    $statePath = & (Join-Path $PSScriptRoot 'Deploy-Local.ps1') -PackagePath $package -ExpectedPackageSha256 $buildManifest.packageSha256 `
-        -RunId $runId -CompatibilityProfileId $CompatibilityProfileId -LoaderId $LoaderId -ReservationToken $launchLease.token `
-        -Confirm:$false | Select-Object -Last 1
-    $transactionEntered = $true
-    # Final review C2 and its re-review: the saves are read only once this
-    # run holds its lock (the other lab checks it), the baseline is kept
-    # beside the transaction before anything runs, and the WORKING save bound
-    # above (and by any allowance) must still be the same bytes.
-    if ($null -ne $savePair) {
-        $protectedBefore = $capturedSaves
-        $protectedBaselinePath = Save-KbpProtectedSaveBaseline -TransactionDirectory (Split-Path -Parent $statePath) `
-            -RunId $runId -Scenario $Scenario -FixtureFamily $FixtureFamily `
-            -WorkingFileName ([string]$savePair.working.fileName) -SaveRoot $protectedSaveRoot -Snapshot $protectedBefore
-        $workingBefore = $protectedBefore[[string]$savePair.working.fileName]
-        if ($null -eq $workingBefore -or [string]$workingBefore.sha256 -cne [string]$savePair.working.sha256) {
-            throw "The WORKING save changed after it was bound: $($savePair.working.fileName)"
-        }
-        if ($Scenario -ceq 'live-heroism-fixture-prepare') {
-            Save-KbpHeroismWorkingBackup -WorkingPath $savePair.working.path -EvidenceDirectory $evidence `
-                -ExpectedSha256 $savePair.working.sha256 -RunId $runId
-        }
+    try {
+        $statePath = & (Join-Path $PSScriptRoot 'Deploy-Local.ps1') -PackagePath $package -ExpectedPackageSha256 $buildManifest.packageSha256 `
+            -RunId $runId -CompatibilityProfileId $CompatibilityProfileId -LoaderId $LoaderId -ReservationToken $launchLease.token `
+            -Obligations $runObligations -BeforeStaging $launchBaselines -Provenance $launchProvenance `
+            -Confirm:$false | Select-Object -Last 1
+        $transactionEntered = $true
     }
-    # The run's restoration obligations and their authoritative locations are
-    # journaled, so release requires their typed completion evidence.
-    $obligations = [ordered]@{}
-    if ($null -ne $protectedBaselinePath) { $obligations.protectedSaves = $protectedBaselinePath }
-    if ($Scenario -ceq 'live-heroism-fixture-prepare' -and $null -ne $savePair) { $obligations.heroismPreparation = (Join-Path $evidence 'heroism-preparation-transaction.json') }
-    if ($null -ne $displaySize) {
-        $obligations.displayPhysical = Join-Path $script:KbpRuntimeStateRoot "transactions\$runId\display-physical.json"
-        $obligations.displayRegistry = Join-Path $script:KbpRuntimeStateRoot "transactions\$runId\display-registry.json"
-    }
-    if ($obligations.Count -gt 0) {
-        $obligationState = Read-KbpJson $statePath
-        $obligationState | Add-Member -NotePropertyName obligations -NotePropertyValue $obligations -Force
-        Write-KbpJsonAtomic $statePath $obligationState
+    finally {
+        # The baselines the transaction took are this run's. A transaction
+        # its own rollback restored still has them to settle (the cleanup
+        # below compares and restores them under this reservation).
+        $protectedBaselinePath = $launchCapture['protectedBaselinePath']
+        $protectedBefore = $launchCapture['protectedBefore']
+        $displayPhysicalBefore = $launchCapture['displayPhysicalBefore']
+        $displayPhysicalPath = $launchCapture['displayPhysicalPath']
+        $displayRegistryPath = $launchCapture['displayRegistryPath']
+        if (-not $transactionEntered -and $launchProvenance.created -and
+            (Test-Path -LiteralPath (Join-Path $transactionRecord 'transaction.json') -PathType Leaf)) {
+            try { $transactionEntered = [string](Read-KbpJson (Join-Path $transactionRecord 'transaction.json')).status -ceq 'Restored' } catch { }
+        }
     }
     if ($null -ne $displaySize) {
-        # Re-read only after the runtime lock is held. This is the physical
-        # state the run owns for verification; a pre-lock user change is not
-        # misattributed to the run.
-        $displayPhysicalBefore = $capturedDisplay
-        $displayPhysicalPath = Join-Path $script:KbpRuntimeStateRoot "transactions\$runId\display-physical.json"
-        Save-KbpPhysicalDisplaySnapshotFile -Path $displayPhysicalPath `
-            -Snapshot $displayPhysicalBefore -RunId $runId -ExpectedWindowSize $displaySize
-        $displayRegistryPath = Join-Path $script:KbpRuntimeStateRoot "transactions\$runId\display-registry.json"
-        Save-KbpRegistrySnapshotFile -Path $displayRegistryPath -KeyPath $script:KbpGameRegistryKey `
-            -Snapshot $capturedRegistry -RunId $runId
-        # The snapshot above is the owner's exact state; the windowed values
+        # The baselines above are the owner's exact state; the windowed values
         # apply to this run only and are restored by it (the game's saved
         # options otherwise override Unity's command-line screen flags).
+        if (-not (Test-KbpLaunchLease 'before the windowed game settings')) { throw $launchLeaseLost }
         Set-KbpWindowedScreenValues -KeyPath $script:KbpGameRegistryKey -Size $displaySize
         if ($AcceptanceGameLocale) {
             # The complete registry preimage is already durable under the transaction lock.
             $localeBytes = if ($AcceptanceGameLocale -ieq 'zhCN') { [Text.Encoding]::ASCII.GetBytes("zhCN`0") }
                 else { [Text.Encoding]::ASCII.GetBytes("enGB`0") }
+            if (-not (Test-KbpLaunchLease 'before the game locale setting')) { throw $launchLeaseLost }
             Set-ItemProperty -LiteralPath $script:KbpGameRegistryKey -Name 'LocalePref_h3990592140' -Type Binary -Value $localeBytes -ErrorAction Stop
         }
     }
@@ -585,6 +609,7 @@ try {
         if ($sentinel.runId -cne $runId -or $sentinel.statePath -cne $statePath) { throw 'Locale fixture requires the active candidate transaction.' }
         $settings = Join-Path $mods 'KingmakerBuffPlanner/Settings.xml'
         $preference = if ($AcceptancePlannerLanguage -ieq 'zhCN') { 'zhCN' } else { 'enGB' }
+        if (-not (Test-KbpLaunchLease 'before the planner language setting')) { throw $launchLeaseLost }
         $file = [IO.File]::Open($settings, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
         try {
             $bytes = [Text.Encoding]::UTF8.GetBytes("<PlannerLanguageSettings><Language>$preference</Language></PlannerLanguageSettings>")
@@ -1109,6 +1134,9 @@ public static class KbpPhysicalInput {
                                 [double]$physical.x, [double]$physical.y,
                                 [int]$physical.unityScreenWidth, [int]$physical.unityScreenHeight)
                             Start-Sleep -Milliseconds 250
+                            if ([string]$physical.action -ne 'hover' -and -not (Test-KbpLaunchLease 'physical input; after the hover, before the dispatch')) {
+                                throw $launchLeaseLost
+                            }
                             if ([string]$physical.action -eq 'click') {
                                 $deliveryDetail = [KbpPhysicalInput]::ClickAt($process.MainWindowHandle,
                                     [double]$physical.x, [double]$physical.y,
@@ -1127,6 +1155,8 @@ public static class KbpPhysicalInput {
                     }
                     catch {
                         [KbpPhysicalInput]::ReleaseTrackedKeys()
+                        # A lost reservation ends all input, never a retry.
+                        if ($null -ne $launchLeaseLost) { throw $launchLeaseLost }
                         $deliveryError = $_.Exception.Message
                         $physicalDeliveryAttempts[$actionId]++
                         Start-Sleep -Milliseconds 250
@@ -1368,24 +1398,25 @@ finally {
     # release - before the completion record, so that record reflects it.
     $finalKingmakerExited = @(Get-Process -Name Kingmaker -ErrorAction SilentlyContinue).Count -eq 0
     if ($null -ne $launchLease) {
-        $unsettled = @(Get-KbpRunUnsettledReasons $script:KbpRuntimeStateRoot $launchRunId $script:KbpRuntimeStagingRoot $script:KbpRuntimeBackupRoot)
-        if (-not $finalKingmakerExited) { $unsettled += 'a Kingmaker process is running at the final observation' }
-        foreach ($failure in @($restoreFailure, $displayFailure, $protectedSaveFailure)) { if ($null -ne $failure) { $unsettled += $failure } }
-        $launchVerified = -not $sharedMutationStarted -or $unsettled.Count -eq 0
-        $leaseFailure = $null
-        if ($launchVerified) {
-            try { Complete-KbpRunReservation -StateRoot $script:KbpRuntimeStateRoot -RunId $launchRunId -Token $launchLease.token -Targets $launchTargets }
-            catch { $leaseFailure = 'Kingmaker native-test reservation release failed: ' + $_.Exception.Message }
+        # The disposition is kept in its own field (the completion record's
+        # reservationFailure), apart from the restoration diagnoses.
+        try {
+            $unsettled = New-Object System.Collections.Generic.List[string]
+            if ($sharedMutationStarted) {
+                foreach ($reason in (Get-KbpRunUnsettledReasons $script:KbpRuntimeStateRoot $launchRunId $script:KbpRuntimeStagingRoot $script:KbpRuntimeBackupRoot $launchProvenance)) { $unsettled.Add($reason) }
+                if (-not $finalKingmakerExited) { $unsettled.Add('a Kingmaker process is running at the final observation') }
+                foreach ($failure in @($restoreFailure, $displayFailure, $protectedSaveFailure)) { if ($null -ne $failure) { $unsettled.Add($failure) } }
+            }
+            if ($unsettled.Count -eq 0) {
+                Complete-KbpRunReservation -StateRoot $script:KbpRuntimeStateRoot -RunId $launchRunId -Token $launchLease.token -Targets $launchTargets
+            }
+            else {
+                $reservationFailure = "Kingmaker native-test reservation kept for the owner (run $launchRunId is not verified restored: " + ($unsettled -join '; ') + ')'
+            }
         }
-        else {
-            $leaseFailure = "Kingmaker native-test reservation kept for the owner (run $launchRunId is not verified restored: " + ($unsettled -join '; ') + ')'
-        }
+        catch { $reservationFailure = 'Kingmaker native-test reservation kept for the owner (its settlement or release failed): ' + $_.Exception.Message }
         $launchLeaseSettled = $true
-        Write-Warning $(if ($null -eq $leaseFailure) { "Kingmaker native-test reservation released: $launchRunId" } else { $leaseFailure })
-        # The retained or failed outcome always reaches the completion record and the command result.
-        if ($null -ne $leaseFailure) {
-            $restoreFailure = if ($null -eq $restoreFailure) { $leaseFailure } elseif ($restoreFailure.Contains($leaseFailure)) { $restoreFailure } else { $restoreFailure + ' | ' + $leaseFailure }
-        }
+        Write-Warning $(if ($null -eq $reservationFailure) { "Kingmaker native-test reservation released: $launchRunId" } else { $reservationFailure })
     }
     # Review RC3: the whole-run terminal record, written last. Game-level
     # success (runtime-result.json) is kept separate: a run is complete
@@ -1409,7 +1440,8 @@ finally {
                 -KingmakerExited $completionExited -TransactionStatePath $completionTransaction `
                 -RestoreFailure $restoreFailure `
                 -ProtectedSavesCompared $protectedSavesCompared -ProtectedSaveFailure $protectedSaveFailure `
-                -ManualRehearsal ([bool]$ManualRehearseDone) -ProtectedSavesApplicable ($null -ne $savePair)
+                -ManualRehearsal ([bool]$ManualRehearseDone) -ProtectedSavesApplicable ($null -ne $savePair) `
+                -ReservationFailure $reservationFailure
             Write-KbpJsonAtomic (Join-Path $evidence 'run-completion.json') $completionRecord
             # Re-review: the orchestration record ends with the run's final
             # verdict, never the game's earlier PASS alone.
@@ -1452,6 +1484,7 @@ $failureParts = New-Object System.Collections.Generic.List[string]
 if ($null -ne $runFailure) { $failureParts.Add($runFailure.Exception.Message) }
 if ($null -ne $restoreFailure) { $failureParts.Add('Restoration: ' + $restoreFailure) }
 if ($null -ne $protectedSaveFailure) { $failureParts.Add('Protected saves: ' + $protectedSaveFailure) }
+if ($null -ne $reservationFailure) { $failureParts.Add('Reservation: ' + $reservationFailure) }
 if ($null -ne $completionFailure) { $failureParts.Add($completionFailure) }
 if ($failureParts.Count -eq 1 -and $null -ne $runFailure) { throw $runFailure }
 if ($failureParts.Count -ne 0) { throw ($failureParts -join ' | ') }

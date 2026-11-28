@@ -85,6 +85,7 @@ try {
         stagingRunRoot = $stagingRunRoot; lockPath = $lockPath
         restorationVerified = $false; stagedMutationObserved = $false
         observedStagedManifest = @(); restoredAtUtc = $null; restorationFailure = $null
+        obligations = [ordered]@{}
     })
     $restored = Restore-KbpRuntimeTransaction -RunId $runId -StateRoot $stateRoot `
         -FixtureMode -KnownKingmakerProcessIds @()
@@ -853,6 +854,12 @@ try {
         baselineName = 'Manual_402_KBP_AUTOMATION_BASELINE.zks'; workingName = 'Manual_403_KBP_AUTOMATION_WORKING.zks'
         publishedPaths = @((Join-Path $recoverRoot 'Manual_402_KBP_AUTOMATION_BASELINE.zks'))
         stagingRoot = (Join-Path $orphanState 'staging'); archiveRoot = ''
+        protectedInventory = $(
+            $inventory = [ordered]@{}
+            foreach ($save in @(Get-ChildItem -LiteralPath $recoverRoot -Filter '*.zks' -File | Where-Object { $_.Name -notlike '*_KBP_AUTOMATION_BASELINE.zks' })) {
+                $inventory[$save.Name] = Get-KbpSha256 $save.FullName
+            }
+            $inventory)
     })
     New-KbpOwnedLock (Join-Path $stateRoot 'fixture.lock') $orphanRun 'tok'
     $refused = $false
@@ -1738,12 +1745,16 @@ try {
     $modsAt = $finallyText.IndexOf("Restore-Local.ps1') -RunId `$runId")
     $savesAt = $finallyText.IndexOf('Complete-KbpProtectedSaveComparison -BaselinePath')
     $recordAt = $finallyText.IndexOf('New-KbpRunCompletionRecord')
-    $enteredAt = $launcherText.IndexOf('$transactionEntered = $true')
-    $snapshotAt = $launcherText.IndexOf('Save-KbpRegistrySnapshotFile -Path $displayRegistryPath')
-    $physicalSnapshotAt = $launcherText.IndexOf('Save-KbpPhysicalDisplaySnapshotFile -Path $displayPhysicalPath')
+    # The snapshots are taken by the baseline step the transaction runs under
+    # this run's lock before staging (passed to Deploy-Local).
+    $baselineStepAt = $launcherText.IndexOf('$launchBaselines = {')
+    $baselineStepPassedAt = $launcherText.IndexOf('-BeforeStaging $launchBaselines')
+    $snapshotAt = $launcherText.IndexOf("Save-KbpRegistrySnapshotFile -Path (Join-Path `$TransactionDirectory 'display-registry.json')")
+    $physicalSnapshotAt = $launcherText.IndexOf("Save-KbpPhysicalDisplaySnapshotFile -Path (Join-Path `$TransactionDirectory 'display-physical.json')")
     if ($registryAt -lt 0 -or $physicalAt -lt $registryAt -or $savesAt -lt $physicalAt -or
         $modsAt -lt $savesAt -or $recordAt -lt $modsAt -or
-        $enteredAt -lt 0 -or $snapshotAt -lt $enteredAt -or $physicalSnapshotAt -lt $enteredAt -or
+        $baselineStepAt -lt 0 -or $snapshotAt -lt $baselineStepAt -or $physicalSnapshotAt -lt $baselineStepAt -or
+        $baselineStepPassedAt -lt $snapshotAt -or $baselineStepPassedAt -lt $physicalSnapshotAt -or
         $finallyText -notmatch '\$restoreFailure = if \(\$null -eq \$restoreFailure\) \{ \$displayFailure \}') {
         throw 'Display/game-settings restoration is not inside the finally before the record, or drops its failure.'
     }
@@ -2057,14 +2068,16 @@ try {
         New-Item -ItemType Directory -Path $directory -Force | Out-Null
         New-Item -ItemType Directory -Path (Join-Path $rlEvidence $Run) -Force | Out-Null
         # A stand-in: a valid journal (so recovery admission takes a private
-        # reservation for it, one per run) without a Mods path, so a
-        # restoration fails at once, before any Mods move; its lock is a
-        # test file.
+        # reservation for it, one per run) whose recorded original backup
+        # does not exist, so a restoration fails at once, before any Mods
+        # move; its lock is a test file.
         $env:KBP_TEST_RESERVATION_ROOT = Join-Path $rlRoot ('reservation-' + $Run)
         $lock = Join-Path $rlRoot ($Run + '.lock')
         if ($HoldLock) { New-KbpOwnedLock $lock $Run 't' }
         Write-KbpJsonAtomic (Join-Path $directory 'transaction.json') ([ordered]@{
-            schemaVersion = 1; runId = $Run; status = $Status; restorationVerified = ($Status -ceq 'Restored'); lockPath = $lock; token = 't' })
+            schemaVersion = 1; runId = $Run; status = $Status; restorationVerified = ($Status -ceq 'Restored'); lockPath = $lock; token = 't'
+            modsPath = (Join-Path $rlRoot ($Run + '-mods')); originalExisted = $true; originalBackup = (Join-Path $rlRoot ($Run + '-original'))
+            stagedQuarantine = (Join-Path $rlRoot ($Run + '-staged')); stagingRunRoot = (Join-Path $rlRoot ($Run + '-staging')) })
         return (Save-KbpProtectedSaveBaseline -TransactionDirectory $directory -RunId $Run -Scenario 'live-cast-qual' `
             -FixtureFamily 'Automation' -WorkingFileName 'Manual_2_WORKING.zks' -SaveRoot $RecordedSaveRoot `
             -Snapshot (Get-KbpSaveFolderSnapshot -SaveRoot $saveFolder))
@@ -2107,7 +2120,7 @@ try {
     try { & $restoreScript -RunId 'rl-closeok' -CloseUnverifiableComparison -StateRoot $rlState -EvidenceRoot $rlEvidence -Confirm:$false }
     catch { $closeOkMessage = $_.Exception.Message }
     if ((Test-Path -LiteralPath (Join-Path $rlState 'protected-save-violations\rl-closeok.json')) -or
-        $closeOkMessage -notlike '*identity is invalid*' -or $closeOkMessage -like '*unverifiable*') {
+        $closeOkMessage -notlike '*Original Mods backup is missing*' -or $closeOkMessage -like '*unverifiable*') {
         throw ('A comparison that could be made was closed as unverifiable: ' + $closeOkMessage)
     }
     # A pending comparison whose lock is no longer the run's is never made.
@@ -2187,17 +2200,20 @@ try {
     # compares only an entered run, keeps the lock while a comparison is
     # unfinished, refuses a PASS after its abort, keeps the rehearsal to the
     # manual session, and never exits a success with an incomplete record.
-    # The saves are read under the Kingmaker native-test reservation, before
-    # deployment activates anything (the required baseline is checked first),
-    # and journaled beside the transaction once it exists.
+    # The saves are read under the Kingmaker native-test reservation by the
+    # baseline step the transaction runs under this run's lock before staging
+    # (the WORKING bytes re-read and checked first), which keeps the baseline
+    # beside the transaction before it returns.
     $reserveAt2 = $launcherText.IndexOf('$launchLease = Enter-KbpNativeReservation')
-    $snapshotAt2 = $launcherText.IndexOf('$capturedSaves = Get-KbpSaveFolderSnapshot -SaveRoot $protectedSaveRoot')
+    $hookAt2 = $launcherText.IndexOf('$launchBaselines = {')
+    $snapshotAt2 = $launcherText.IndexOf('$savesLocked = Get-KbpSaveFolderSnapshot -SaveRoot $protectedSaveRoot')
     $workingAt2 = $launcherText.IndexOf('throw "The WORKING save changed after it was bound:')
+    $baselineAt2 = $launcherText.IndexOf('$launchCapture.protectedBaselinePath = Save-KbpProtectedSaveBaseline')
     $deployAt2 = $launcherText.IndexOf("`$statePath = & (Join-Path `$PSScriptRoot 'Deploy-Local.ps1')")
+    $passedAt2 = $launcherText.IndexOf('-BeforeStaging $launchBaselines')
     $enteredAt2 = $launcherText.IndexOf('$transactionEntered = $true')
-    $baselineAt2 = $launcherText.IndexOf('$protectedBaselinePath = Save-KbpProtectedSaveBaseline')
-    if ($reserveAt2 -lt 0 -or $snapshotAt2 -lt $reserveAt2 -or $workingAt2 -lt $snapshotAt2 -or $deployAt2 -lt $workingAt2 -or
-        $enteredAt2 -lt $deployAt2 -or $baselineAt2 -lt $enteredAt2 -or
+    if ($reserveAt2 -lt 0 -or $hookAt2 -lt $reserveAt2 -or $snapshotAt2 -lt $hookAt2 -or $workingAt2 -lt $snapshotAt2 -or $baselineAt2 -lt $workingAt2 -or
+        $deployAt2 -lt $baselineAt2 -or $passedAt2 -lt $deployAt2 -or $enteredAt2 -lt $passedAt2 -or
         ([regex]::Matches($launcherText, 'Get-KbpSaveFolderSnapshot -SaveRoot \$protectedSaveRoot')).Count -ne 1 -or
         -not $launcherText.Contains('if ($transactionEntered -and $null -ne $protectedBefore) {') -or
         -not $launcherText.Contains("elseif (`$restoreDecision -ceq 'withheld-pending') {") -or
@@ -2233,9 +2249,9 @@ try {
     $fixtureText = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'New-KbpAutomationFixture.ps1')).Replace("`r`n", "`n")
     $teardownLockAt = $fixtureText.IndexOf('New-KbpOwnedLock $lockPath $RunId $teardownToken')
     $teardownCheckAt = if ($teardownLockAt -lt 0) { -1 } else { $fixtureText.IndexOf('Assert-KbpFixturePreconditions', $teardownLockAt) }
-    $teardownDeleteAt = if ($teardownLockAt -lt 0) { -1 } else { $fixtureText.IndexOf('Remove-Item -LiteralPath $baselinePath -Force', $teardownLockAt) }
+    $teardownDeleteAt = if ($teardownLockAt -lt 0) { -1 } else { $fixtureText.IndexOf('Complete-KbpTeardown $teardownJournal', $teardownLockAt) }
     if ($teardownLockAt -lt 0 -or $teardownCheckAt -lt 0 -or $teardownDeleteAt -lt $teardownCheckAt -or
-        -not $fixtureText.Contains('if ($deleted -or -not $deleting) {') -or
+        -not $fixtureText.Contains('if (-not $deleting) { Remove-KbpOwnedLock $lockPath $RunId $teardownToken }') -or
         -not $fixtureText.Contains("    Assert-KbpFixtureSavesSettled`n}") -or
         -not $fixtureText.Contains('Assert-KbpNoPendingProtectedSaveComparison $script:KbpRuntimeStateRoot') -or
         -not $fixtureText.Contains('Assert-KbpNoUnacknowledgedSaveViolation -StateRoot $script:KbpRuntimeStateRoot')) {
