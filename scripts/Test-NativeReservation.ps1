@@ -782,18 +782,19 @@ try {
         $baseCommit = (& git -C $repo merge-base HEAD origin/main).Trim()
         $baseTree = Join-Path $repo ('artifacts\loader-base-' + $baseCommit.Substring(0, 12))
         $baseResult = $null
+        # git and the base build write progress to stderr (an ErrorRecord in Windows PowerShell 5.1): captured, not thrown.
+        $priorPreference = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
         try {
-            if (Test-Path -LiteralPath $baseTree) { & git -C $repo worktree remove --force $baseTree | Out-Null }
-            & git -C $repo worktree add --detach $baseTree $baseCommit 2>&1 | Out-Null
+            if (Test-Path -LiteralPath $baseTree) { & git -C $repo worktree remove --force $baseTree *> $null }
+            & git -C $repo worktree add --detach $baseTree $baseCommit *> $null
             Copy-Item -LiteralPath (Join-Path $repo 'GamePath.props') -Destination $baseTree
-            $priorPreference = $ErrorActionPreference
-            $ErrorActionPreference = 'Continue'
-            try { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $baseTree 'scripts\Build-Local.ps1') *> $null }
-            finally { $ErrorActionPreference = $priorPreference }
+            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $baseTree 'scripts\Build-Local.ps1') *> $null
             $baseResult = Invoke-LoaderSuite $baseTree ('base-' + $baseCommit.Substring(0, 12))
         }
         finally {
-            if (Test-Path -LiteralPath $baseTree) { & git -C $repo worktree remove --force $baseTree 2>&1 | Out-Null }
+            if (Test-Path -LiteralPath $baseTree) { & git -C $repo worktree remove --force $baseTree *> $null }
+            $ErrorActionPreference = $priorPreference
         }
         $unmatched = @()
         foreach ($failedCase in $otherFailed) {
