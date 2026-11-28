@@ -144,8 +144,11 @@ lab acquires and releases it the same way when installed alone.
    transaction's first state (`obligations` in `transaction.json`) complete
    and reconciled with the actual run-bound receipts - each declared
    obligation a known kind at its own location (a sidecar beside the journal;
-   the Heroism preparation in the run's evidence folder), each receipt there
-   declared - with typed evidence: protected-save comparison clean or an
+   the Heroism preparation in the evidence root the journal names, never a
+   caller's), each receipt there declared - with typed evidence once its
+   mutation started (journaled progress: the game registry write, the game
+   launch; a receipt whose mutation never started is closed without replay,
+   and an uncaptured one keeps nothing): protected-save comparison clean or an
    acknowledged change the owner resolved, game registry restored, physical
    display verified, Heroism preparation settled. A missing, partial or
    contradictory map (recorded before this lab took part, or interrupted) is
@@ -153,7 +156,10 @@ lab acquires and releases it the same way when installed alone.
    journaled with recoverable progress: pending (`reservationRetiringToken`),
    the record removed, then `reservationReleasedAtUtc`; a pending retirement
    whose record is gone is journaled by the next recovery, and a failure to
-   journal a completed removal is reported as such. A refusal before any
+   journal a completed removal is reported as such; a refused removal (the
+   reservation lost) is journaled as refused and never repaired into a
+   completed one. Release and takeover verify and remove the record through
+   one exclusive handle. A refusal before any
    shared change releases a reservation the tool took fresh; an adopted
    reservation is released only by an affirmatively verified recovery;
    anything unresolved keeps it and fails the command. A tool's every early
@@ -178,13 +184,15 @@ lab acquires and releases it the same way when installed alone.
   (`-ReservationToken`). A transaction that fails after its baseline step
   does not roll back by itself: it keeps the run's lock, and the launcher's
   cleanup (or Restore-Local.ps1) settles every incurred obligation under that
-  lock before the Mods restoration releases it. A reservation loss stops
-  every later cleanup step. It retires the reservation after its final
+  lock before the Mods restoration releases it. A reservation loss - its own,
+  or one a borrowed helper recorded as the run's incident - stops every later
+  cleanup step (one latch). It retires the reservation after its final
   process observation - only an entered transaction (its provenance) counts
   as this run's work; a kept or failed retirement is recorded in the
   completion record's own `reservationFailure` field (never in
   `restorationFailure`, which the display recovery reads), and an unreadable
-  journal still yields the completion record. An allowance-bound scenario
+  journal still yields both terminal records (`Write-KbpRunTerminalRecords`).
+  A standalone `Deploy-Local.ps1` deploys only the installation it reserved. An allowance-bound scenario
   without `-RunId` refuses before anything is reserved.
 - `Deploy-Local.ps1` standalone (and `compatibility\Enter-KingmakerCompatibilityProfile.ps1`):
   validates a forwarded reservation first, or reserves first; the entry
@@ -198,8 +206,10 @@ lab acquires and releases it the same way when installed alone.
   marker), then takes the per-run mutex, and only then rereads and admits the
   journal, every transaction path it uses, the run-bound sidecars, the private
   boundary (per-run transaction and evidence folders included) and its local
-  lock, each transaction path a value of its own kind, and the destinations
-  it acts on rebuilt from that read. Shared writes need the run's own lock; a
+  lock, each transaction path a value of its own kind and bound to its
+  installation and lab roots (no two roles aliasing), the evidence root the
+  journal names, and the destinations it acts on rebuilt from that read; a
+  staging folder is removed only as the folder the run created and marked. Shared writes need the run's own lock; a
   Restored run only restores the exact registry receipt its obligation names
   (the game's key), never once its retirement is journaled. A run whose
   retirement is journaled is only verified - never rebound or changed. A
@@ -223,9 +233,11 @@ lab acquires and releases it the same way when installed alone.
   (a lock it could not remove keeps it; a fully verified rollback releases
   it). `-Recover` continues the journaled reservation (an unfinished
   teardown's first; a fresh one for an older journal is bound before any
-  rollback), finishes a teardown from its journaled save root and pair only
-  (a deleted file that is back is an incident; a completed teardown is only
-  verified), tolerates cleanup an earlier attempt finished, and retires a
+  rollback), recovers only the journaled save folder (its path and volume and
+  file identity), finishes a teardown from its journaled save root and pair
+  only (a deleted file that is back, or a fixture lock that disappeared, is an
+  incident; a completed teardown is only verified), settles a rollback only
+  with every published file verified absent together, tolerates cleanup an earlier attempt finished, and retires a
   finished run's reservation only after comparing its journaled inventory
   again (the verification bound to that inventory's digest).
 
@@ -291,9 +303,11 @@ run's transaction and incident folders - lies in a harness test root, and a
 run that restores a game registry key is refused in private mode. Tests set
 it and restore it in `finally`. In private mode only, `KBP_TEST_LAB_ROOT` (a
 harness test folder) stands in for the lab roots and the configured game
-folder - the launcher then always stops at its test boundary, right after
-reserving, before any installation, save, display, registry or Steam access
-- and a test can hold a public entrypoint at a named point
+folder, and its own inert key under
+`HKCU:\Software\KingmakerBuffPlannerHarnessTest` for the game registry key -
+the launcher then always stops at its test boundary, right after reserving,
+before any installation, save, display, registry or Steam access - and a test
+can hold a public entrypoint at a named point
 (`Invoke-KbpTestPause`: `pause-<name>.request` in the private folder).
 `Test-RuntimeHarness.ps1`, `Test-DisplayModsRecovery.ps1` and
 `Test-LoaderBaseline.ps1` run their transaction cases in such boundaries.

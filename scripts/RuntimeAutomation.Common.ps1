@@ -2471,6 +2471,47 @@ function Get-KbpProtectedSavePolicy {
 # succeeded, Kingmaker exited, the Mods transaction was restored and
 # verified (read from the transaction's own state) and the protected saves
 # were compared clean. Later gates (advanced casting) read only this record.
+# Review RC3 and final review C8: the run's terminal records - the
+# completion record, then the orchestration record carrying its final
+# verdict (never the game's earlier PASS alone). A record that cannot be
+# built or written leaves the orchestration record FAIL and is reported as
+# Failure (the run never exits as a success).
+function Write-KbpRunTerminalRecords {
+    param([Parameter(Mandatory = $true)][string]$EvidenceDirectory, [Parameter(Mandatory = $true)][hashtable]$CompletionArguments,
+        $Orchestration, [string]$GameStatus = 'none')
+    try {
+        $record = New-KbpRunCompletionRecord @CompletionArguments
+        Write-KbpJsonAtomic (Join-Path $EvidenceDirectory 'run-completion.json') $record
+        if ($null -ne $Orchestration) {
+            $Orchestration.finalComplete = [bool]$record.complete
+            $Orchestration.finalStatus = if ([bool]$record.complete) { 'PASS' } else { 'FAIL' }
+            # Final review C7: the record's status is the run's final verdict;
+            # the game's own status is kept beside it.
+            $Orchestration.gameStatus = $GameStatus
+            $Orchestration.status = $Orchestration.finalStatus
+            $Orchestration.stage = if ([bool]$record.complete) { 'completed' } else { 'incomplete' }
+            Write-KbpJsonAtomic (Join-Path $EvidenceDirectory 'orchestration.json') $Orchestration
+        }
+        Write-Host ("Run completion: complete=" + [bool]$record.complete)
+        return [pscustomobject]@{ Record = $record; Failure = $null }
+    }
+    catch {
+        $failure = 'Run completion record not written: ' + $_.Exception.Message
+        Write-Warning $failure
+        try {
+            if ($null -ne $Orchestration) {
+                $Orchestration.finalComplete = $false
+                $Orchestration.finalStatus = 'FAIL'
+                $Orchestration.status = 'FAIL'
+                $Orchestration.stage = 'incomplete'
+                Write-KbpJsonAtomic (Join-Path $EvidenceDirectory 'orchestration.json') $Orchestration
+            }
+        }
+        catch { Write-Warning "Orchestration record not updated: $($_.Exception.Message)" }
+        return [pscustomobject]@{ Record = $null; Failure = $failure }
+    }
+}
+
 function New-KbpRunCompletionRecord {
     param(
         [Parameter(Mandatory = $true)][string]$RunId,

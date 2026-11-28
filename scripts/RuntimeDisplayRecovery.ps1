@@ -91,6 +91,7 @@ function Invoke-KbpDisplayRecovery([string]$RunId, [string]$StateRoot, [string]$
         [DateTimeOffset]$display.savedAtUtc -lt [DateTimeOffset]$s.createdAtUtc -or [DateTimeOffset]$display.savedAtUtc -gt $completed -or
         [DateTimeOffset]$registryEvidence.savedAtUtc -lt [DateTimeOffset]$s.createdAtUtc -or [DateTimeOffset]$registryEvidence.savedAtUtc -gt $completed -or
         [DateTimeOffset]$registryEvidence.restoredAtUtc -lt [DateTimeOffset]$registryEvidence.savedAtUtc -or
+        [DateTimeOffset]$registryEvidence.restoredAtUtc -lt $activated -or
         [DateTimeOffset]$registryEvidence.restoredAtUtc -gt $completed -or
         [DateTimeOffset]$baseline.comparedAtUtc -lt $activated -or [DateTimeOffset]$baseline.comparedAtUtc -gt $completed) {
         throw 'Cleanup receipts fall outside the held transaction.'
@@ -203,7 +204,13 @@ function Invoke-KbpDisplayRecovery([string]$RunId, [string]$StateRoot, [string]$
     $verified = Confirm-KbpPhysicalDisplaySnapshotFile -Path $displayPath -CurrentSnapshot (Get-KbpSessionDisplaySnapshot) -Reverify
     Assert-KbpDisplayRecoveryOwner $s
     if (Test-Path -LiteralPath $s.stagingRunRoot) {
-        # The candidate was renamed out of staging. Never remove unexpected contents.
+        # The candidate was renamed out of staging: only the run's own mark
+        # remains in the folder it created. Never remove unexpected contents.
+        $owner = Join-Path $s.stagingRunRoot '.kbp-staging-owner'
+        if (-not (Test-Path -LiteralPath $owner -PathType Leaf) -or ([IO.File]::ReadAllText($owner)).Trim() -cne [string]$s.token) {
+            throw 'The staging folder is not the one this run created; it is kept.'
+        }
+        [IO.File]::Delete($owner)
         [IO.Directory]::Delete($s.stagingRunRoot, $false)
     }
     $s.status = 'Restored'

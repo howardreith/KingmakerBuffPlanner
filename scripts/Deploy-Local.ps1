@@ -34,14 +34,20 @@ $gameForLease = if ($KingmakerInstallDir) { [IO.Path]::GetFullPath($KingmakerIns
 $deployTargets = @($script:KbpRuntimeStagingRoot, $script:KbpRuntimeBackupRoot, $gameForLease)
 if (-not [string]::IsNullOrEmpty($ReservationToken)) {
     # A forwarded reservation is validated first: exactly this run, state root and writer process.
-    Assert-KbpNativeReservation -RunId $RunId -Token $ReservationToken -StateRoot $script:KbpRuntimeStateRoot -Targets $deployTargets
+    $deployIncident = Join-Path $script:KbpRuntimeStateRoot ('transactions\' + $RunId)
+    Assert-KbpNativeReservation -RunId $RunId -Token $ReservationToken -StateRoot $script:KbpRuntimeStateRoot -Targets $deployTargets `
+        -IncidentDirectory $(if (Test-Path -LiteralPath $deployIncident) { $deployIncident } else { $null }) -Progress 'deployment admission'
 }
 elseif (-not $requestedWhatIf) {
     $deployLease = Enter-KbpNativeReservation -RunId $RunId -Purpose 'deploy-local' -StateRoot $script:KbpRuntimeStateRoot -Targets $deployTargets
     $ReservationToken = [string]$deployLease.token
 }
 try {
-if (-not $KingmakerInstallDir) { $KingmakerInstallDir = Get-KbpGamePath }
+# The installation deployed is the one reserved (never another configuration read).
+$KingmakerInstallDir = $gameForLease
+if (-not (Test-Path -LiteralPath (Join-Path $KingmakerInstallDir 'Kingmaker.exe') -PathType Leaf)) {
+    throw "The reserved Kingmaker folder does not contain Kingmaker.exe: $KingmakerInstallDir"
+}
 $deployValidation = Join-Path ([IO.Path]::GetTempPath()) ('kbp-deploy-validation-' + [Guid]::NewGuid().ToString('N') + '.json')
 try {
     & (Join-Path $PSScriptRoot 'validate-package.ps1') -PackagePath $PackagePath -ReportPath $deployValidation
@@ -69,14 +75,17 @@ Enter-KbpRuntimeTransaction -PackagePath $PackagePath -KingmakerInstallDir $King
     -StateRoot $script:KbpRuntimeStateRoot -StagingRoot $script:KbpRuntimeStagingRoot `
     -BackupRoot $script:KbpRuntimeBackupRoot -RunId $RunId `
     -CompatibilityProfile $compatibilityProfile -ExpectedPackageSha256 $ExpectedPackageSha256 -ReservationToken $ReservationToken `
-    -Obligations $Obligations -BeforeStaging $BeforeStaging -Provenance $Provenance
+    -Obligations $Obligations -BeforeStaging $BeforeStaging -Provenance $Provenance -EvidenceRoot $script:KbpRuntimeEvidenceRoot
 }
 finally {
     # An own reservation stays with an entered (active) transaction; it is
     # released only when nothing of the run remains unresolved: the entry
     # created nothing (a pre-existing path of the run is not its residue), or
     # rolled back and verified what it created.
-    if ($null -ne $deployLease -and (Test-KbpRunSettled $script:KbpRuntimeStateRoot $RunId $script:KbpRuntimeStagingRoot $script:KbpRuntimeBackupRoot $Provenance $script:KbpRuntimeEvidenceRoot)) {
-        Complete-KbpRunReservation -StateRoot $script:KbpRuntimeStateRoot -RunId $RunId -Token $deployLease.token -Targets $deployTargets
+    if ($null -ne $deployLease) {
+        if (-not $Provenance.created) { Exit-KbpNativeReservation -RunId $RunId -Token $deployLease.token -StateRoot $script:KbpRuntimeStateRoot -Targets $deployTargets }
+        elseif (Test-KbpRunSettled $script:KbpRuntimeStateRoot $RunId $script:KbpRuntimeStagingRoot $script:KbpRuntimeBackupRoot $Provenance) {
+            Complete-KbpRunReservation -StateRoot $script:KbpRuntimeStateRoot -RunId $RunId -Token $deployLease.token -Targets $deployTargets
+        }
     }
 }

@@ -48,7 +48,7 @@ try {
     if ($Action -ceq 'Enter') {
         [void](Enter-KbpRuntimeTransaction -PackagePath $PackagePath -KingmakerInstallDir (Join-Path $LabRoot 'game') `
             -StateRoot $stateRoot -StagingRoot (Join-Path $LabRoot 'staging') -BackupRoot (Join-Path $LabRoot 'backups') `
-            -RunId $RunId -FixtureMode -KnownKingmakerProcessIds @() -MoveAttempts 20 -MoveDelayMilliseconds 1000)
+            -RunId $RunId -FixtureMode -KnownKingmakerProcessIds @() -MoveAttempts 20 -MoveDelayMilliseconds 1000 -EvidenceRoot (Join-Path $LabRoot 'evidence'))
         Write-ContenderSignal 'active'
         if ($HoldUntilExitSignal) {
             $until = (Get-Date).AddSeconds(300)

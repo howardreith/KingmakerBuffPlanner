@@ -73,6 +73,7 @@ try {
     $backupRunRoot = Join-Path $backupRoot $runId
     New-Item -ItemType Directory -Path $transactionRoot -Force | Out-Null
     New-Item -ItemType Directory -Path $stagingRunRoot -Force | Out-Null
+    [IO.File]::WriteAllText((Join-Path $stagingRunRoot '.kbp-staging-owner'), $token)
     New-Item -ItemType Directory -Path $backupRunRoot -Force | Out-Null
     New-KbpOwnedLock $lockPath $runId $token
     $before = @(Get-KbpDirectoryManifest $mods)
@@ -85,7 +86,7 @@ try {
         stagingRunRoot = $stagingRunRoot; lockPath = $lockPath
         restorationVerified = $false; stagedMutationObserved = $false
         observedStagedManifest = @(); restoredAtUtc = $null; restorationFailure = $null
-        obligations = [ordered]@{}
+        obligations = [ordered]@{}; evidenceRoot = (Join-Path $root 'evidence')
     })
     $restored = Restore-KbpRuntimeTransaction -RunId $runId -StateRoot $stateRoot `
         -FixtureMode -KnownKingmakerProcessIds @()
@@ -849,7 +850,7 @@ try {
     New-TestSaveArchive -Path (Join-Path $recoverRoot 'Manual_402_KBP_AUTOMATION_BASELINE.zks') -Name 'KBP_AUTOMATION_BASELINE'
     Write-KbpJsonAtomic (Join-Path $orphanState 'transaction.json') ([ordered]@{
         schemaVersion = 1; runId = $orphanRun; token = 'tok'; status = 'Published'
-        saveRoot = $recoverRoot; seedPath = ''
+        saveRoot = [IO.Path]::GetFullPath($recoverRoot).TrimEnd('\'); saveRootIdentity = (Get-KbpDirectoryIdentity $recoverRoot); seedPath = ''
         gameId = '11111111-2222-3333-4444-555555555555'
         baselineName = 'Manual_402_KBP_AUTOMATION_BASELINE.zks'; workingName = 'Manual_403_KBP_AUTOMATION_WORKING.zks'
         publishedPaths = @((Join-Path $recoverRoot 'Manual_402_KBP_AUTOMATION_BASELINE.zks'))
@@ -1590,7 +1591,7 @@ try {
     if (-not $refusedForeign -or
         @($script:KbpForeignRuntimeLeases) -notcontains 'C:\Dev\KingmakerGunslingerLab\compatibility-state\compatibility.lock' -or
         $harnessText -notmatch 'if \(-not \$FixtureMode\) \{ Assert-KbpNoForeignRuntimeLease \}' -or
-        $harnessText -notmatch '(?s)New-KbpOwnedLock \$lockPath \$RunId \$token\s+\$fixtureLock = Get-KbpDefaultFixtureLockPath \$StateRoot\s+if \(\$PSBoundParameters\.ContainsKey\(''KnownKingmakerProcessIds''\)\) \{\s+Confirm-KbpLockedWithoutForeignLease ' -or
+        $harnessText -notmatch '(?s)New-KbpOwnedLock \$lockPath \$RunId \$token\s+(?:Invoke-KbpTestPause ''entry-locked''\s+)?\$fixtureLock = Get-KbpDefaultFixtureLockPath \$StateRoot\s+if \(\$PSBoundParameters\.ContainsKey\(''KnownKingmakerProcessIds''\)\) \{\s+Confirm-KbpLockedWithoutForeignLease ' -or
         ([regex]::Matches($harnessText, '-FixtureLockPath \$fixtureLock')).Count -ne 2 -or
         $installText -notmatch '(?m)^Assert-KbpNoForeignRuntimeLease\s*$' -or
         $installText -notmatch '(?m)^New-KbpOwnedLock \$lockPath \$InstallId \$token\r?\nConfirm-KbpLockedWithoutForeignLease -LockPath \$lockPath -RunId \$InstallId -Token \$token\s*$' -or
@@ -1729,7 +1730,7 @@ try {
         $automationText -notmatch '\$savePolicy\.newFilesBlocking' -or
         $launcherText -notmatch 'Complete-KbpProtectedSaveComparison -BaselinePath \$protectedBaselinePath' -or
         $launcherText -notmatch 'Invoke-KbpProtectedSaveComparison -Before \$protectedBefore' -or
-        $launcherText -notmatch '-RestoreFailure \$restoreFailure' -or
+        $launcherText -notmatch 'RestoreFailure = \$restoreFailure' -or
         $launcherText -notmatch '(?s)catch \{[^{}]*\$runFailure = \$_\s*\}\s*finally \{' -or
         $launcherText -notmatch "restoration-failure\.txt") {
         throw 'The launcher can skip the save comparison or the completion record on a restoration failure, or drops the failure.'
@@ -1744,7 +1745,7 @@ try {
     $physicalAt = $finallyText.IndexOf('Confirm-KbpPhysicalDisplaySnapshotFile -Path $displayPhysicalPath')
     $modsAt = $finallyText.IndexOf("Restore-Local.ps1') -RunId `$runId")
     $savesAt = $finallyText.IndexOf('Complete-KbpProtectedSaveComparison -BaselinePath')
-    $recordAt = $finallyText.IndexOf('New-KbpRunCompletionRecord')
+    $recordAt = $finallyText.IndexOf('Write-KbpRunTerminalRecords')
     # The snapshots are taken by the baseline step the transaction runs under
     # this run's lock before staging (passed to Deploy-Local).
     $baselineStepAt = $launcherText.IndexOf('$launchBaselines = {')
@@ -1758,7 +1759,7 @@ try {
         $finallyText -notmatch '\$restoreFailure = if \(\$null -eq \$restoreFailure\) \{ \$displayFailure \}') {
         throw 'Display/game-settings restoration is not inside the finally before the record, or drops its failure.'
     }
-    if ($launcherText -notmatch 'New-KbpRunCompletionRecord' -or $launcherText -notmatch 'Invoke-KbpProtectedSaveComparison' -or
+    if ($launcherText -notmatch 'Write-KbpRunTerminalRecords' -or $launcherText -notmatch 'Invoke-KbpProtectedSaveComparison' -or
         $automationText -notmatch '(?s)function Invoke-KbpProtectedSaveComparison \{.*?Get-KbpProtectedSavePolicy' -or
         $launcherText -match 'Write-Error "Kingmaker remains running' -or
         $launcherText -notmatch "try \{ & \(Join-Path \`$PSScriptRoot 'Restore-Local\.ps1'\)") {
@@ -2075,9 +2076,12 @@ try {
         $env:KBP_TEST_RESERVATION_ROOT = Join-Path $rlRoot ('reservation-' + $Run)
         $lock = Join-Path $Root ($Run + '.lock')
         if ($HoldLock) { New-KbpOwnedLock $lock $Run 't' }
+        $rlGame = Join-Path $rlRoot ($Run + '-game')
+        New-Item -ItemType Directory -Path $rlGame -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $rlGame 'Kingmaker.exe') -Value 'stand-in' -Encoding Ascii
         Write-KbpJsonAtomic (Join-Path $directory 'transaction.json') ([ordered]@{
             schemaVersion = 1; runId = $Run; status = $Status; restorationVerified = ($Status -ceq 'Restored'); lockPath = $lock; token = 't'
-            modsPath = (Join-Path $rlRoot ($Run + '-game\Mods')); originalExisted = $true; originalBackup = (Join-Path $rlRoot ('backups\' + $Run + '\Mods.original'))
+            gameRoot = $rlGame; modsPath = (Join-Path $rlGame 'Mods'); originalExisted = $true; originalBackup = (Join-Path $rlRoot ('backups\' + $Run + '\Mods.original'))
             stagedQuarantine = (Join-Path $rlRoot ('backups\' + $Run + '\Mods.staged')); stagingRunRoot = (Join-Path $rlRoot ('staging\' + $Run)) })
         return (Save-KbpProtectedSaveBaseline -TransactionDirectory $directory -RunId $Run -Scenario 'live-cast-qual' `
             -FixtureFamily 'Automation' -WorkingFileName 'Manual_2_WORKING.zks' -SaveRoot $RecordedSaveRoot `
@@ -2191,8 +2195,8 @@ try {
     $restoreAt = $launcherText.IndexOf("Restore-Local.ps1') -RunId `$runId -SkipProtectedSaveComparison")
     if ($refusalAt -lt 0 -or $refusalAt -gt $evidenceAt -or $compareAt -lt 0 -or $restoreAt -lt 0 -or
         $compareAt -gt $restoreAt -or -not $launcherText.Contains("`$failureParts.Add('Protected saves: ' + `$protectedSaveFailure)") -or
-        -not $launcherText.Contains('$completionFailure = ''Run completion record not written: ''') -or
-        -not $launcherText.Contains('$orchestration.status = $orchestration.finalStatus') -or
+        -not $launcherText.Contains('$completionFailure = $terminal.Failure') -or
+        -not (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'RuntimeAutomation.Common.ps1') -Raw).Contains('$Orchestration.status = $Orchestration.finalStatus') -or
         $restoreText.IndexOf('Complete-KbpProtectedSaveComparison') -lt 0 -or
         $restoreText.IndexOf('Complete-KbpProtectedSaveComparison') -gt $restoreText.IndexOf('Restore-KbpRuntimeTransaction -RunId')) {
         throw 'The launcher or Restore-Local does not keep the protected-save order.'
@@ -2221,9 +2225,9 @@ try {
         -not $launcherText.Contains('-BaselineKept ($null -ne $protectedBaselinePath) -SavesCompared $protectedSavesCompared') -or
         -not $launcherText.Contains('if ($null -ne $abortWrittenUtc -and [string]$result.status -ceq ''PASS'') {') -or
         -not $launcherText.Contains("if (`$ManualRehearseDone -and `$Scenario -cne 'live-workspace-manual') {") -or
-        -not $launcherText.Contains('-ProtectedSavesApplicable ($null -ne $savePair)') -or
+        -not $launcherText.Contains('ProtectedSavesApplicable = ($null -ne $savePair)') -or
         -not $launcherText.Contains('if ($null -ne $completionRecord -and -not [bool]$completionRecord.complete) {') -or
-        -not $launcherText.Contains("`$orchestration.finalStatus = 'FAIL'")) {
+        -not (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'RuntimeAutomation.Common.ps1') -Raw).Contains("`$Orchestration.finalStatus = 'FAIL'")) {
         throw 'The launcher reads the saves outside its lock, releases it before a comparison, or lets an incomplete run pass.'
     }
     # Restore-Local refuses to skip a pending comparison, never restores after

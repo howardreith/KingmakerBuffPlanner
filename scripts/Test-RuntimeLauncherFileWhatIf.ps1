@@ -437,7 +437,7 @@ $baselineStepAt = $launcherText.IndexOf('$launchBaselines = {')
 $workingRecheckAt = $launcherText.IndexOf('throw "The WORKING save changed after it was bound: $($savePair.working.fileName)"')
 $realDeployAt = $launcherText.IndexOf('$statePath = & (Join-Path $PSScriptRoot ''Deploy-Local.ps1'')')
 $baselineStepPassedAt = $launcherText.IndexOf('-BeforeStaging $launchBaselines')
-$finalStatusAt = $launcherText.IndexOf('$orchestration.finalStatus = if ([bool]$completionRecord.complete)')
+$finalStatusAt = $launcherText.IndexOf('$terminal = Write-KbpRunTerminalRecords')
 if ($probeBindingAt -lt 0 -or $baselineStepAt -lt 0 -or $workingRecheckAt -lt $baselineStepAt -or $realDeployAt -lt $workingRecheckAt -or
     $baselineStepPassedAt -lt $realDeployAt -or $finalStatusAt -lt $realDeployAt) {
     throw 'The launcher does not bind the probe allowance, re-check the WORKING save under its lock, or record the final status.'

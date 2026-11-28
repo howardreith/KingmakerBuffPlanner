@@ -158,6 +158,17 @@ function Compare-KbpProtectedSaveMap($Before, $After) {
     foreach ($name in @($After.Keys)) { if (-not $Before.Contains($name)) { $changes += "added:$name" } }
     return ,$changes
 }
+# The caller's save root must be the journaled one: the same canonical path
+# and the same folder (volume and file identity), never a copy.
+function Assert-KbpJournaledSaveRoot([System.Collections.IDictionary]$Journal) {
+    $root = [IO.Path]::GetFullPath($SaveRoot).TrimEnd('\')
+    if (-not $Journal.Contains('saveRoot') -or [string]$Journal['saveRoot'] -ine $root) {
+        throw "The journal of run $RunId names save root $($Journal['saveRoot']), not $root; nothing was changed."
+    }
+    if (-not $Journal.Contains('saveRootIdentity') -or [string]$Journal['saveRootIdentity'] -cne (Get-KbpDirectoryIdentity $root)) {
+        throw "The save root $root is not the folder the journal of run $RunId recorded; nothing was changed."
+    }
+}
 # A journal read back (PSCustomObject) or live (dictionary) as an ordered dictionary.
 function ConvertTo-KbpOrderedRecord($Record) {
     if ($Record -is [System.Collections.IDictionary]) { return $Record }
@@ -469,6 +480,16 @@ function Invoke-KbpOwnedRollback {
         }
         }
     }
+    # Every published path is verified absent together before the rollback is
+    # settled; a file that is back is an incident that keeps both guards.
+    foreach ($owned in @($Transaction.publishedPaths)) {
+        if ($owned -and (Test-Path -LiteralPath $owned)) {
+            if ($Transaction -is [System.Collections.IDictionary]) { $Transaction['reappeared'] = [string]$owned }
+            else { $Transaction | Add-Member -NotePropertyName reappeared -NotePropertyValue ([string]$owned) -Force }
+            Write-KbpJsonAtomic $transactionPath $Transaction
+            throw "A fixture file the rollback of run $RunId deleted is back: $owned; the lock and reservation stay for the owner."
+        }
+    }
     # Live transactions are ordered dictionaries; recovery records read
     # back from JSON are PSCustomObjects. Support both shapes.
     if ($Transaction -is [System.Collections.IDictionary]) {
@@ -493,9 +514,19 @@ function Invoke-KbpOwnedRollback {
 # (-VerifyOnly) deletes nothing and only verifies. The teardown's own lock
 # goes last.
 function Complete-KbpTeardown([System.Collections.IDictionary]$Journal, [switch]$VerifyOnly) {
+    Assert-KbpJournaledSaveRoot $Journal
     $root = [IO.Path]::GetFullPath($SaveRoot).TrimEnd('\')
-    if ([string]$Journal['saveRoot'] -ine $root) {
-        throw "The teardown journal of run $RunId names save root $($Journal['saveRoot']), not $root; nothing was changed."
+    # An active teardown holds its own fixture lock (journaled token) at
+    # every irreversible step; a lock that disappeared or changed is an
+    # incident.
+    $assertLock = {
+        param([string]$Step)
+        try { Assert-KbpOwnedLock $lockPath $RunId ([string]$Journal['token']) }
+        catch {
+            $Journal['lockLost'] = $Step
+            Write-KbpJsonAtomic $teardownPath $Journal
+            throw "The teardown of run $RunId no longer holds its fixture lock ($Step); the reservation stays for the owner."
+        }
     }
     $pair = @(
         @{ Path = [string]$Journal['baselinePath']; Role = 'BASELINE'; Hash = [string]$Journal['baselineSha256'] },
@@ -515,6 +546,7 @@ function Complete-KbpTeardown([System.Collections.IDictionary]$Journal, [switch]
                 if (@($Journal['deleted']) -ccontains $fixture.Path) { & $reappeared $fixture.Path }
                 Assert-KbpOwnedArtifactPath -Path $fixture.Path -Role $fixture.Role -GameId ([string]$Journal['gameId'])
                 if ($null -ne $fixture.Hash -and (Get-KbpSha256 $fixture.Path) -cne $fixture.Hash) { throw "Sealed baseline hash drifted: $($fixture.Path)" }
+                & $assertLock "before deleting $($fixture.Path)"
                 Assert-KbpFixtureLease "teardown; before deleting $($fixture.Path)"
                 [IO.File]::Delete($fixture.Path)
             }
@@ -529,6 +561,7 @@ function Complete-KbpTeardown([System.Collections.IDictionary]$Journal, [switch]
     foreach ($fixture in $pair) { if (Test-Path -LiteralPath $fixture.Path) { & $reappeared $fixture.Path } }
     Confirm-KbpJournaledInventory $Journal $teardownPath @((Split-Path -Leaf $pair[0].Path), (Split-Path -Leaf $pair[1].Path))
     if (-not $VerifyOnly) {
+        & $assertLock 'before completion'
         $Journal['status'] = 'Completed'
         $Journal['completedAtUtc'] = [DateTime]::UtcNow.ToString('o')
         Write-KbpJsonAtomic $teardownPath $Journal
@@ -549,7 +582,7 @@ if ($Recover) {
         $teardownJournal = ConvertTo-KbpOrderedRecord (Read-KbpJson $teardownPath)
         if ([string]$teardownJournal['runId'] -cne $RunId) { throw "Teardown journal belongs to $($teardownJournal['runId']), not $RunId." }
         if ($teardownJournal.Contains('reservationReleasedAtUtc')) { throw "The teardown of run $RunId is finished and its reservation retired; nothing to recover." }
-        if ($teardownJournal.Contains('protectedSaveDrift') -or $teardownJournal.Contains('reappeared')) { throw "The teardown of run $RunId observed protected-save changes or a deleted file back; its lock and reservation stay for the owner." }
+        if ($teardownJournal.Contains('protectedSaveDrift') -or $teardownJournal.Contains('reappeared') -or $teardownJournal.Contains('lockLost')) { throw "The teardown of run $RunId observed protected-save changes or a deleted file back; its lock and reservation stay for the owner." }
         if (Test-Path -LiteralPath $lockPath) {
             $lock = Read-KbpJson $lockPath
             if ([string](Get-KbpRecordField $lock 'runId') -cne $RunId -or [string](Get-KbpRecordField $lock 'token') -cne [string]$teardownJournal['token']) {
@@ -576,6 +609,9 @@ if ($Recover) {
     if ($existing.runId -cne $RunId) { throw "Transaction belongs to $($existing.runId), not $RunId." }
     $drift = @(Get-KbpRecordField $existing 'protectedSaveDrift' | Where-Object { $_ })
     if ($drift.Count -ne 0) { throw "Run $RunId observed protected-save changes ($($drift -join ', ')); its lock and reservation stay for the owner." }
+    if ($null -ne (Get-KbpRecordField $existing 'reappeared')) { throw "Run $RunId recorded a deleted fixture file back; its lock and reservation stay for the owner." }
+    # Every recovery path compares the journaled save folder itself.
+    Assert-KbpJournaledSaveRoot (ConvertTo-KbpOrderedRecord $existing)
     if (-not (Test-Path -LiteralPath $lockPath)) {
         # A completed or rolled-back run whose lock is already gone: only the
         # retirement of its own reservation remains (taken over above).
@@ -714,7 +750,7 @@ if ($Teardown) {
                 reservationToken = $(if ($null -ne $fixtureLease) { [string]$fixtureLease.token } else { $null })
                 manifestPath = [IO.Path]::GetFullPath($ManifestPath); manifestSha256 = (Get-KbpSha256 $ManifestPath)
                 gameId = [string]$manifest.gameId
-                saveRoot = [IO.Path]::GetFullPath($SaveRoot).TrimEnd('\')
+                saveRoot = [IO.Path]::GetFullPath($SaveRoot).TrimEnd('\'); saveRootIdentity = (Get-KbpDirectoryIdentity $SaveRoot)
                 baselinePath = [IO.Path]::GetFullPath($baselinePath); baselineSha256 = [string]$manifest.baseline.sha256
                 workingPath = [IO.Path]::GetFullPath($workingPath)
                 protectedInventory = (Get-KbpProtectedSaveMap @([string]$manifest.baseline.fileName, [string]$manifest.working.fileName))
@@ -826,7 +862,7 @@ $transaction = [ordered]@{
     reservationToken = $(if ($null -ne $fixtureLease) { [string]$fixtureLease.token } else { $null })
     protectedInventory = $protectedBefore
     status = 'Staging'; createdAtUtc = [DateTime]::UtcNow.ToString('o')
-    saveRoot = $SaveRoot; seedPath = $seed.FullName
+    saveRoot = [IO.Path]::GetFullPath($SaveRoot).TrimEnd('\'); saveRootIdentity = (Get-KbpDirectoryIdentity $SaveRoot); seedPath = $seed.FullName
     gameId = [string]$seedHeader.GameId; gameName = [string]$seedHeader.GameName
     baselineName = $baselineName; workingName = $workingName
     publishedPaths = @(); stagingRoot = $stagingRoot; archiveRoot = $ArchiveRoot
@@ -1000,8 +1036,9 @@ finally {
         if ($release) {
             $journalPath = $null
             foreach ($candidate in @($teardownPath, $transactionPath)) {
-                if ($null -eq $journalPath -and (Test-Path -LiteralPath $candidate -PathType Leaf) -and
-                    [string](Get-KbpRecordField (Read-KbpJson $candidate) 'reservationToken') -ceq [string]$fixtureLease.token) { $journalPath = $candidate }
+                $candidateToken = $null
+                try { if (Test-Path -LiteralPath $candidate -PathType Leaf) { $candidateToken = [string](Get-KbpRecordField (Read-KbpJson $candidate) 'reservationToken') } } catch { }
+                if ($null -eq $journalPath -and $candidateToken -ceq [string]$fixtureLease.token) { $journalPath = $candidate }
             }
             if ($null -ne $journalPath) {
                 Complete-KbpRunReservation -StateRoot $StateRoot -RunId $RunId -Token $fixtureLease.token -Targets $fixtureTargets -JournalPath $journalPath

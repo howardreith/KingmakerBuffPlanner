@@ -70,6 +70,8 @@ try {
         $saveRoot = Join-Path $script:KbpLabRoot 'saves'
         foreach ($path in @($dir,$ev,$backup,$live,$stage,$saveRoot)) { [void][IO.Directory]::CreateDirectory($path) }
         New-KbpOwnedLock $lock $id $token
+        # The staging folder the run created carries its mark.
+        [IO.File]::WriteAllText((Join-Path $stage '.kbp-staging-owner'), $token)
         $lockHash = Get-KbpSha256 $lock
         $now = [DateTime]::UtcNow.ToString('o')
         [IO.File]::WriteAllText((Join-Path $backup 'original.dll'),'original')
@@ -86,13 +88,15 @@ try {
         Save-KbpPhysicalDisplaySnapshotFile $physical $original $id '1280x720'
         $physicalHash = Get-KbpSha256 $physical
         $now = [DateTime]::UtcNow.ToString('o')
-        Write-KbpJsonAtomic $reg @{schemaVersion=1; runId=$id; keyPath='HKCU:\fixture'; values=@{}; restored=$true; savedAtUtc=$now; restoredAtUtc=$now}
-        # The launcher's chronology: both baselines are taken under the lock
-        # before staging, so the activation follows them.
+        # The launcher's chronology: both baselines are captured under the lock
+        # before staging; the activation follows them, and the registry is
+        # restored only after the activation.
+        $captured = $now
         Start-Sleep -Milliseconds 20
         $activatedState = Read-KbpJson $statePath; $activatedState.activatedAtUtc = [DateTime]::UtcNow.ToString('o'); Write-KbpJsonAtomic $statePath $activatedState
         Start-Sleep -Milliseconds 20
         $now = [DateTime]::UtcNow.ToString('o')
+        Write-KbpJsonAtomic $reg @{schemaVersion=1; runId=$id; keyPath='HKCU:\fixture'; values=@{}; restored=$true; savedAtUtc=$captured; restoredAtUtc=$now}
         Write-KbpJsonAtomic $base @{runId=$id; scenario='live-workspace-native-ui'; fixtureFamily='Automation'; workingFileName='working'
             saveRoot=$saveRoot; files=@(); compared=$true; blocking=@(); comparedAtUtc=$now}
         Write-KbpJsonAtomic (Join-Path $ev 'protected-saves.json') @{runId=$id; fixtureFamily='Automation'; violations=@(); blocking=@()}
