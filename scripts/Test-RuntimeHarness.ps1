@@ -1701,7 +1701,7 @@ try {
     $launcherText = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'Invoke-KingmakerRuntimeTest.ps1') -Raw
     # Review of f7726c9..1332ed8, P3-B: the restoration branch itself never
     # throws (a throw would skip the save comparison and the record), both
-    # failure paths (and a lost reservation) assign the failure, the policy feeds the comparison, the
+    # failure paths (a lost reservation and an indeterminate launch's hold included) assign the failure, the policy feeds the comparison, the
     # record receives the failure, and the run's failure is rethrown only
     # after the finally.
     # Focused re-review: the restoration decision is one tested rule.
@@ -1724,7 +1724,7 @@ try {
     # the launcher and Restore-Local both use.
     $automationText = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'RuntimeAutomation.Common.ps1') -Raw
     if ($restoreBranch -match '\bthrow\b' -or $restoreBranch -match 'Write-Error' -or
-        ([regex]::Matches($restoreBranch, '\$restoreFailure = ')).Count -ne 4 -or
+        ([regex]::Matches($restoreBranch, '\$restoreFailure = ')).Count -ne 5 -or
         $automationText -notmatch '\$allowedChanged = @\(\$savePolicy\.allowedChanged\)' -or
         $automationText -notmatch '-AllowedChangedFileNames \$allowedChanged' -or
         $automationText -notmatch '\$savePolicy\.newFilesBlocking' -or
