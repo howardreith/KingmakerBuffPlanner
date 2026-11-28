@@ -87,25 +87,29 @@ $script:KbpGameRegistryKey = 'HKCU:\Software\Owlcat Games\Pathfinder Kingmaker'
 function Set-KbpWindowedScreenValues {
     param(
         [Parameter(Mandatory = $true)][string]$KeyPath,
-        [Parameter(Mandatory = $true)][string]$Size)
+        [Parameter(Mandatory = $true)][string]$Size,
+        # Called with (name, 'attempted') before and (name, 'completed') after
+        # each value is written (the caller journals the actual writes).
+        [scriptblock]$OnValue)
     if ($Size -notmatch '^([0-9]+)x([0-9]+)$') { throw "Display size is invalid: $Size" }
+    $width = [int]$Matches[1]; $height = [int]$Matches[2]
     $subKey = $KeyPath -replace '^HKCU:\\', ''
     $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($subKey)
     try {
-        $key.SetValue('Screenmanager Resolution Width_h182942802', [int]$Matches[1],
-            [Microsoft.Win32.RegistryValueKind]::DWord)
-        $key.SetValue('Screenmanager Resolution Height_h2627697771', [int]$Matches[2],
-            [Microsoft.Win32.RegistryValueKind]::DWord)
-        $key.SetValue('Screenmanager Fullscreen mode_h3630240806', 0,
-            [Microsoft.Win32.RegistryValueKind]::DWord)
-        $key.SetValue('Screenmanager Resolution Use Native_h1405027254', 0,
-            [Microsoft.Win32.RegistryValueKind]::DWord)
-        # The game's own options layer: its DisplayMode enum is serialized
-        # as one ASCII character ('0' Windowed, '1' FullScreen - the value
-        # observed on this machine while fullscreen); the Unity values
-        # above alone are overridden at boot.
-        $key.SetValue('DisplayMode_h1925482108', [byte[]](48),
-            [Microsoft.Win32.RegistryValueKind]::Binary)
+        # The game's own options layer (DisplayMode_h1925482108): its
+        # DisplayMode enum is serialized as one ASCII character ('0'
+        # Windowed, '1' FullScreen - the value observed on this machine while
+        # fullscreen); the Unity values alone are overridden at boot.
+        foreach ($write in @(
+                @('Screenmanager Resolution Width_h182942802', $width, [Microsoft.Win32.RegistryValueKind]::DWord),
+                @('Screenmanager Resolution Height_h2627697771', $height, [Microsoft.Win32.RegistryValueKind]::DWord),
+                @('Screenmanager Fullscreen mode_h3630240806', 0, [Microsoft.Win32.RegistryValueKind]::DWord),
+                @('Screenmanager Resolution Use Native_h1405027254', 0, [Microsoft.Win32.RegistryValueKind]::DWord),
+                @('DisplayMode_h1925482108', ([byte[]](48)), [Microsoft.Win32.RegistryValueKind]::Binary))) {
+            if ($null -ne $OnValue) { & $OnValue $write[0] 'attempted' }
+            $key.SetValue($write[0], $write[1], $write[2])
+            if ($null -ne $OnValue) { & $OnValue $write[0] 'completed' }
+        }
     }
     finally { $key.Dispose() }
 }
@@ -1041,18 +1045,25 @@ function Resume-KbpNativeReservation {
         if (-not (Test-KbpWriterIsCurrent $observed) -and (Test-KbpWriterAlive $observed)) {
             throw "Run $RunId is still held by its live process $($observed.holderProcessId); recovery waits until that process has exited."
         }
-        # The record is then verified again and rewritten through one exclusive
-        # handle: no other file can take its place in between, and the pathname
-        # never becomes free (an interrupted rewrite leaves an unreadable
-        # record, which still excludes everyone and is resolved by the owner).
+        # The record is then verified again through a handle that admits no
+        # other writer, and replaced failure-atomically: a complete new record
+        # is written beside it and swapped in by File.Replace (the verified
+        # file kept as the backup), so the public path always holds a complete
+        # record. The displaced file must be the verified one (its file
+        # identity); a successor that took the path in between is put back
+        # and recorded as an incident.
+        $share = [IO.FileShare]::Read -bor [IO.FileShare]::Delete
         $stream = $null; $current = $null
         for ($attempt = 0; $attempt -lt 50 -and $null -eq $stream; $attempt++) {
-            try { $stream = New-Object IO.FileStream($path, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None) }
+            try { $stream = New-Object IO.FileStream($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, $share) }
             catch [IO.FileNotFoundException] { & $refuse $null $null }
             catch [IO.IOException] { Start-Sleep -Milliseconds 20 }
             catch { break }
         }
         if ($null -eq $stream) { throw "Run $RunId's reservation record could not be opened for its takeover; nothing was changed: $path" }
+        $temp = $path + '.' + $PID + '.takeover'
+        $backup = $path + '.takeover-backup'
+        $displaced = $null; $verifiedIdentity = $null
         try {
             $buffer = New-Object byte[] $stream.Length
             $read = 0
@@ -1063,6 +1074,7 @@ function Resume-KbpNativeReservation {
                 $stream.Dispose(); $stream = $null
                 & $refuse $current $readFailure
             }
+            $verifiedIdentity = [KbpFileIdentity]::OfHandle($stream.SafeFileHandle)
             $lease = [ordered]@{}
             foreach ($property in $current.PSObject.Properties) { $lease[$property.Name] = $property.Value }
             $lease.holderProcessId = $PID
@@ -1070,13 +1082,25 @@ function Resume-KbpNativeReservation {
             $lease.host = $env:COMPUTERNAME
             $lease.recoveredFromProcessId = $current.holderProcessId
             Invoke-KbpTestPause 'takeover-verified'
-            $bytes = [Text.UTF8Encoding]::new($false).GetBytes(($lease | ConvertTo-Json))
-            [void]$stream.Seek(0, [IO.SeekOrigin]::Begin)
-            $stream.SetLength(0)
-            $stream.Write($bytes, 0, $bytes.Length)
-            $stream.Flush($true)
+            [IO.File]::WriteAllBytes($temp, [Text.UTF8Encoding]::new($false).GetBytes(($lease | ConvertTo-Json)))
+            # A backup an interrupted takeover left behind holds only a superseded record.
+            if (Test-Path -LiteralPath $backup) { Remove-Item -LiteralPath $backup -Force }
+            try { [IO.File]::Replace($temp, $path, $backup) }
+            catch { throw "Run $RunId's reservation record could not be rewritten for its takeover; nothing was changed ($($_.Exception.Message)): $path" }
+            Invoke-KbpTestPause 'takeover-replaced'
+            $displaced = Get-KbpDirectoryIdentity $backup
         }
-        finally { if ($null -ne $stream) { $stream.Dispose() } }
+        finally {
+            if ($null -ne $stream) { $stream.Dispose() }
+            if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue }
+        }
+        if ($displaced -cne $verifiedIdentity) {
+            # Not the verified file: a successor took the path; it goes back, this takeover's record is discarded.
+            [IO.File]::Replace($backup, $path, [NullString]::Value)
+            Write-KbpReservationIncident $IncidentDirectory $RunId 'a record installed during the takeover' 'recovery admission' $leaseConvention
+            throw "Run $RunId's reservation record was replaced during the takeover; the replacement is kept and nothing was changed: $path"
+        }
+        Remove-Item -LiteralPath $backup -Force
     }
 }
 
@@ -1086,23 +1110,27 @@ function Resume-KbpNativeReservation {
 # stops the caller before its next shared change; the record is left alone
 # and the first loss is kept in -IncidentDirectory.
 function Assert-KbpNativeReservation {
-    param([string]$RunId, [string]$Token, [string]$StateRoot, [string[]]$Targets = @(), [string]$IncidentDirectory, [string]$Progress)
+    param([string]$RunId, [string]$Token, [string]$StateRoot, [string[]]$Targets = @(), [string]$IncidentDirectory, [string]$Progress,
+        # Returns the verified record (its installation binding included).
+        [switch]$PassThru)
     $leaseConvention = Get-KbpRunReservationConvention $StateRoot $RunId $Targets $IncidentDirectory
     $current = $null; $readFailure = $null
     try { $current = Read-KbpReservationRecord $leaseConvention } catch { $readFailure = 'an unreadable or malformed record' }
     if ($null -eq $readFailure -and (Test-KbpRecordBinding $current $RunId $Token $StateRoot)) {
-        if (Test-KbpWriterIsCurrent $current) { return }
-        # Another process took this run over: a loss for this caller, recorded as such.
-        Write-KbpReservationIncident $IncidentDirectory $RunId "this run, registered to process $($current.holderProcessId)" $Progress $leaseConvention
+        if (Test-KbpWriterIsCurrent $current) { if ($PassThru) { return $current }; return }
+        $holder = "this run, registered to process $($current.holderProcessId)"
         $loss = "Run $RunId does not hold its Kingmaker native-test reservation (registered to process $($current.holderProcessId), not this one); only a separate recovery after that process exited may continue it."
-        Set-KbpReservationLoss (Get-KbpReservationLossKey $RunId $Token $StateRoot) $loss
-        throw $loss
     }
-    $observed = Get-KbpHolderText $current $readFailure
-    Write-KbpReservationIncident $IncidentDirectory $RunId $observed $Progress $leaseConvention
-    $loss = ("Run $RunId does not hold its Kingmaker native-test reservation (now: $observed; $($leaseConvention.RecordPath)). " +
-        "Nothing more was changed; the owner resolves the transaction (docs/VALIDATION-POLICY.md).")
+    else {
+        $holder = Get-KbpHolderText $current $readFailure
+        $loss = ("Run $RunId does not hold its Kingmaker native-test reservation (now: $holder; $($leaseConvention.RecordPath)). " +
+            "Nothing more was changed; the owner resolves the transaction (docs/VALIDATION-POLICY.md).")
+    }
+    # The loss is latched first (shared in-process), then recorded as the
+    # run's incident; a failure to persist the incident never hides it.
     Set-KbpReservationLoss (Get-KbpReservationLossKey $RunId $Token $StateRoot) $loss
+    try { Write-KbpReservationIncident $IncidentDirectory $RunId $holder $Progress $leaseConvention }
+    catch { $loss += " (its incident could not be recorded: $($_.Exception.Message))" }
     throw $loss
 }
 
@@ -1110,9 +1138,11 @@ function Assert-KbpNativeReservation {
 # exactly this run's and this process's; non-interactive, and verified gone.
 function Exit-KbpNativeReservation {
     param([string]$RunId, [string]$Token, [string]$StateRoot, [string[]]$Targets = @(), [string]$IncidentDirectory,
-        # Run after ownership is verified, while the verified handle is held,
-        # before removal (a bound retirement journals its verified attempt).
-        [scriptblock]$BeforeRemoval)
+        # Run once the verified record's deletion disposition is set, while its
+        # handle is still held (the record goes when the handle closes, even
+        # if this process dies): a bound retirement journals that evidence. A
+        # failure here never prevents the removal.
+        [scriptblock]$AfterDisposition)
     $leaseConvention = Get-KbpRunReservationConvention $StateRoot $RunId $Targets $IncidentDirectory
     Invoke-KbpUnderReservationMutex $leaseConvention {
         # Verified and removed through the same exclusive handle.
@@ -1124,8 +1154,9 @@ function Exit-KbpNativeReservation {
             if ($null -ne $readFailure -or -not (Test-KbpRecordBinding $current $RunId $Token $StateRoot)) { $refusal = Get-KbpHolderText $current $readFailure }
             elseif (-not (Test-KbpWriterIsCurrent $current)) { $foreignWriter = $true }
             else {
-                if ($null -ne $BeforeRemoval) { & $BeforeRemoval }
+                if ($null -ne $AfterDisposition) { Invoke-KbpTestPause 'retirement-held' }
                 [KbpFileDisposition]::MarkForDeletion($opened.Stream.SafeFileHandle)
+                if ($null -ne $AfterDisposition) { try { & $AfterDisposition } catch { Write-Warning "The removal evidence could not be journaled: $($_.Exception.Message)" } }
             }
         }
         finally { if ($null -ne $opened -and $null -ne $opened.Stream) { $opened.Stream.Dispose() } }
@@ -1135,8 +1166,8 @@ function Exit-KbpNativeReservation {
             throw $loss
         }
         if ($null -ne $refusal) {
-            Write-KbpReservationIncident $IncidentDirectory $RunId $refusal 'release' $leaseConvention
             Set-KbpReservationLoss (Get-KbpReservationLossKey $RunId $Token $StateRoot) "Run $RunId does not hold its Kingmaker native-test reservation (now: $refusal)."
+            try { Write-KbpReservationIncident $IncidentDirectory $RunId $refusal 'release' $leaseConvention } catch { }
             throw ("Run $RunId does not hold its Kingmaker native-test reservation (now: $refusal; $($leaseConvention.RecordPath)). " +
                 "Nothing more was changed; the owner resolves the transaction (docs/VALIDATION-POLICY.md).")
         }
@@ -1254,10 +1285,13 @@ public static class KbpFileIdentity {
   public static string Get(string path) {
     using (SafeFileHandle handle = CreateFile(path, 0x80, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero)) {
       if (handle.IsInvalid) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
-      Info info;
-      if (!GetFileInformationByHandle(handle, out info)) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
-      return info.Volume.ToString("x8") + "-" + info.IndexHigh.ToString("x8") + info.IndexLow.ToString("x8");
+      return OfHandle(handle);
     }
+  }
+  public static string OfHandle(SafeFileHandle handle) {
+    Info info;
+    if (!GetFileInformationByHandle(handle, out info)) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+    return info.Volume.ToString("x8") + "-" + info.IndexHigh.ToString("x8") + info.IndexLow.ToString("x8");
   }
 }
 '@
@@ -1305,26 +1339,26 @@ function Complete-KbpRunReservation([string]$StateRoot, [string]$RunId, [string]
     Invoke-KbpUnderReservationMutex $leaseConvention {
         $journal = Read-KbpJson $JournalPath
         if ((Get-KbpStateReservationToken $journal) -cne $Token) { throw "Run $RunId's journal does not name the reservation being retired; it is kept." }
-        # The attempt's evidence: pending, then verified (ownership proven,
-        # journaled while the verified record is held, just before its
-        # removal), then completed; a refusal is recorded for the attempt.
+        # The attempt's evidence: pending, then disposed (the verified
+        # record's deletion disposition set, journaled while its handle is
+        # still held), then completed; a refusal is recorded for the attempt.
         $attempt = [Guid]::NewGuid().ToString('N')
         $journal | Add-Member -NotePropertyName reservationRetiringToken -NotePropertyValue $Token -Force
         $journal | Add-Member -NotePropertyName reservationRetirementAttempt -NotePropertyValue $attempt -Force
-        [void]$journal.PSObject.Properties.Remove('reservationRetirementVerified')
+        [void]$journal.PSObject.Properties.Remove('reservationRetirementDisposed')
         Write-KbpJsonAtomic $JournalPath $journal
         Invoke-KbpTestPause 'retirement-pending'
-        $markVerified = {
-            $verifiedJournal = Read-KbpJson $JournalPath
-            $verifiedJournal | Add-Member -NotePropertyName reservationRetirementVerified -NotePropertyValue $attempt -Force
-            Write-KbpJsonAtomic $JournalPath $verifiedJournal
+        $markDisposed = {
+            $disposedJournal = Read-KbpJson $JournalPath
+            $disposedJournal | Add-Member -NotePropertyName reservationRetirementDisposed -NotePropertyValue $attempt -Force
+            Write-KbpJsonAtomic $JournalPath $disposedJournal
         }
-        try { Exit-KbpNativeReservation -RunId $RunId -Token $Token -StateRoot $StateRoot -Targets $Targets -IncidentDirectory $directory -BeforeRemoval $markVerified }
+        try { Exit-KbpNativeReservation -RunId $RunId -Token $Token -StateRoot $StateRoot -Targets $Targets -IncidentDirectory $directory -AfterDisposition $markDisposed }
         catch {
             $refused = $_
             try {
                 $journal = Read-KbpJson $JournalPath
-                foreach ($name in @('reservationRetiringToken', 'reservationRetirementVerified')) { [void]$journal.PSObject.Properties.Remove($name) }
+                foreach ($name in @('reservationRetiringToken', 'reservationRetirementDisposed')) { [void]$journal.PSObject.Properties.Remove($name) }
                 $journal | Add-Member -NotePropertyName reservationRetirementRefused -NotePropertyValue ([ordered]@{ attempt = $attempt; reason = $refused.Exception.Message }) -Force
                 Write-KbpJsonAtomic $JournalPath $journal
             }
@@ -1335,7 +1369,7 @@ function Complete-KbpRunReservation([string]$StateRoot, [string]$RunId, [string]
         try {
             $journal = Read-KbpJson $JournalPath
             $journal | Add-Member -NotePropertyName reservationReleasedAtUtc -NotePropertyValue ([DateTime]::UtcNow.ToString('o')) -Force
-            foreach ($name in @('reservationRetiringToken', 'reservationRetirementAttempt', 'reservationRetirementVerified', 'reservationRetirementRefused')) { [void]$journal.PSObject.Properties.Remove($name) }
+            foreach ($name in @('reservationRetiringToken', 'reservationRetirementAttempt', 'reservationRetirementDisposed', 'reservationRetirementRefused')) { [void]$journal.PSObject.Properties.Remove($name) }
             Write-KbpJsonAtomic $JournalPath $journal
         }
         catch {
@@ -1345,12 +1379,13 @@ function Complete-KbpRunReservation([string]$StateRoot, [string]$RunId, [string]
     }
 }
 
-# A pending retirement whose attempt was verified (ownership proven just
-# before the removal) and whose record is gone or is now another reservation
-# was completed: the completion is journaled; a successor's record is left
-# alone. Without the attempt's verification nothing is concluded (a record
-# replaced before it is a loss, kept for the owner). Decided under the
-# reservation mutex, from the journal reread there.
+# A pending retirement whose attempt set the verified record's deletion
+# disposition (journaled while its handle was held) and whose record is gone
+# or is now another reservation was completed: the completion is journaled; a
+# successor's record is left alone. Without that evidence nothing is
+# concluded (ownership proven before an interruption is not a removal; the
+# ambiguity is kept for the owner). Decided under the reservation mutex, from
+# the journal reread there.
 function Repair-KbpRetirementJournal([string]$JournalPath, [string]$StateRoot, [string]$RunId, [string[]]$Targets = @()) {
     if (-not (Test-Path -LiteralPath $JournalPath -PathType Leaf)) { return }
     $leaseConvention = Get-KbpRunReservationConvention $StateRoot $RunId $Targets (Split-Path -Parent $JournalPath)
@@ -1360,12 +1395,12 @@ function Repair-KbpRetirementJournal([string]$JournalPath, [string]$StateRoot, [
         $retiring = [string]$journal.reservationRetiringToken
         if ($retiring -cne (Get-KbpStateReservationToken $journal)) { throw "Run $RunId's journal records an inconsistent pending retirement; recovery admits nothing." }
         $attempt = if ($null -ne $journal.PSObject.Properties['reservationRetirementAttempt']) { [string]$journal.reservationRetirementAttempt } else { '' }
-        $verified = if ($null -ne $journal.PSObject.Properties['reservationRetirementVerified']) { [string]$journal.reservationRetirementVerified } else { '' }
-        if ([string]::IsNullOrEmpty($attempt) -or $verified -cne $attempt) { return }
+        $disposed = if ($null -ne $journal.PSObject.Properties['reservationRetirementDisposed']) { [string]$journal.reservationRetirementDisposed } else { '' }
+        if ([string]::IsNullOrEmpty($attempt) -or $disposed -cne $attempt) { return }
         $current = Read-KbpReservationRecord $leaseConvention
         if (Test-KbpRecordBinding $current $RunId $retiring $StateRoot) { return }
         $journal | Add-Member -NotePropertyName reservationReleasedAtUtc -NotePropertyValue ([DateTime]::UtcNow.ToString('o')) -Force
-        foreach ($name in @('reservationRetiringToken', 'reservationRetirementAttempt', 'reservationRetirementVerified')) { [void]$journal.PSObject.Properties.Remove($name) }
+        foreach ($name in @('reservationRetiringToken', 'reservationRetirementAttempt', 'reservationRetirementDisposed')) { [void]$journal.PSObject.Properties.Remove($name) }
         Write-KbpJsonAtomic $JournalPath $journal
     }
 }
@@ -1409,11 +1444,16 @@ function Test-KbpLeaseLatch($Latch, [string]$Progress) {
 # One shared cleanup step of a tool, dispatched only while its latch holds:
 # Ran is false (and the action is never called) once the reservation is lost,
 # for this step and every later one; an action's failure is returned as
-# Error, its result as Output.
+# Error, its result as Output. A failure that is (or follows) an ownership
+# loss inside the action is a loss (Lost set): terminal for the caller.
 function Invoke-KbpCleanupStep($Latch, [string]$Progress, [scriptblock]$Action) {
     if ($null -ne $Latch -and -not (Test-KbpLeaseLatch $Latch $Progress)) { return [pscustomobject]@{ Ran = $false; Lost = $Latch.Lost; Output = $null; Error = $null } }
     try { $output = & $Action; return [pscustomobject]@{ Ran = $true; Lost = $null; Output = $output; Error = $null } }
-    catch { return [pscustomobject]@{ Ran = $true; Lost = $null; Output = $null; Error = $_.Exception.Message } }
+    catch {
+        $failure = $_.Exception.Message
+        $lost = if ($null -ne $Latch -and -not (Test-KbpLeaseLatch $Latch "$Progress (after its failure)")) { $Latch.Lost } else { $null }
+        return [pscustomobject]@{ Ran = $true; Lost = $lost; Output = $null; Error = $failure }
+    }
 }
 
 # A run's mutation progress (format kbp-run-progress/1, initialized by the
@@ -1423,9 +1463,19 @@ function Invoke-KbpCleanupStep($Latch, [string]$Progress, [scriptblock]$Action) 
 # may change the saves, the display, the WORKING save and any game setting).
 $script:KbpRunProgressFormat = 'kbp-run-progress/1'
 function Set-KbpRunProgress([string]$StatePath,
-    [ValidateSet('registryWrite', 'registryWriteCompleted', 'gameLaunch', 'gameLaunchObserved', 'gameLaunchFailed')][string]$Name, [System.Collections.IDictionary]$Values) {
+    [ValidateSet('registryWrite', 'registryValue', 'registryWriteCompleted', 'gameLaunch', 'gameLaunchObserved', 'gameLaunchFailed')][string]$Name, [System.Collections.IDictionary]$Values,
+    # registryValue: one planned value and its actual write state.
+    [string]$ValueName, [ValidateSet('', 'attempted', 'completed')][string]$ValueState = '') {
     $state = Read-KbpJson $StatePath
     if ($null -eq (Get-KbpRunProgress $state)) { throw "The run's journal has no valid progress record; nothing is changed: $StatePath" }
+    if ($Name -ceq 'registryValue') {
+        $states = if ($null -ne $state.progress.PSObject.Properties['registryValueStates']) { $state.progress.registryValueStates } else { [pscustomobject]@{} }
+        $states | Add-Member -NotePropertyName $ValueName -NotePropertyValue $ValueState -Force
+        $state.progress | Add-Member -NotePropertyName registryValueStates -NotePropertyValue $states -Force
+        Write-KbpJsonAtomic $StatePath $state
+        if ($null -eq (Get-KbpRunProgress (Read-KbpJson $StatePath))) { throw "The run's progress record became inconsistent: $StatePath" }
+        return
+    }
     $state.progress | Add-Member -NotePropertyName ($Name + $(if ($Name -like '*Completed' -or $Name -like '*Observed' -or $Name -like '*Failed') { 'AtUtc' } else { 'StartedAtUtc' })) -NotePropertyValue ([DateTime]::UtcNow.ToString('o')) -Force
     if ($Name -ceq 'registryWrite') {
         $written = [ordered]@{}
@@ -1461,18 +1511,39 @@ function Get-KbpRunProgress($State) {
             $writes[$property.Name] = [string]$property.Value
         }
     }
+    # The actual writes: each planned value attempted, then completed.
+    $valueStates = $null
+    if ($null -ne $progress.PSObject.Properties['registryValueStates']) {
+        if ($progress.registryValueStates -isnot [pscustomobject]) { return $null }
+        $valueStates = @{}
+        foreach ($property in $progress.registryValueStates.PSObject.Properties) {
+            if (@('attempted', 'completed') -cnotcontains [string]$property.Value -or -not $writes.ContainsKey($property.Name)) { return $null }
+            $valueStates[$property.Name] = [string]$property.Value
+        }
+    }
     # Relationships: the write intent and its recorded values come together
-    # (never empty); a completion needs its intent; a launch outcome needs
-    # its dispatch, and is one outcome; a run declaring a game registry
-    # obligation writes the settings before it launches the game.
+    # (never empty); a completion needs its intent and every value written;
+    # a launch outcome needs its dispatch, and is one outcome. Against the
+    # obligation map, both ways: a settings write needs its declared game
+    # registry obligation, and a run declaring one completes the settings
+    # write before it launches the game.
     if ($marks.registryWriteStartedAtUtc -ne $hasWrites -or ($hasWrites -and $writes.Count -eq 0) -or
         ($marks.registryWriteCompletedAtUtc -and -not $marks.registryWriteStartedAtUtc) -or
+        ($null -ne $valueStates -and -not $marks.registryWriteStartedAtUtc) -or
+        ($marks.registryWriteCompletedAtUtc -and $null -ne $valueStates -and @($writes.Keys | Where-Object { $valueStates[$_] -cne 'completed' }).Count -ne 0) -or
         (($marks.gameLaunchObservedAtUtc -or $marks.gameLaunchFailedAtUtc) -and -not $marks.gameLaunchStartedAtUtc) -or
         ($marks.gameLaunchObservedAtUtc -and $marks.gameLaunchFailedAtUtc)) { return $null }
     $obligations = if ($null -ne $State.PSObject.Properties['obligations'] -and $State.obligations -is [pscustomobject]) { $State.obligations } else { $null }
-    if ($null -ne $obligations -and $null -ne $obligations.PSObject.Properties['displayRegistry'] -and $marks.gameLaunchStartedAtUtc -and -not $marks.registryWriteStartedAtUtc) { return $null }
+    $declaresRegistry = $null -ne $obligations -and $null -ne $obligations.PSObject.Properties['displayRegistry']
+    if ($null -ne $obligations -and $marks.registryWriteStartedAtUtc -and -not $declaresRegistry) { return $null }
+    if ($declaresRegistry -and $marks.gameLaunchStartedAtUtc -and -not $marks.registryWriteCompletedAtUtc) { return $null }
+    # The values the run may have written: those attempted or completed when
+    # the writes were journaled one by one; otherwise every planned value
+    # (each restored only while it still holds what the run wrote).
+    $owned = @{}
+    foreach ($name in @($writes.Keys)) { if ($null -eq $valueStates -or $valueStates.ContainsKey($name)) { $owned[$name] = $writes[$name] } }
     $launch = if (-not $marks.gameLaunchStartedAtUtc) { 'none' } elseif ($marks.gameLaunchObservedAtUtc) { 'observed' } elseif ($marks.gameLaunchFailedAtUtc) { 'failed' } else { 'indeterminate' }
-    return [pscustomobject]@{ RegistryWrite = $marks.registryWriteStartedAtUtc; RegistryWrites = $writes; Launch = $launch
+    return [pscustomobject]@{ RegistryWrite = $marks.registryWriteStartedAtUtc; RegistryWrites = $writes; OwnedWrites = $owned; Launch = $launch
         GameLaunch = @('observed', 'indeterminate') -ccontains $launch }
 }
 function Test-KbpRunProgress($State, [string]$Name) {
@@ -1536,11 +1607,12 @@ function Restore-KbpRunRegistryReceipt {
         $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($Matches[1], $true)
         if ($null -eq $key) { throw "Registry key is missing: $KeyPath" }
         try {
-            foreach ($name in @($Progress.RegistryWrites.Keys)) {
+            # Only the values the run actually wrote (or may have, when interrupted mid-write).
+            foreach ($name in @($Progress.OwnedWrites.Keys)) {
                 $now = if ($current.Contains($name)) { $current[$name].canonical } else { $null }
                 $original = if ($snapshot.Contains($name)) { $snapshot[$name].canonical } else { $null }
                 if ($now -ceq $original) { continue }
-                if ($now -cne [string]$Progress.RegistryWrites[$name]) { $conflicts += $name; continue }
+                if ($now -cne [string]$Progress.OwnedWrites[$name]) { $conflicts += $name; continue }
                 if ($null -eq $original) { $key.DeleteValue($name, $false) }
                 else { $key.SetValue($name, $snapshot[$name].value, [Microsoft.Win32.RegistryValueKind]([string]$snapshot[$name].kind)) }
                 $restored += $name
@@ -1646,9 +1718,10 @@ function Get-KbpRunUnsettledReasons([string]$StateRoot, [string]$RunId, [string]
         return ,$reasons.ToArray()
     }
     # The run's evidence root is the one its journal names (never a caller's).
-    $evidenceRoot = if ($null -ne $state.PSObject.Properties['evidenceRoot'] -and $state.evidenceRoot -is [string] -and -not [string]::IsNullOrWhiteSpace([string]$state.evidenceRoot)) { [string]$state.evidenceRoot } else { $null }
+    $evidenceRoot = if ($null -ne $state.PSObject.Properties['evidenceRoot'] -and $state.evidenceRoot -is [string] -and -not [string]::IsNullOrWhiteSpace([string]$state.evidenceRoot) -and
+        [string]$state.evidenceRoot -match '^[A-Za-z]:\\' -and [IO.Path]::GetFullPath([string]$state.evidenceRoot).TrimEnd('\') -ieq ([string]$state.evidenceRoot).TrimEnd('\')) { [string]$state.evidenceRoot } else { $null }
     if ($null -eq $evidenceRoot) {
-        $reasons.Add('its evidence location is not journaled (the owner resolves it)')
+        $reasons.Add('its evidence location is not journaled as an absolute path (the owner resolves it)')
         return ,$reasons.ToArray()
     }
     $locations = [ordered]@{
@@ -1676,6 +1749,10 @@ function Get-KbpRunUnsettledReasons([string]$StateRoot, [string]$RunId, [string]
     # A journal that cannot establish its progress (older or malformed) is
     # unknown history: every obligation counts as incurred.
     $progress = Get-KbpRunProgress $state
+    # Explicit holds: a damaged or self-contradictory progress record, and a
+    # launch whose outcome is unknown (the game may still start).
+    if ($null -ne $state.PSObject.Properties['progress'] -and $null -eq $progress) { $reasons.Add('its progress record is damaged or contradicts its obligations (the owner resolves it)') }
+    elseif ($null -ne $progress -and $progress.Launch -ceq 'indeterminate') { $reasons.Add('its game launch has no known outcome (the game may still start; the owner resolves it)') }
     $launched = $null -eq $progress -or $progress.GameLaunch
     $incurred = @{ protectedSaves = $true; displayRegistry = ($null -eq $progress -or $progress.RegistryWrite -or $progress.GameLaunch); displayPhysical = $launched; heroismPreparation = $launched }
     foreach ($name in @($obligations.Keys)) {
@@ -1870,8 +1947,9 @@ function Remove-KbpRunStaging($State, [string]$StatePath, [switch]$EmptyOnly) {
     if (-not (Test-Path -LiteralPath $stagePath -PathType Container)) { return }
     $identity = Get-KbpDirectoryIdentity $stagePath
     $owner = Join-Path $stagePath '.kbp-staging-owner'
-    $markPresent = Test-Path -LiteralPath $owner -PathType Leaf
-    $marked = $markPresent -and ([IO.File]::ReadAllText($owner)).Trim() -ceq [string]$State.token
+    # The mark's pathname occupied by anything (a folder included) counts as a mark.
+    $markPresent = Test-Path -LiteralPath $owner
+    $marked = $markPresent -and (Test-Path -LiteralPath $owner -PathType Leaf) -and ([IO.File]::ReadAllText($owner)).Trim() -ceq [string]$State.token
     $journaled = $null -ne $State.PSObject.Properties['stagingCleanupIdentity'] -and [string]$State.stagingCleanupIdentity -ceq $identity
     # A mark naming another token is never removed, whatever was journaled.
     if (($markPresent -and -not $marked) -or (-not $marked -and -not $journaled)) { throw "The staging folder is not the one this run created; it is kept: $stagePath" }
@@ -2034,9 +2112,14 @@ function Enter-KbpRuntimeTransaction {
     $runEvidenceRoot = if (-not [string]::IsNullOrWhiteSpace($EvidenceRoot)) { [IO.Path]::GetFullPath($EvidenceRoot).TrimEnd('\') }
         elseif ([IO.Path]::GetFullPath($StateRoot).TrimEnd('\') -ieq [IO.Path]::GetFullPath($script:KbpRuntimeStateRoot).TrimEnd('\')) { [IO.Path]::GetFullPath($script:KbpRuntimeEvidenceRoot).TrimEnd('\') }
         else { Join-Path (Split-Path -Parent ([IO.Path]::GetFullPath($StateRoot).TrimEnd('\'))) 'evidence' }
+    # What this entry itself created before its journal exists (anything
+    # found in place is not the run's and is kept).
+    $createdTransactionRoot = $false; $createdBackupRunRoot = $false; $copiedPackage = $false
     try {
     New-Item -ItemType Directory -Path $transactionRoot | Out-Null
+    $createdTransactionRoot = $true
     New-Item -ItemType Directory -Path $backupRunRoot | Out-Null
+    $createdBackupRunRoot = $true
     $mods = Join-Path $game 'Mods'
     $profileMods = if ($null -eq $CompatibilityProfile) { @() } else { @($CompatibilityProfile.mods) }
     $originalExisted = Test-Path -LiteralPath $mods -PathType Container
@@ -2068,6 +2151,7 @@ function Enter-KbpRuntimeTransaction {
     $stagedQuarantine = Join-Path $backupRunRoot 'Mods.staged'
     $ownedPackage = Join-Path $backupRunRoot 'package.zip'
     [IO.File]::Copy($package, $ownedPackage)
+    $copiedPackage = $true
     $ownedPackageSha256 = Get-KbpSha256 $ownedPackage
     if ($ExpectedPackageSha256 -and $ownedPackageSha256 -cne $ExpectedPackageSha256) {
         Remove-Item -LiteralPath $ownedPackage -Force
@@ -2105,19 +2189,21 @@ function Enter-KbpRuntimeTransaction {
             $cleanupFailures = @()
             $ownedCopy = Join-Path $backupRunRoot 'package.zip'
             try {
-                if ([IO.Path]::GetFullPath($ownedCopy).StartsWith([IO.Path]::GetFullPath($backupRunRoot).TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase) -and
-                    (Test-Path -LiteralPath $ownedCopy -PathType Leaf)) { Remove-Item -LiteralPath $ownedCopy -Force -ErrorAction Stop }
+                if ($copiedPackage -and (Test-Path -LiteralPath $ownedCopy -PathType Leaf)) { Remove-Item -LiteralPath $ownedCopy -Force -ErrorAction Stop }
+                elseif (-not $copiedPackage -and (Test-Path -LiteralPath $ownedCopy)) { $cleanupFailures += "package copy $ownedCopy (kept: this entry did not copy it)" }
             }
             catch { $cleanupFailures += "owned package copy $ownedCopy ($($_.Exception.Message))" }
-            foreach ($owned in @($backupRunRoot, $transactionRoot)) {
+            foreach ($owned in @(@{ Path = $backupRunRoot; Created = $createdBackupRunRoot }, @{ Path = $transactionRoot; Created = $createdTransactionRoot })) {
                 try {
-                    if ((Test-Path -LiteralPath $owned -PathType Container) -and
-                        @(Get-ChildItem -LiteralPath $owned -Force).Count -eq 0) {
-                        Remove-Item -LiteralPath $owned -Force -ErrorAction Stop
+                    if (-not $owned.Created) {
+                        if (Test-Path -LiteralPath $owned.Path) { $cleanupFailures += "folder $($owned.Path) (kept: it was occupied before this entry could create it)" }
                     }
-                    elseif (Test-Path -LiteralPath $owned) { $cleanupFailures += "owned folder $owned (kept: it holds unexpected contents)" }
+                    elseif ((Test-Path -LiteralPath $owned.Path -PathType Container) -and @(Get-ChildItem -LiteralPath $owned.Path -Force).Count -eq 0) {
+                        Remove-Item -LiteralPath $owned.Path -Force -ErrorAction Stop
+                    }
+                    elseif (Test-Path -LiteralPath $owned.Path) { $cleanupFailures += "owned folder $($owned.Path) (kept: it holds unexpected contents)" }
                 }
-                catch { $cleanupFailures += "owned folder $owned ($($_.Exception.Message))" }
+                catch { $cleanupFailures += "owned folder $($owned.Path) ($($_.Exception.Message))" }
             }
             $lockFailure = $null
             try { Remove-KbpOwnedLock $lockPath $RunId $token } catch { $lockFailure = $_.Exception.Message }

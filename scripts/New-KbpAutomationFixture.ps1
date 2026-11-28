@@ -237,6 +237,7 @@ function Confirm-KbpJournaledInventory([System.Collections.IDictionary]$Journal,
     Write-KbpJsonAtomic $JournalPath $Journal
 }
 try {
+Invoke-KbpTestPause 'fixture-initialization'
 $script:fixtureEarlierIncidents = @(Get-KbpIncidentNames $runRoot)
 
 function Read-KbpSaveHeader {
@@ -458,6 +459,27 @@ function Get-KbpRecordField {
     return $property.Value
 }
 
+# The sealed identity (SHA-256) a published fixture file must still have to
+# be this run's: journaled before publication; $null for an older journal.
+function Get-KbpSealedSha256($Transaction, [string]$Role) {
+    $sealed = Get-KbpRecordField $Transaction 'sealedSha256'
+    if ($null -eq $sealed) { return $null }
+    return [string](Get-KbpRecordField $sealed $Role.ToLowerInvariant())
+}
+# A finished (Completed) bootstrap settles only with both published files in
+# place with their sealed identities; a mismatch is kept with its guards.
+function Assert-KbpSealedPair($Transaction) {
+    foreach ($role in @('BASELINE', 'WORKING')) {
+        $name = if ($role -ceq 'BASELINE') { [string](Get-KbpRecordField $Transaction 'baselineName') } else { [string](Get-KbpRecordField $Transaction 'workingName') }
+        $path = Join-Path ([string](Get-KbpRecordField $Transaction 'saveRoot')) $name
+        $sealed = Get-KbpSealedSha256 $Transaction $role
+        if ($null -eq $sealed) { continue }
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf) -or (Get-KbpSha256 $path) -cne $sealed) {
+            throw "The completed fixture's $role file is missing or no longer has its sealed identity ($path); it is kept with the run's guards for the owner."
+        }
+    }
+}
+
 function Invoke-KbpOwnedRollback {
     param($Transaction)
     $gameId = [string](Get-KbpRecordField $Transaction 'gameId')
@@ -474,6 +496,14 @@ function Invoke-KbpOwnedRollback {
         # present must prove identity or the whole rollback refuses.
         Assert-KbpOwnedArtifactPath -Path $owned -Role $role -GameId $gameId -AllowAbsent
         if (Test-Path -LiteralPath $owned -PathType Leaf) {
+            # Only the file with its sealed identity is the run's; any other bytes are kept with both guards.
+            $sealed = Get-KbpSealedSha256 $Transaction $role
+            if ($null -ne $sealed -and (Get-KbpSha256 $owned) -cne $sealed) {
+                if ($Transaction -is [System.Collections.IDictionary]) { $Transaction['sealMismatch'] = [string]$owned }
+                else { $Transaction | Add-Member -NotePropertyName sealMismatch -NotePropertyValue ([string]$owned) -Force }
+                Write-KbpJsonAtomic $transactionPath $Transaction
+                throw "The published fixture file $owned no longer has its sealed identity; it is kept with the lock and reservation for the owner."
+            }
             Assert-KbpOwnedLock $lockPath ([string]$Transaction.runId) ([string]$Transaction.token)
             if ($null -ne (Get-KbpRecordField $Transaction 'saveRootIdentity')) { Assert-KbpJournaledSaveRoot (ConvertTo-KbpOrderedRecord $Transaction) }
             Assert-KbpFixtureLease "rollback; before deleting $owned"
@@ -663,6 +693,7 @@ if ($Recover) {
         if (@('Completed', 'RolledBack') -ccontains [string]$existing.status -and $null -ne $fixtureLease -and $recoverToken) {
             if (-not $PSCmdlet.ShouldProcess($runRoot, "retire the reservation of finished run $RunId")) { Write-Host 'Recovery WhatIf PASS.'; return }
             if ([string]$existing.status -ceq 'RolledBack') { & $assertRolledBackAbsent }
+            else { Assert-KbpSealedPair $existing }
             # Retired only with the run's protected saves verified against its journaled inventory.
             Confirm-KbpJournaledInventory (ConvertTo-KbpOrderedRecord $existing) $transactionPath @([string]$existing.baselineName, [string]$existing.workingName)
             $fixtureVerified = $true
@@ -698,7 +729,8 @@ if ($Recover) {
         $fixtureJournalPath = $transactionPath
     }
     if ([string]$existing.status -ceq 'RolledBack') { & $assertRolledBackAbsent }
-    elseif ([string]$existing.status -cne 'Completed') {
+    elseif ([string]$existing.status -ceq 'Completed') { Assert-KbpSealedPair $existing }
+    else {
         Assert-KbpFixtureLease "recovery of $($existing.status); before rollback"
         $fixtureMutated = $true
         Invoke-KbpOwnedRollback $existing
@@ -986,6 +1018,8 @@ try {
     Write-KbpJsonAtomic $manifestPath $manifest
     $transaction.status = 'ManifestWritten'
     $transaction.manifestPath = $manifestPath
+    # The sealed identities decide later ownership of the published files.
+    $transaction.sealedSha256 = [ordered]@{ baseline = [string]$manifest.baseline.sha256; working = [string]$manifest.working.sha256 }
     Write-KbpJsonAtomic $transactionPath $transaction
     if ($FailAfterStage -ceq 'ManifestWritten') { throw "Injected failure after stage ManifestWritten." }
 

@@ -44,7 +44,10 @@ function Move-KbpRecoveryDirectory($State, [string]$Source, [string]$Destination
     [IO.Directory]::Move($Source, $Destination)
 }
 
-function Invoke-KbpDisplayRecovery([string]$RunId, [string]$StateRoot, [string]$EvidenceRoot, [switch]$ModsOnly, [string]$GameRoot) {
+function Invoke-KbpDisplayRecovery([string]$RunId, [string]$StateRoot, [string]$EvidenceRoot, [switch]$ModsOnly, [string]$GameRoot,
+    # Restore-Local's admitted destinations and local token, and the admitted
+    # sidecar bytes (name -> SHA-256 or $null when absent): enforced here.
+    [hashtable]$Admitted, [hashtable]$AdmittedReceipts) {
     # The installation admitted by the caller (Restore-Local), else the configured one.
     if ([string]::IsNullOrWhiteSpace($GameRoot)) { $GameRoot = Get-KbpGamePath }
     if ($StateRoot -ine $script:KbpRuntimeStateRoot -or $EvidenceRoot -ine $script:KbpRuntimeEvidenceRoot -or
@@ -61,6 +64,19 @@ function Invoke-KbpDisplayRecovery([string]$RunId, [string]$StateRoot, [string]$
         $s.stagingRunRoot -ine (Join-Path $script:KbpRuntimeStagingRoot $RunId) -or
         $s.lockPath -ine (Join-Path $StateRoot 'deployment.lock') -or -not $s.originalExisted) {
         throw 'Display recovery transaction identity or paths disagree.'
+    }
+    if ($null -ne $Admitted) {
+        foreach ($field in @('lockPath', 'modsPath', 'originalBackup', 'stagedQuarantine', 'stagingRunRoot')) {
+            if ([IO.Path]::GetFullPath([string]$s.$field).TrimEnd('\') -ine [string]$Admitted[$field]) { throw "Display recovery: the journal changed its $field after admission; nothing was moved." }
+        }
+        if ([string]$s.token -cne [string]$Admitted.token) { throw 'Display recovery: the journal changed its local token after admission; nothing was moved.' }
+    }
+    if ($null -ne $AdmittedReceipts) {
+        foreach ($name in @($AdmittedReceipts.Keys)) {
+            $receiptPath = Join-Path $dir $name
+            $now = if (Test-Path -LiteralPath $receiptPath -PathType Leaf) { Get-KbpSha256 $receiptPath } else { $null }
+            if ([string]$now -cne [string]$AdmittedReceipts[$name]) { throw "Display recovery: $name changed after admission; it is preserved and nothing was moved." }
+        }
     }
     $resuming = $null -ne $s.PSObject.Properties['modsRecovery']
     if ($s.status -ceq 'Restored' -and $resuming -and -not (Test-Path -LiteralPath $s.lockPath)) { return $s }
@@ -171,7 +187,14 @@ function Invoke-KbpDisplayRecovery([string]$RunId, [string]$StateRoot, [string]$
         (Get-KbpRecoveryManifestDigest $observed) -cne $s.modsRecovery.stagedManifest) { throw 'Retained candidate evidence changed.' }
 
     if (-not $kept) { Move-KbpRecoveryDirectory $s $s.modsPath $s.stagedQuarantine; Invoke-KbpTestPause 'display-recovery-between-renames' }
-    if ($backup) { Move-KbpRecoveryDirectory $s $s.originalBackup $s.modsPath }
+    if ($backup) {
+        # The original backup is verified again immediately before it goes back (a changed one stays in place).
+        Invoke-KbpTestPause 'display-recovery-before-restore'
+        if (-not (Test-KbpManifestEqual $s.originalManifest @(Get-KbpDirectoryManifest $s.originalBackup))) {
+            throw 'Original Mods backup changed before its restoration; it is kept in place.'
+        }
+        Move-KbpRecoveryDirectory $s $s.originalBackup $s.modsPath
+    }
     if (-not $kept -and -not (Test-KbpManifestEqual $observed @(Get-KbpDirectoryManifest $s.stagedQuarantine))) {
         throw 'Quarantined candidate manifest/hash mismatch.'
     }
