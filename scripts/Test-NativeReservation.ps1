@@ -246,6 +246,10 @@ function Get-TreeText([string]$Path) {
 }
 
 $productionBefore = Get-ProductionLeaseObservation
+# The harness test registry parent key, observed before and after (the
+# inert-registry case removes it only when it created it and it is empty).
+$registryParent = 'HKCU:\Software\KingmakerBuffPlannerHarnessTest'
+$registryParentBefore = Test-Path -LiteralPath $registryParent
 try {
     New-Item -ItemType Directory -Path $root -Force | Out-Null
 
@@ -1467,6 +1471,10 @@ try {
         $priorLabRoot = $env:KBP_TEST_LAB_ROOT
         $env:KBP_TEST_LAB_ROOT = $testLab
         $testKey = Get-KbpTestRegistryKey $testLab
+        # The harness test parent key is removed afterwards only if this case
+        # created it and it is then empty (never one that pre-existed).
+        $testParent = Split-Path -Parent $testKey
+        $parentCreated = -not (Test-Path -LiteralPath $testParent)
         try {
             [void](Start-ScriptChild $case 'deploy' (Join-Path $PSScriptRoot 'Deploy-Local.ps1') @{ PackagePath = (Get-StandInPackage $case); RunId = 'private-deploy' })
             $outcome = Wait-Signal $case 'deploy' @('done', 'refused')
@@ -1514,6 +1522,8 @@ try {
         finally {
             $env:KBP_TEST_LAB_ROOT = $priorLabRoot
             if (Test-Path -LiteralPath $testKey) { Remove-Item -LiteralPath $testKey -Recurse -Force }
+            if ($parentCreated -and (Test-Path -LiteralPath $testParent) -and @(Get-ChildItem -LiteralPath $testParent).Count -eq 0 -and
+                @((Get-Item -LiteralPath $testParent).Property).Count -eq 0) { Remove-Item -LiteralPath $testParent -Force }
         }
     }
 
@@ -1644,6 +1654,9 @@ finally {
         Remove-Item -LiteralPath $resolved -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
+if (-not $registryParentBefore -and (Test-Path -LiteralPath $registryParent)) { $results.Add("FAIL the harness test registry key $registryParent was left behind") }
+elseif ($registryParentBefore) { $results.Add("PASS the harness test registry key $registryParent pre-existed and was left as it was") }
+else { $results.Add("PASS the harness test registry key $registryParent is absent after the run") }
 $productionAfter = Get-ProductionLeaseObservation
 if ($productionAfter -ceq $productionBefore) { $results.Add("PASS the machine-wide reservation record was not touched ($productionBefore before and after)") }
 else { $results.Add("FAIL the machine-wide reservation record changed during the gate: $productionBefore -> $productionAfter") }
