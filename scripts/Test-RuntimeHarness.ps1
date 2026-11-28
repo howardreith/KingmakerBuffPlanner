@@ -13,6 +13,11 @@ $root = Join-Path $repo ('artifacts\runtime-harness-tests\' + [Guid]::NewGuid().
 # by child processes; restored in finally); the machine-wide one is never used.
 $priorReservationRoot = $env:KBP_TEST_RESERVATION_ROOT
 $env:KBP_TEST_RESERVATION_ROOT = Join-Path $root 'reservation'
+# The disposable game probes run under an isolated process name (private test
+# mode only), so no other lab's guard sees them as Kingmaker.
+$priorProbeName = $env:KBP_TEST_GAME_PROCESS_NAME
+$env:KBP_TEST_GAME_PROCESS_NAME = 'KbpGameProbe'
+$script:KbpGameProcessName = 'KbpGameProbe'
 $stateRoot = Join-Path $root 'state'
 $stagingRoot = Join-Path $root 'staging'
 $backupRoot = Join-Path $root 'backups'
@@ -86,7 +91,7 @@ try {
         stagingRunRoot = $stagingRunRoot; lockPath = $lockPath
         restorationVerified = $false; stagedMutationObserved = $false
         observedStagedManifest = @(); restoredAtUtc = $null; restorationFailure = $null
-        obligations = [ordered]@{}; evidenceRoot = (Join-Path $root 'evidence')
+        obligations = [ordered]@{}; evidenceRoot = (Join-Path $root 'evidence'); progress = [ordered]@{ format = 'kbp-run-progress/1' }
     })
     $restored = Restore-KbpRuntimeTransaction -RunId $runId -StateRoot $stateRoot `
         -FixtureMode -KnownKingmakerProcessIds @()
@@ -444,13 +449,17 @@ try {
     # NOT see a real Kingmaker-named process...
     $probeDir = Join-Path $root 'guard-probe'
     New-Item -ItemType Directory -Path $probeDir | Out-Null
-    Copy-Item (Join-Path $env:SystemRoot 'System32\cmd.exe') (Join-Path $probeDir 'Kingmaker.exe')
-    $probe = Start-Process -FilePath (Join-Path $probeDir 'Kingmaker.exe') `
+    Copy-Item (Join-Path $env:SystemRoot 'System32\cmd.exe') (Join-Path $probeDir 'KbpGameProbe.exe')
+    $probe = Start-Process -FilePath (Join-Path $probeDir 'KbpGameProbe.exe') `
         -ArgumentList '/c', 'ping', '-n', '30', '127.0.0.1', '>nul' -PassThru -WindowStyle Hidden
     try {
         $guardSawProcess = $false
         try { Assert-KbpNotRunning } catch { $guardSawProcess = $true }
         if (-not $guardSawProcess) { throw 'Real process discovery failed to see the probe.' }
+        # R10-F3: the disposable guard sees its probe, but a default Kingmaker query (any other lab's) cannot.
+        if (@(Get-Process -Name Kingmaker -ErrorAction SilentlyContinue | Where-Object { $_.Id -eq $probe.Id }).Count -ne 0) {
+            throw 'The disposable probe is visible to other labs as a Kingmaker process.'
+        }
         $bypassed = $false
         try { Assert-KbpNotRunning -KnownProcessIds $null } catch { $bypassed = $true }
         if ($bypassed) { throw 'Reproduction failed: the null-list bypass should pass (documenting the defect).' }
@@ -617,8 +626,8 @@ try {
     # B. Game-running precondition failure: same-ID AND a valid fresh ID.
     $o1ProbeDir = Join-Path $root 'o1-guard-probe'
     New-Item -ItemType Directory -Path $o1ProbeDir | Out-Null
-    Copy-Item (Join-Path $env:SystemRoot 'System32\cmd.exe') (Join-Path $o1ProbeDir 'Kingmaker.exe')
-    $o1Probe = Start-Process -FilePath (Join-Path $o1ProbeDir 'Kingmaker.exe') `
+    Copy-Item (Join-Path $env:SystemRoot 'System32\cmd.exe') (Join-Path $o1ProbeDir 'KbpGameProbe.exe')
+    $o1Probe = Start-Process -FilePath (Join-Path $o1ProbeDir 'KbpGameProbe.exe') `
         -ArgumentList '/c', 'ping', '-n', '30', '127.0.0.1', '>nul' -PassThru -WindowStyle Hidden
     try {
         foreach ($attemptId in @('o1-prior', 'o1-fresh-blocked')) {
@@ -854,6 +863,7 @@ try {
         gameId = '11111111-2222-3333-4444-555555555555'
         baselineName = 'Manual_402_KBP_AUTOMATION_BASELINE.zks'; workingName = 'Manual_403_KBP_AUTOMATION_WORKING.zks'
         publishedPaths = @((Join-Path $recoverRoot 'Manual_402_KBP_AUTOMATION_BASELINE.zks'))
+        sealedSha256 = [ordered]@{ baseline = (Get-KbpSha256 (Join-Path $recoverRoot 'Manual_402_KBP_AUTOMATION_BASELINE.zks')) }
         stagingRoot = (Join-Path $orphanState 'staging'); archiveRoot = ''
         protectedInventory = $(
             $inventory = [ordered]@{}
@@ -1061,17 +1071,17 @@ try {
     New-KbpOwnedLock (Join-Path $liveState 'fixture.lock') 'r1-live' ([string]$liveTransaction.token)
     $liveProbeDir = Join-Path $root 'r1-guard-probe'
     New-Item -ItemType Directory -Path $liveProbeDir | Out-Null
-    Copy-Item (Join-Path $env:SystemRoot 'System32\cmd.exe') (Join-Path $liveProbeDir 'Kingmaker.exe')
-    $liveProbe = Start-Process -FilePath (Join-Path $liveProbeDir 'Kingmaker.exe') `
+    Copy-Item (Join-Path $env:SystemRoot 'System32\cmd.exe') (Join-Path $liveProbeDir 'KbpGameProbe.exe')
+    $liveProbe = Start-Process -FilePath (Join-Path $liveProbeDir 'KbpGameProbe.exe') `
         -ArgumentList '/c', 'ping', '-n', '25', '127.0.0.1', '>nul' -PassThru -WindowStyle Hidden
     try {
         $beforeInventory = @(Get-ChildItem -LiteralPath $liveRoot -Filter '*.zks' -File |
             ForEach-Object { "$($_.Name):$(Get-KbpSha256 $_.FullName)" })
-        $refused = $false
+        $refusal = ''
         try {
-            & $bootstrapScript -RunId 'r1-live' -StateRoot $liveState -Recover -Confirm:$false | Out-Null
-        } catch { $refused = $true }
-        if (-not $refused) { throw 'Recovery did not refuse while Kingmaker was running.' }
+            & $bootstrapScript -RunId 'r1-live' -SaveRoot $liveRoot -StateRoot $liveState -Recover -Confirm:$false | Out-Null
+        } catch { $refusal = $_.Exception.Message }
+        if ($refusal -notlike '*Kingmaker is running*') { throw "Recovery did not refuse for the running game: $refusal" }
         $afterInventory = @(Get-ChildItem -LiteralPath $liveRoot -Filter '*.zks' -File |
             ForEach-Object { "$($_.Name):$(Get-KbpSha256 $_.FullName)" })
         $recordNow = Read-KbpJson (Join-Path $liveState 'r1-live\transaction.json')
@@ -1190,11 +1200,13 @@ try {
     Remove-Item (Join-Path $tamper2Root 'Manual_402_KBP_AUTOMATION_BASELINE.zks') -Force
     New-TestSaveArchive -Path (Join-Path $tamper2Root 'Manual_402_KBP_AUTOMATION_BASELINE.zks') -Name 'KBP_AUTOMATION_BASELINE' -GameId '99999999-9999-9999-9999-999999999999'
     New-KbpOwnedLock (Join-Path $tamper2State 'fixture.lock') 'r1-t2' ([string]$t2.token)
-    $refused = $false
-    try { & $bootstrapScript -RunId 'r1-t2' -StateRoot $tamper2State -Recover -Confirm:$false | Out-Null }
-    catch { $refused = $true }
-    if (-not $refused -or -not (Test-Path -LiteralPath (Join-Path $tamper2Root 'Manual_402_KBP_AUTOMATION_BASELINE.zks'))) {
-        throw 'Recovery deleted a substituted (foreign campaign) artifact at an owned pathname.'
+    $substitutedHash = Get-KbpSha256 (Join-Path $tamper2Root 'Manual_402_KBP_AUTOMATION_BASELINE.zks')
+    $refusal = ''
+    try { & $bootstrapScript -RunId 'r1-t2' -SaveRoot $tamper2Root -StateRoot $tamper2State -Recover -Confirm:$false | Out-Null }
+    catch { $refusal = $_.Exception.Message }
+    if ($refusal -notlike '*campaign identity drifted*' -or (Get-KbpSha256 (Join-Path $tamper2Root 'Manual_402_KBP_AUTOMATION_BASELINE.zks')) -cne $substitutedHash -or
+        -not (Test-Path -LiteralPath (Join-Path $tamper2State 'fixture.lock'))) {
+        throw "Recovery did not refuse the substituted (foreign campaign) artifact, or touched it or the lock: $refusal"
     }
     # Escaped recorded path.
     $escaped = Join-Path $root 'escaped-owned.zks'
@@ -1202,11 +1214,12 @@ try {
     $t2escaped = Read-KbpJson (Join-Path $tamper2State 'r1-t2\transaction.json')
     $t2escaped.publishedPaths = @($escaped)
     Write-KbpJsonAtomic (Join-Path $tamper2State 'r1-t2\transaction.json') $t2escaped
-    $refused = $false
-    try { & $bootstrapScript -RunId 'r1-t2' -StateRoot $tamper2State -Recover -Confirm:$false | Out-Null }
-    catch { $refused = $true }
-    if (-not $refused -or -not (Test-Path -LiteralPath $escaped)) {
-        throw 'Recovery followed an escaped recorded path outside the owned roots.'
+    $escapedHash = Get-KbpSha256 $escaped
+    $refusal = ''
+    try { & $bootstrapScript -RunId 'r1-t2' -SaveRoot $tamper2Root -StateRoot $tamper2State -Recover -Confirm:$false | Out-Null }
+    catch { $refusal = $_.Exception.Message }
+    if ($refusal -notlike '*escapes the owned roots*' -or (Get-KbpSha256 $escaped) -cne $escapedHash -or -not (Test-Path -LiteralPath (Join-Path $tamper2State 'fixture.lock'))) {
+        throw "Recovery did not refuse the escaped recorded path, or touched it or the lock: $refusal"
     }
     # Unknown staging content refuses recursive rollback.
     $t2staging = Read-KbpJson (Join-Path $tamper2State 'r1-t2\transaction.json')
@@ -1215,11 +1228,12 @@ try {
     Write-KbpJsonAtomic (Join-Path $tamper2State 'r1-t2\transaction.json') $t2staging
     New-Item -ItemType Directory -Path $t2staging.stagingRoot -Force | Out-Null
     Set-Content -LiteralPath (Join-Path $t2staging.stagingRoot 'foreign-notes.txt') -Value 'not ours'
-    $refused = $false
-    try { & $bootstrapScript -RunId 'r1-t2' -StateRoot $tamper2State -Recover -Confirm:$false | Out-Null }
-    catch { $refused = $true }
-    if (-not $refused -or -not (Test-Path -LiteralPath (Join-Path $t2staging.stagingRoot 'foreign-notes.txt'))) {
-        throw 'Rollback recursed through unknown staging content.'
+    $refusal = ''
+    try { & $bootstrapScript -RunId 'r1-t2' -SaveRoot $tamper2Root -StateRoot $tamper2State -Recover -Confirm:$false | Out-Null }
+    catch { $refusal = $_.Exception.Message }
+    if ($refusal -notlike '*Unknown staging content refuses rollback*' -or ([IO.File]::ReadAllText((Join-Path $t2staging.stagingRoot 'foreign-notes.txt'))).Trim() -cne 'not ours' -or
+        -not (Test-Path -LiteralPath (Join-Path $tamper2State 'fixture.lock'))) {
+        throw "Rollback did not refuse the unknown staging content, or touched it or the lock: $refusal"
     }
     Remove-KbpOwnedLock (Join-Path $tamper2State 'fixture.lock') 'r1-t2' ([string]$t2.token)
     Remove-Item $escaped -Force
@@ -2295,6 +2309,7 @@ try {
 }
 finally {
     $env:KBP_TEST_RESERVATION_ROOT = $priorReservationRoot
+    $env:KBP_TEST_GAME_PROCESS_NAME = $priorProbeName
     if (Test-Path -LiteralPath $root) {
         $resolved = [IO.Path]::GetFullPath($root)
         [void](Assert-KbpPathWithin -Path $resolved -Root (Join-Path $repo 'artifacts\runtime-harness-tests'))

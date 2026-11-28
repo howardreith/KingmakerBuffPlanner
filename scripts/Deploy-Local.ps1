@@ -35,10 +35,10 @@ $deployTargets = @($script:KbpRuntimeStagingRoot, $script:KbpRuntimeBackupRoot, 
 if (-not [string]::IsNullOrEmpty($ReservationToken)) {
     # A forwarded reservation is validated first: exactly this run, state root and writer process.
     $deployIncident = Join-Path $script:KbpRuntimeStateRoot ('transactions\' + $RunId)
-    Assert-KbpNativeReservation -RunId $RunId -Token $ReservationToken -StateRoot $script:KbpRuntimeStateRoot -Targets $deployTargets `
-        -IncidentDirectory $(if (Test-Path -LiteralPath $deployIncident) { $deployIncident } else { $null }) -Progress 'deployment admission'
-    # The borrowed reservation's pinned installation is the one deployed.
-    $forwarded = Read-KbpReservationRecord (Get-KbpRunReservationConvention $script:KbpRuntimeStateRoot $RunId $deployTargets)
+    # The borrowed reservation's pinned installation is the one deployed, read
+    # from the same record read that verifies the holder.
+    $forwarded = Assert-KbpNativeReservation -RunId $RunId -Token $ReservationToken -StateRoot $script:KbpRuntimeStateRoot -Targets $deployTargets `
+        -IncidentDirectory $(if (Test-Path -LiteralPath $deployIncident) { $deployIncident } else { $null }) -Progress 'deployment admission' -PassThru
     if ($null -eq $forwarded -or ($null -ne $forwarded.PSObject.Properties['installation'] -and [string]$forwarded.installation -ine $gameForLease.TrimEnd('\'))) {
         throw "Run $RunId's reservation pins the installation $($forwarded.installation), not $gameForLease; nothing was deployed."
     }
@@ -65,7 +65,7 @@ if ($ExpectedPackageSha256 -and $validatedPackageSha256 -cne $ExpectedPackageSha
 if (-not $ExpectedPackageSha256) { $ExpectedPackageSha256 = $validatedPackageSha256 }
 $compatibilityProfile = Get-KbpCompatibilityProfile $CompatibilityProfileId
 [void](Assert-KbpInstallationPreflight -Profile $compatibilityProfile -Loader (Get-KbpLoaderIdentity $LoaderId) `
-    -KingmakerInstallDir $KingmakerInstallDir)
+    -KingmakerInstallDir $gameForLease)
 Assert-KbpNotRunning
 Assert-KbpNoUnresolvedTransaction $script:KbpRuntimeStateRoot
 $WhatIfPreference = $requestedWhatIf

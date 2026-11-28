@@ -463,8 +463,20 @@ function Get-KbpRecordField {
 # be this run's: journaled before publication; $null for an older journal.
 function Get-KbpSealedSha256($Transaction, [string]$Role) {
     $sealed = Get-KbpRecordField $Transaction 'sealedSha256'
-    if ($null -eq $sealed) { return $null }
-    return [string](Get-KbpRecordField $sealed $Role.ToLowerInvariant())
+    if ($null -ne $sealed) { return [string](Get-KbpRecordField $sealed $Role.ToLowerInvariant()) }
+    # An older journal: the seal of the manifest it names, only when that
+    # manifest is bound to this transaction (run, campaign, file names).
+    $manifestFile = [string](Get-KbpRecordField $Transaction 'manifestPath')
+    if ([string]::IsNullOrWhiteSpace($manifestFile) -or -not (Test-Path -LiteralPath $manifestFile -PathType Leaf)) { return $null }
+    $bound = $null
+    try { $bound = Read-KbpJson $manifestFile } catch { return $null }
+    $part = Get-KbpRecordField $bound $Role.ToLowerInvariant()
+    $expectedName = if ($Role -ceq 'BASELINE') { [string](Get-KbpRecordField $Transaction 'baselineName') } else { [string](Get-KbpRecordField $Transaction 'workingName') }
+    if ([string](Get-KbpRecordField $bound 'runId') -cne [string](Get-KbpRecordField $Transaction 'runId') -or
+        [string](Get-KbpRecordField $bound 'gameId') -cne [string](Get-KbpRecordField $Transaction 'gameId') -or
+        $null -eq $part -or [string](Get-KbpRecordField $part 'fileName') -cne $expectedName -or
+        [string](Get-KbpRecordField $part 'sha256') -cnotmatch '^[0-9a-f]{64}$') { return $null }
+    return [string](Get-KbpRecordField $part 'sha256')
 }
 # A finished (Completed) bootstrap settles only with both published files in
 # place with their sealed identities; a mismatch is kept with its guards.
@@ -473,8 +485,7 @@ function Assert-KbpSealedPair($Transaction) {
         $name = if ($role -ceq 'BASELINE') { [string](Get-KbpRecordField $Transaction 'baselineName') } else { [string](Get-KbpRecordField $Transaction 'workingName') }
         $path = Join-Path ([string](Get-KbpRecordField $Transaction 'saveRoot')) $name
         $sealed = Get-KbpSealedSha256 $Transaction $role
-        if ($null -eq $sealed) { continue }
-        if (-not (Test-Path -LiteralPath $path -PathType Leaf) -or (Get-KbpSha256 $path) -cne $sealed) {
+        if ([string]::IsNullOrEmpty($sealed) -or -not (Test-Path -LiteralPath $path -PathType Leaf) -or (Get-KbpSha256 $path) -cne $sealed) {
             throw "The completed fixture's $role file is missing or no longer has its sealed identity ($path); it is kept with the run's guards for the owner."
         }
     }
@@ -498,11 +509,11 @@ function Invoke-KbpOwnedRollback {
         if (Test-Path -LiteralPath $owned -PathType Leaf) {
             # Only the file with its sealed identity is the run's; any other bytes are kept with both guards.
             $sealed = Get-KbpSealedSha256 $Transaction $role
-            if ($null -ne $sealed -and (Get-KbpSha256 $owned) -cne $sealed) {
+            if ([string]::IsNullOrEmpty($sealed) -or (Get-KbpSha256 $owned) -cne $sealed) {
                 if ($Transaction -is [System.Collections.IDictionary]) { $Transaction['sealMismatch'] = [string]$owned }
                 else { $Transaction | Add-Member -NotePropertyName sealMismatch -NotePropertyValue ([string]$owned) -Force }
                 Write-KbpJsonAtomic $transactionPath $Transaction
-                throw "The published fixture file $owned no longer has its sealed identity; it is kept with the lock and reservation for the owner."
+                throw "The published fixture file $owned has no established sealed identity, or no longer has it; it is kept with the lock and reservation for the owner."
             }
             Assert-KbpOwnedLock $lockPath ([string]$Transaction.runId) ([string]$Transaction.token)
             if ($null -ne (Get-KbpRecordField $Transaction 'saveRootIdentity')) { Assert-KbpJournaledSaveRoot (ConvertTo-KbpOrderedRecord $Transaction) }
@@ -700,6 +711,9 @@ if ($Recover) {
             $fixtureSettled = $true
             Write-Host "Recovery PASS: finished run $RunId; its reservation is retired."
             return
+        }
+        if (@('Completed', 'RolledBack') -ccontains [string]$existing.status -and $null -ne (Get-KbpRecordField $existing 'reservationReleasedAtUtc')) {
+            throw "Run $RunId is finished ($($existing.status)) and its reservation is retired; nothing to recover."
         }
         throw "No fixture lock exists; nothing to recover at $StateRoot."
     }

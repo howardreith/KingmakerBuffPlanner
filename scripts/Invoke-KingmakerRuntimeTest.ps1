@@ -380,7 +380,7 @@ if (($FixtureFamily -ceq 'Advanced') -ne ($CompatibilityProfileId -ceq 'advanced
 $compatibilityProfile = Get-KbpCompatibilityProfile $CompatibilityProfileId
 # Preflight, before anything is deployed: the profile's optional-mod fixtures and the selected loader row.
 $loaderIdentity = Get-KbpLoaderIdentity $LoaderId
-$installedLoader = Assert-KbpInstallationPreflight -Profile $compatibilityProfile -Loader $loaderIdentity
+$installedLoader = Assert-KbpInstallationPreflight -Profile $compatibilityProfile -Loader $loaderIdentity -KingmakerInstallDir ([string]$launchTargets[-1])
 $expectedOptionalMods = @($compatibilityProfile.mods | ForEach-Object {
     [ordered]@{
         ummId = $_.ummId
@@ -623,10 +623,11 @@ try {
         # Each value is journaled as attempted before and completed after its
         # write: cleanup restores only values the run wrote (or was writing).
         Set-KbpRunProgress $statePath 'registryWrite' -Values $plannedWrites
-        $recordValue = { param([string]$Name, [string]$Phase) Set-KbpRunProgress $statePath 'registryValue' -ValueName $Name -ValueState $Phase }
+        $recordValue = { param([string]$Name, [string]$Phase)
+            Set-KbpRunProgress $statePath 'registryValue' -ValueName $Name -ValueState $Phase
+            if ($Phase -ceq 'attempted' -and -not (Test-KbpLaunchLease "before the game setting $Name")) { throw $launchLeaseLost } }
         Set-KbpWindowedScreenValues -KeyPath $script:KbpGameRegistryKey -Size $displaySize -OnValue $recordValue
         if ($AcceptanceGameLocale) {
-            if (-not (Test-KbpLaunchLease 'before the game locale setting')) { throw $launchLeaseLost }
             & $recordValue 'LocalePref_h3990592140' 'attempted'
             Set-ItemProperty -LiteralPath $script:KbpGameRegistryKey -Name 'LocalePref_h3990592140' -Type Binary -Value $localeBytes -ErrorAction Stop
             & $recordValue 'LocalePref_h3990592140' 'completed'
@@ -722,7 +723,7 @@ try {
         transactionStatePath = $statePath; startedAtUtc = [DateTime]::UtcNow.ToString('o')
     }
     Write-KbpJsonAtomic (Join-Path $evidence 'orchestration.json') $orchestration
-    $preexisting = @(Get-Process -Name Kingmaker -ErrorAction SilentlyContinue | ForEach-Object Id)
+    $preexisting = @(Get-Process -Name $script:KbpGameProcessName -ErrorAction SilentlyContinue | ForEach-Object Id)
     $arguments = @('-applaunch', '640820') + @(Get-KbpDisplayModeArguments -Size $displaySize) +
         @('-kbpRuntimeTestRequest', ('"' + $requestPath + '"'))
     if (-not (Test-KbpLaunchLease)) { throw $launchLeaseLost }
@@ -1325,7 +1326,7 @@ finally {
             ($null -ne $displayPhysicalPath -and (Test-Path -LiteralPath $displayPhysicalPath))) {
             # One latched cleanup step: a loss stops it and every later step.
             $displayStep = Invoke-KbpCleanupStep $launchLatch 'after the game exit wait; before the game registry restoration' {
-                if (@(Get-Process -Name Kingmaker -ErrorAction SilentlyContinue).Count -ne 0) { return 'running' }
+                if (@(Get-Process -Name $script:KbpGameProcessName -ErrorAction SilentlyContinue).Count -ne 0) { return 'running' }
                 # Only a mutation this run started is restored or verified (its
                 # journaled progress; before the launch only the values it wrote);
                 # a receipt whose mutation never started is closed without
@@ -1339,13 +1340,12 @@ finally {
                         @(Restore-KbpRunRegistryReceipt -Path $displayRegistryPath -RunId $runId -KeyPath $script:KbpGameRegistryKey -ExpectedSha256 $launchCapture['displayRegistrySha256'] `
                             -Progress $cleanupProgress -OwnershipCheck { if (-not (Test-KbpLaunchLease 'at the game registry write')) { throw $launchLeaseLost } })
                     } else { Close-KbpUnincurredReceipt $displayRegistryPath -ExpectedSha256 $launchCapture['displayRegistrySha256']; @() }
-                    $launchCapture['displayRegistrySha256'] = Get-KbpSha256 $displayRegistryPath
+                    $launchCapture['displayRegistrySha256'] = $script:KbpLastWrittenReceiptSha256
                 } else { @() }
                 $physicalDisplay = if ($null -ne $displayPhysicalPath -and $null -ne $launchCapture['displayPhysicalSha256'] -and $cleanupProgress.Launch -ceq 'observed') {
-                    if ((Get-KbpSha256 $displayPhysicalPath) -cne $launchCapture['displayPhysicalSha256']) { throw "the physical display baseline changed after it was captured; it is preserved for Restore-Local.ps1" }
-                    Confirm-KbpPhysicalDisplaySnapshotFile -Path $displayPhysicalPath -CurrentSnapshot (Get-KbpSessionDisplaySnapshot)
+                    Confirm-KbpPhysicalDisplaySnapshotFile -Path $displayPhysicalPath -CurrentSnapshot (Get-KbpSessionDisplaySnapshot) -ExpectedSha256 $launchCapture['displayPhysicalSha256']
                 } else { if ($null -ne $displayPhysicalPath -and $null -ne $launchCapture['displayPhysicalSha256']) { Close-KbpUnincurredReceipt $displayPhysicalPath -ExpectedSha256 $launchCapture['displayPhysicalSha256'] }; $null }
-                if ($null -ne $displayPhysicalPath -and $null -ne $launchCapture['displayPhysicalSha256']) { $launchCapture['displayPhysicalSha256'] = Get-KbpSha256 $displayPhysicalPath }
+                if ($null -ne $displayPhysicalPath -and $null -ne $launchCapture['displayPhysicalSha256']) { $launchCapture['displayPhysicalSha256'] = $script:KbpLastWrittenReceiptSha256 }
                 Write-KbpJsonAtomic (Join-Path $evidence 'display-mode.json') ([ordered]@{
                     schemaVersion = 1; runId = $runId; displayMode = $DisplayMode; size = $displaySize
                     modeKind = 'windowed'; restoredValues = @($displayDifferences)
@@ -1374,9 +1374,13 @@ finally {
     # is a failure, not a silence (review C10): it stays pending beside the
     # transaction for Restore-Local.ps1 -RunId and blocks later runs.
     if ($transactionEntered -and $null -ne $protectedBefore) {
-        if (@(Get-Process -Name Kingmaker -ErrorAction SilentlyContinue).Count -ne 0) {
+        if (@(Get-Process -Name $script:KbpGameProcessName -ErrorAction SilentlyContinue).Count -ne 0) {
             $protectedSaveFailure = 'Protected-save comparison skipped: Kingmaker is still running (Restore-Local.ps1 -RunId ' +
                 $runId + ' finishes it once the game has exited).'
+        }
+        elseif ($null -ne ($comparisonHold = $(try { Get-KbpRunProgress (Read-KbpJson (Join-Path $transactionRecord 'transaction.json')) } catch { $null })) -and $comparisonHold.Launch -ceq 'indeterminate') {
+            # The game may still start: the comparison stays pending (nothing is published as clean).
+            $protectedSaveFailure = "Protected-save comparison withheld: the game launch of $runId has no known outcome (the owner resolves it)."
         }
         elseif (-not (Test-KbpLaunchLease 'before the protected-save comparison')) {
             # A loss stops the comparison and every later step.
@@ -1414,7 +1418,7 @@ finally {
         if ($null -ne $protectedSaveFailure) { Write-Warning $protectedSaveFailure }
     }
     if ($transactionEntered) {
-        $running = @(Get-Process -Name Kingmaker -ErrorAction SilentlyContinue)
+        $running = @(Get-Process -Name $script:KbpGameProcessName -ErrorAction SilentlyContinue)
         # Review of e7c5207..f7726c9, P3-3: a failed or blocked restoration
         # must not skip the protected-save comparison or the completion
         # record; it is reported after both are written.
@@ -1471,7 +1475,7 @@ finally {
     }
     # The final shared-state observation, under the reservation, then its
     # release - before the completion record, so that record reflects it.
-    $finalKingmakerExited = @(Get-Process -Name Kingmaker -ErrorAction SilentlyContinue).Count -eq 0
+    $finalKingmakerExited = @(Get-Process -Name $script:KbpGameProcessName -ErrorAction SilentlyContinue).Count -eq 0
     if ($null -ne $launchLease) {
         # The disposition is kept in its own field (the completion record's
         # reservationFailure), apart from the restoration diagnoses.
