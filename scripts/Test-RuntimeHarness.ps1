@@ -1741,7 +1741,7 @@ try {
     # restoration failure. Final review C2: saves are compared before the
     # Mods restoration releases the run's lock.
     $finallyText = $launcherText.Substring($launcherText.IndexOf("`nfinally {"))
-    $registryAt = $finallyText.IndexOf('Restore-KbpRegistrySnapshotFile -Path $displayRegistryPath')
+    $registryAt = $finallyText.IndexOf('Restore-KbpRunRegistryReceipt -Path $displayRegistryPath')
     $physicalAt = $finallyText.IndexOf('Confirm-KbpPhysicalDisplaySnapshotFile -Path $displayPhysicalPath')
     $modsAt = $finallyText.IndexOf("Restore-Local.ps1') -RunId `$runId")
     $savesAt = $finallyText.IndexOf('Complete-KbpProtectedSaveComparison -BaselinePath')
@@ -1762,7 +1762,7 @@ try {
     if ($launcherText -notmatch 'Write-KbpRunTerminalRecords' -or $launcherText -notmatch 'Invoke-KbpProtectedSaveComparison' -or
         $automationText -notmatch '(?s)function Invoke-KbpProtectedSaveComparison \{.*?Get-KbpProtectedSavePolicy' -or
         $launcherText -match 'Write-Error "Kingmaker remains running' -or
-        $launcherText -notmatch "try \{ & \(Join-Path \`$PSScriptRoot 'Restore-Local\.ps1'\)") {
+        $launcherText -notmatch "Invoke-KbpCleanupStep \`$launchLatch 'before the Mods restoration' \{\s+& \(Join-Path \`$PSScriptRoot 'Restore-Local\.ps1'\)") {
         throw 'The launcher does not compute its completion record and save policy through the tested functions, or a restoration failure can still skip them.'
     }
     $digestA = Get-KbpCompatibilityIdentityDigest ([pscustomobject]@{ profileId = 'p'; mods = @(
@@ -2076,7 +2076,7 @@ try {
         $env:KBP_TEST_RESERVATION_ROOT = Join-Path $rlRoot ('reservation-' + $Run)
         $lock = Join-Path $Root ($Run + '.lock')
         if ($HoldLock) { New-KbpOwnedLock $lock $Run 't' }
-        $rlGame = Join-Path $rlRoot ($Run + '-game')
+        $rlGame = Join-Path $rlRoot 'game'
         New-Item -ItemType Directory -Path $rlGame -Force | Out-Null
         Set-Content -LiteralPath (Join-Path $rlGame 'Kingmaker.exe') -Value 'stand-in' -Encoding Ascii
         Write-KbpJsonAtomic (Join-Path $directory 'transaction.json') ([ordered]@{

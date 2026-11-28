@@ -39,7 +39,7 @@ if (-not [string]::IsNullOrEmpty($ReservationToken)) {
         -IncidentDirectory $(if (Test-Path -LiteralPath $deployIncident) { $deployIncident } else { $null }) -Progress 'deployment admission'
 }
 elseif (-not $requestedWhatIf) {
-    $deployLease = Enter-KbpNativeReservation -RunId $RunId -Purpose 'deploy-local' -StateRoot $script:KbpRuntimeStateRoot -Targets $deployTargets
+    $deployLease = Enter-KbpNativeReservation -RunId $RunId -Purpose 'deploy-local' -StateRoot $script:KbpRuntimeStateRoot -Targets $deployTargets -Installation $gameForLease
     $ReservationToken = [string]$deployLease.token
 }
 try {

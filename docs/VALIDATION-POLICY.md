@@ -146,9 +146,14 @@ lab acquires and releases it the same way when installed alone.
    obligation a known kind at its own location (a sidecar beside the journal;
    the Heroism preparation in the evidence root the journal names, never a
    caller's), each receipt there declared - with typed evidence once its
-   mutation started (journaled progress: the game registry write, the game
-   launch; a receipt whose mutation never started is closed without replay,
-   and an uncaptured one keeps nothing): protected-save comparison clean or an
+   mutation started (journaled progress in its identified format: the exact
+   game settings written before launch, the game launch; a receipt whose
+   mutation never started is closed without replay, an uncaptured one keeps
+   nothing, and a journal whose progress cannot be established keeps every
+   receipt pending). Before the launch only the values the launcher wrote,
+   still as it wrote them, are restored; a value changed since is recorded as
+   a conflict and left alone. The registry writer consumes exactly the receipt
+   bytes admitted (a changed receipt is preserved): protected-save comparison clean or an
    acknowledged change the owner resolved, game registry restored, physical
    display verified, Heroism preparation settled. A missing, partial or
    contradictory map (recorded before this lab took part, or interrupted) is
@@ -158,8 +163,11 @@ lab acquires and releases it the same way when installed alone.
    whose record is gone is journaled by the next recovery, and a failure to
    journal a completed removal is reported as such; a refused removal (the
    reservation lost) is journaled as refused and never repaired into a
-   completed one. Release and takeover verify and remove the record through
-   one exclusive handle. A refusal before any
+   completed one; a repair is serialized with the retirer under the mutex. A
+   bound retirement needs its readable journal and a successful pending
+   write before the record is removed. Release verifies and removes the
+   record through one exclusive handle; a takeover replaces it in one atomic
+   step and puts back a record installed meanwhile. A refusal before any
    shared change releases a reservation the tool took fresh; an adopted
    reservation is released only by an affirmatively verified recovery;
    anything unresolved keeps it and fails the command. A tool's every early
@@ -207,9 +215,13 @@ lab acquires and releases it the same way when installed alone.
   journal, every transaction path it uses, the run-bound sidecars, the private
   boundary (per-run transaction and evidence folders included) and its local
   lock, each transaction path a value of its own kind and bound to its
-  installation and lab roots (no two roles aliasing), the evidence root the
-  journal names, and the destinations it acts on rebuilt from that read; a
-  staging folder is removed only as the folder the run created and marked. Shared writes need the run's own lock; a
+  installation and lab roots (no two roles aliasing), the installation the
+  reservation was admitted for (its record names it, an explicit deployment
+  target included), the evidence root the journal names, and the
+  destinations and local token it acts on rebuilt from that read and passed
+  to the helpers that move Mods and remove the lock; a staging folder is
+  removed only as the folder the run created and marked, in one journaled,
+  retryable step. Shared writes need the run's own lock; a
   Restored run only restores the exact registry receipt its obligation names
   (the game's key), never once its retirement is journaled. A run whose
   retirement is journaled is only verified - never rebound or changed. A
@@ -233,8 +245,10 @@ lab acquires and releases it the same way when installed alone.
   (a lock it could not remove keeps it; a fully verified rollback releases
   it). `-Recover` continues the journaled reservation (an unfinished
   teardown's first; a fresh one for an older journal is bound before any
-  rollback), recovers only the journaled save folder (its path and volume and
-  file identity), finishes a teardown from its journaled save root and pair
+  rollback), resolves each root once to its effective absolute path and
+  recovers only the journaled save folder (its path and volume and file
+  identity, rechecked before each deletion and at verification), verifies a
+  rolled-back run only (with or without its lock), finishes a teardown from its journaled save root and pair
   only (a deleted file that is back, or a fixture lock that disappeared, is an
   incident; a completed teardown is only verified), settles a rollback only
   with every published file verified absent together, tolerates cleanup an earlier attempt finished, and retires a

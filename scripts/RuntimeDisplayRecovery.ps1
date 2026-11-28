@@ -39,12 +39,15 @@ function Assert-KbpDisplayOnlyFailure($Completion, [string]$RunId) {
 }
 
 function Move-KbpRecoveryDirectory($State, [string]$Source, [string]$Destination) {
+    Invoke-KbpTestPause 'display-recovery-move'
     Assert-KbpDisplayRecoveryOwner $State
     # A same-volume rename refuses an occupied destination and cannot merge trees.
     [IO.Directory]::Move($Source, $Destination)
 }
 
-function Invoke-KbpDisplayRecovery([string]$RunId, [string]$StateRoot, [string]$EvidenceRoot, [switch]$ModsOnly) {
+function Invoke-KbpDisplayRecovery([string]$RunId, [string]$StateRoot, [string]$EvidenceRoot, [switch]$ModsOnly, [string]$GameRoot) {
+    # The installation admitted by the caller (Restore-Local), else the configured one.
+    if ([string]::IsNullOrWhiteSpace($GameRoot)) { $GameRoot = Get-KbpGamePath }
     if ($StateRoot -ine $script:KbpRuntimeStateRoot -or $EvidenceRoot -ine $script:KbpRuntimeEvidenceRoot -or
         $RunId -in @('.', '..') -or $RunId -notmatch '^[A-Za-z0-9._-]{1,100}$') { throw 'Invalid display recovery roots or identity.' }
     $dir = Join-Path $StateRoot "transactions\$RunId"
@@ -53,7 +56,7 @@ function Invoke-KbpDisplayRecovery([string]$RunId, [string]$StateRoot, [string]$
     $s = Read-KbpJson $statePath
     $backupRoot = Join-Path $script:KbpRuntimeBackupRoot $RunId
     if ($s.schemaVersion -ne 1 -or $s.runId -cne $RunId -or $s.token -cnotmatch '^[a-f0-9]{32}$' -or
-        $s.gameRoot -ine (Get-KbpGamePath) -or $s.modsPath -ine (Join-Path $s.gameRoot 'Mods') -or
+        $s.gameRoot -ine $GameRoot -or $s.modsPath -ine (Join-Path $s.gameRoot 'Mods') -or
         $s.originalBackup -ine (Join-Path $backupRoot 'Mods.original') -or
         $s.stagedQuarantine -ine (Join-Path $backupRoot 'Mods.staged') -or
         $s.stagingRunRoot -ine (Join-Path $script:KbpRuntimeStagingRoot $RunId) -or
@@ -203,16 +206,10 @@ function Invoke-KbpDisplayRecovery([string]$RunId, [string]$StateRoot, [string]$
     # Keep the original byte-exact snapshot even after the active copy is confirmed.
     $verified = Confirm-KbpPhysicalDisplaySnapshotFile -Path $displayPath -CurrentSnapshot (Get-KbpSessionDisplaySnapshot) -Reverify
     Assert-KbpDisplayRecoveryOwner $s
-    if (Test-Path -LiteralPath $s.stagingRunRoot) {
-        # The candidate was renamed out of staging: only the run's own mark
-        # remains in the folder it created. Never remove unexpected contents.
-        $owner = Join-Path $s.stagingRunRoot '.kbp-staging-owner'
-        if (-not (Test-Path -LiteralPath $owner -PathType Leaf) -or ([IO.File]::ReadAllText($owner)).Trim() -cne [string]$s.token) {
-            throw 'The staging folder is not the one this run created; it is kept.'
-        }
-        [IO.File]::Delete($owner)
-        [IO.Directory]::Delete($s.stagingRunRoot, $false)
-    }
+    # The candidate was renamed out of staging: only the run's own mark
+    # remains in the folder it created (one recoverable, journaled step).
+    # Never remove unexpected contents.
+    Remove-KbpRunStaging $s $statePath -EmptyOnly
     $s.status = 'Restored'
     $s.restorationVerified = [bool]$verified.restored
     $s.restoredAtUtc = [DateTime]::UtcNow.ToString('o')

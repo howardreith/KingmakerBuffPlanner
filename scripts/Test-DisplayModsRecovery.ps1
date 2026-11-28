@@ -41,7 +41,7 @@ $mismatch.virtualLeft = -20  # Same primary size; the whole snapshot matters.
 $passed = 0
 try {
     foreach ($case in @('partial','before-first','after-first','after-second','owner','sentinel','missing',
-        'modified','running','foreign','pending','save-drift','registry','additional-failure','ordinary','whatif')) {
+        'modified','running','foreign','pending','save-drift','registry','additional-failure','early-restore','early-capture','ordinary','whatif')) {
         $script:KbpLabRoot = Join-Path $boundary $case
         $script:KbpRuntimeStateRoot = Join-Path $script:KbpLabRoot 'state'
         $script:KbpRuntimeEvidenceRoot = Join-Path $script:KbpLabRoot 'evidence'
@@ -121,6 +121,9 @@ try {
             'registry' { $v=Read-KbpJson $reg; $v.restored=$false; Write-KbpJsonAtomic $reg $v; $rejection='*registry*' }
             'save-drift' { [IO.File]::WriteAllText((Join-Path $saveRoot 'new.zks'),'unexpected'); $rejection='*saves differ*' }
             'additional-failure' { $v=Read-KbpJson $completion; $v.restorationFailure+=' | missing dependency'; Write-KbpJsonAtomic $completion $v; $rejection='*isolated display*' }
+            # A registry restoration dated before the activation, and a capture before the held transaction began.
+            'early-restore' { $v=Read-KbpJson $reg; $v.restoredAtUtc=$captured; Write-KbpJsonAtomic $reg $v; $rejection='*fall outside*' }
+            'early-capture' { $v=Read-KbpJson $reg; $v.savedAtUtc=([DateTime]::Parse([string](Read-KbpJson $statePath).createdAtUtc).ToUniversalTime().AddSeconds(-5).ToString('o')); Write-KbpJsonAtomic $reg $v; $rejection='*fall outside*' }
         }
         if ($rejection) {
             $before = @(Get-KbpDirectoryManifest $script:KbpLabRoot)

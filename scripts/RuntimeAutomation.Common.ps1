@@ -2479,6 +2479,11 @@ function Get-KbpProtectedSavePolicy {
 function Write-KbpRunTerminalRecords {
     param([Parameter(Mandatory = $true)][string]$EvidenceDirectory, [Parameter(Mandatory = $true)][hashtable]$CompletionArguments,
         $Orchestration, [string]$GameStatus = 'none')
+    # An early failure has no orchestration record yet: a minimal one is written.
+    if ($null -eq $Orchestration) {
+        $Orchestration = [ordered]@{ schemaVersion = 1; runId = [string]$CompletionArguments.RunId; scenario = [string]$CompletionArguments.Scenario
+            status = 'IN PROGRESS'; stage = 'before-request'; transactionStatePath = $CompletionArguments.TransactionStatePath }
+    }
     try {
         $record = New-KbpRunCompletionRecord @CompletionArguments
         Write-KbpJsonAtomic (Join-Path $EvidenceDirectory 'run-completion.json') $record
@@ -2539,7 +2544,9 @@ function New-KbpRunCompletionRecord {
         # The Kingmaker native-test reservation's disposition when it was not
         # released (kept for the owner, or a failed release): recorded in its
         # own field, apart from restorationFailure, and never complete.
-        [string]$ReservationFailure)
+        [string]$ReservationFailure,
+        # A compatibility identity that could not be computed (never complete).
+        [string]$CompatibilityIdentityError)
     $restored = $false
     # An unreadable journal is recorded as unverified (its error kept), never
     # a reason to omit the record.
@@ -2578,8 +2585,9 @@ function New-KbpRunCompletionRecord {
         protectedSavesClean = $clean
         manualRehearsal = $ManualRehearsal
         reservationFailure = if ([string]::IsNullOrWhiteSpace($ReservationFailure)) { $null } else { $ReservationFailure }
+        compatibilityIdentityError = if ([string]::IsNullOrWhiteSpace($CompatibilityIdentityError)) { $null } else { $CompatibilityIdentityError }
         complete = ($game -ceq 'PASS') -and $HarnessSucceeded -and $KingmakerExited -and $restored -and $savesSettled -and
-            [string]::IsNullOrWhiteSpace($ReservationFailure)
+            [string]::IsNullOrWhiteSpace($ReservationFailure) -and [string]::IsNullOrWhiteSpace($CompatibilityIdentityError)
         completedAtUtc = [DateTime]::UtcNow.ToString('o')
     }
 }
