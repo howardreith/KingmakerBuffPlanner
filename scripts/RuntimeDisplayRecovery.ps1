@@ -39,7 +39,6 @@ function Assert-KbpDisplayOnlyFailure($Completion, [string]$RunId) {
 }
 
 function Move-KbpRecoveryDirectory($State, [string]$Source, [string]$Destination) {
-    Invoke-KbpTestPause 'display-recovery-move'
     Assert-KbpDisplayRecoveryOwner $State
     # A same-volume rename refuses an occupied destination and cannot merge trees.
     [IO.Directory]::Move($Source, $Destination)
@@ -171,7 +170,7 @@ function Invoke-KbpDisplayRecovery([string]$RunId, [string]$StateRoot, [string]$
     } elseif (-not (Test-KbpManifestEqual $s.observedStagedManifest $observed) -or
         (Get-KbpRecoveryManifestDigest $observed) -cne $s.modsRecovery.stagedManifest) { throw 'Retained candidate evidence changed.' }
 
-    if (-not $kept) { Move-KbpRecoveryDirectory $s $s.modsPath $s.stagedQuarantine }
+    if (-not $kept) { Move-KbpRecoveryDirectory $s $s.modsPath $s.stagedQuarantine; Invoke-KbpTestPause 'display-recovery-between-renames' }
     if ($backup) { Move-KbpRecoveryDirectory $s $s.originalBackup $s.modsPath }
     if (-not $kept -and -not (Test-KbpManifestEqual $observed @(Get-KbpDirectoryManifest $s.stagedQuarantine))) {
         throw 'Quarantined candidate manifest/hash mismatch.'

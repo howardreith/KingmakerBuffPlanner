@@ -173,7 +173,7 @@ if (-not $requestedWhatIf) {
     $launchLease = Enter-KbpNativeReservation -RunId $launchRunId -Purpose 'runtime-launch' -StateRoot $script:KbpRuntimeStateRoot -Targets $launchTargets -Installation ([string]$launchTargets[-1])
 }
 $launchLeaseLost = $null
-$launchLatch = if ($null -ne $launchLease) { New-KbpLeaseLatch $launchRunId ([string]$launchLease.token) $script:KbpRuntimeStateRoot $launchTargets } else { $null }
+$launchLatch = $null
 # A fresh ownership check (never cached) before each shared action, through
 # one latch: the first loss - this process's, or one a borrowed helper (the
 # deployment, the restoration) recorded as the run's incident - is terminal
@@ -185,6 +185,8 @@ function Test-KbpLaunchLease([string]$Progress = 'launcher') {
     return $owned
 }
 try {
+# The latch begins inside the cleanup protection of the reservation.
+if ($null -ne $launchLease) { $launchLatch = New-KbpLeaseLatch $launchRunId ([string]$launchLease.token) $script:KbpRuntimeStateRoot $launchTargets }
 if ($null -ne $launchLease) { Invoke-KbpTestPause 'launch-reserved' }
 # Offline tests only: a launcher under private test lab roots stops here,
 # before any installation, save, display, registry or Steam access.
@@ -572,15 +574,17 @@ try {
                 -Snapshot $displayLocked -RunId $runId -ExpectedWindowSize $displaySize
             $launchCapture.displayPhysicalBefore = $displayLocked
             $launchCapture.displayPhysicalPath = Join-Path $TransactionDirectory 'display-physical.json'
+            $launchCapture.displayPhysicalSha256 = Get-KbpSha256 $launchCapture.displayPhysicalPath
             Save-KbpRegistrySnapshotFile -Path (Join-Path $TransactionDirectory 'display-registry.json') -KeyPath $launchRegistryKey `
                 -Snapshot $registryLocked -RunId $runId
             $launchCapture.displayRegistryPath = Join-Path $TransactionDirectory 'display-registry.json'
+            $launchCapture.displayRegistrySha256 = Get-KbpSha256 $launchCapture.displayRegistryPath
         }
     }
     try {
         $statePath = & (Join-Path $PSScriptRoot 'Deploy-Local.ps1') -PackagePath $package -ExpectedPackageSha256 $buildManifest.packageSha256 `
             -RunId $runId -CompatibilityProfileId $CompatibilityProfileId -LoaderId $LoaderId -ReservationToken $launchLease.token `
-            -Obligations $runObligations -BeforeStaging $launchBaselines -Provenance $launchProvenance `
+            -Obligations $runObligations -BeforeStaging $launchBaselines -Provenance $launchProvenance -KingmakerInstallDir ([string]$launchTargets[-1]) `
             -Confirm:$false | Select-Object -Last 1
         $transactionEntered = $true
     }
@@ -613,12 +617,14 @@ try {
                 else { [Text.Encoding]::ASCII.GetBytes("enGB`0") }
             $plannedWrites['LocalePref_h3990592140'] = Get-KbpRegistryCanonical 'Binary' ([byte[]]$localeBytes)
         }
+        # The write-ahead intent, then the writes, then their completion.
         Set-KbpRunProgress $statePath 'registryWrite' -Values $plannedWrites
         Set-KbpWindowedScreenValues -KeyPath $script:KbpGameRegistryKey -Size $displaySize
         if ($AcceptanceGameLocale) {
             if (-not (Test-KbpLaunchLease 'before the game locale setting')) { throw $launchLeaseLost }
             Set-ItemProperty -LiteralPath $script:KbpGameRegistryKey -Name 'LocalePref_h3990592140' -Type Binary -Value $localeBytes -ErrorAction Stop
         }
+        Set-KbpRunProgress $statePath 'registryWriteCompleted'
     }
     if ($AcceptancePlannerLanguage) {
         # Seed the same UMM preference a player saves. Only the freshly staged candidate may receive it.
@@ -713,9 +719,14 @@ try {
     $arguments = @('-applaunch', '640820') + @(Get-KbpDisplayModeArguments -Size $displaySize) +
         @('-kbpRuntimeTestRequest', ('"' + $requestPath + '"'))
     if (-not (Test-KbpLaunchLease)) { throw $launchLeaseLost }
+    # The launch intent; a dispatch that definitely failed, or a game process
+    # observed, is journaled as such; anything else stays indeterminate (the
+    # game may still start) and keeps the launch receipts pending.
     Set-KbpRunProgress $statePath 'gameLaunch'
-    [void](Start-Process -FilePath $SteamPath -ArgumentList $arguments -PassThru)
+    try { [void](Start-Process -FilePath $SteamPath -ArgumentList $arguments -PassThru) }
+    catch { Set-KbpRunProgress $statePath 'gameLaunchFailed'; throw }
     $process = Wait-KbpNewKingmakerProcess -PreexistingIds $preexisting -TimeoutSeconds $LaunchTimeoutSeconds
+    Set-KbpRunProgress $statePath 'gameLaunchObserved'
     $orchestration.stage = 'waiting-for-result'
     $orchestration.kingmakerProcessId = $process.Id
     $orchestration.kingmakerStartedAtUtc = $process.StartTime.ToUniversalTime().ToString('o')
@@ -1314,14 +1325,17 @@ finally {
                 # replay; a journal without valid progress leaves them pending.
                 $cleanupProgress = Get-KbpRunProgress (Read-KbpJson (Join-Path $transactionRecord 'transaction.json'))
                 if ($null -eq $cleanupProgress) { throw "the run's journal has no valid progress record; the receipts are kept for Restore-Local.ps1" }
-                $displayDifferences = if ($null -ne $displayRegistryPath -and (Test-Path -LiteralPath $displayRegistryPath)) {
-                    if ($cleanupProgress.RegistryWrite -or $cleanupProgress.GameLaunch) {
-                        @(Restore-KbpRunRegistryReceipt -Path $displayRegistryPath -RunId $runId -KeyPath $script:KbpGameRegistryKey -Progress $cleanupProgress)
-                    } else { Close-KbpUnincurredReceipt $displayRegistryPath; @() }
+                if ($cleanupProgress.Launch -ceq 'indeterminate') { throw "the game launch has no known outcome; the receipts are kept for Restore-Local.ps1" }
+                # Only the receipts this run captured, with their exact bytes.
+                $displayDifferences = if ($null -ne $displayRegistryPath -and $null -ne $launchCapture['displayRegistrySha256']) {
+                    if ($cleanupProgress.RegistryWrite -or $cleanupProgress.Launch -ceq 'observed') {
+                        @(Restore-KbpRunRegistryReceipt -Path $displayRegistryPath -RunId $runId -KeyPath $script:KbpGameRegistryKey -ExpectedSha256 $launchCapture['displayRegistrySha256'] `
+                            -Progress $cleanupProgress -OwnershipCheck { if (-not (Test-KbpLaunchLease 'at the game registry write')) { throw $launchLeaseLost } })
+                    } else { Close-KbpUnincurredReceipt $displayRegistryPath -ExpectedSha256 $launchCapture['displayRegistrySha256']; @() }
                 } else { @() }
-                $physicalDisplay = if ($null -ne $displayPhysicalPath -and (Test-Path -LiteralPath $displayPhysicalPath) -and $cleanupProgress.GameLaunch) {
+                $physicalDisplay = if ($null -ne $displayPhysicalPath -and $null -ne $launchCapture['displayPhysicalSha256'] -and $cleanupProgress.Launch -ceq 'observed') {
                     Confirm-KbpPhysicalDisplaySnapshotFile -Path $displayPhysicalPath -CurrentSnapshot (Get-KbpSessionDisplaySnapshot)
-                } else { if ($null -ne $displayPhysicalPath) { Close-KbpUnincurredReceipt $displayPhysicalPath }; $null }
+                } else { if ($null -ne $displayPhysicalPath -and $null -ne $launchCapture['displayPhysicalSha256']) { Close-KbpUnincurredReceipt $displayPhysicalPath -ExpectedSha256 $launchCapture['displayPhysicalSha256'] }; $null }
                 Write-KbpJsonAtomic (Join-Path $evidence 'display-mode.json') ([ordered]@{
                     schemaVersion = 1; runId = $runId; displayMode = $DisplayMode; size = $displaySize
                     modeKind = 'windowed'; restoredValues = @($displayDifferences)
@@ -1359,7 +1373,7 @@ finally {
                 $comparisonJournal = $null
                 try { $comparisonJournal = Read-KbpJson (Join-Path $transactionRecord 'transaction.json') } catch { }
                 # The WORKING save is rolled back only after this run launched the game (which may change it).
-                if ($Scenario -ceq 'live-heroism-fixture-prepare' -and -not $runSucceeded -and (Test-KbpRunProgress $comparisonJournal 'gameLaunch') -and
+                if ($Scenario -ceq 'live-heroism-fixture-prepare' -and -not $runSucceeded -and $null -ne (Get-KbpRunProgress $comparisonJournal) -and (Get-KbpRunProgress $comparisonJournal).Launch -ceq 'observed' -and
                     (Test-Path -LiteralPath (Join-Path $evidence 'heroism-preparation-transaction.json'))) {
                     if (-not (Test-KbpLaunchLease 'before the WORKING save rollback')) { throw $launchLeaseLost }
                     Restore-KbpHeroismWorkingBackup -WorkingPath $savePair.working.path -EvidenceDirectory $evidence `

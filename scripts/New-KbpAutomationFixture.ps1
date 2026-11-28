@@ -149,7 +149,9 @@ if (-not [bool]$WhatIfPreference) {
 }
 # A fresh ownership check at each shared boundary (never a cached result); a
 # loss keeps the first incident beside the run and stops there.
-$script:fixtureEarlierIncidents = @(Get-KbpIncidentNames $runRoot)
+# The incidents recorded before this invocation (computed first thing inside
+# the cleanup protection below).
+$script:fixtureEarlierIncidents = @()
 $script:fixtureLeaseLost = $null
 function Assert-KbpFixtureLease([string]$Progress) {
     if ($null -eq $fixtureLease) { return }
@@ -235,6 +237,7 @@ function Confirm-KbpJournaledInventory([System.Collections.IDictionary]$Journal,
     Write-KbpJsonAtomic $JournalPath $Journal
 }
 try {
+$script:fixtureEarlierIncidents = @(Get-KbpIncidentNames $runRoot)
 
 function Read-KbpSaveHeader {
     param([string]$Path)
@@ -359,6 +362,8 @@ function Publish-KbpStagedFixture {
         $DestinationPath -cmatch $workingLabel) {
         throw "Injected failure after journaling working."
     }
+    Assert-KbpOwnedLock $lockPath $RunId ([string]$transaction.token)
+    Assert-KbpJournaledSaveRoot $transaction
     [IO.File]::Move($StagedPath, $DestinationPath)
     if (-not (Test-Path -LiteralPath $DestinationPath -PathType Leaf)) {
         throw "Publication verification failed: $DestinationPath"
@@ -528,6 +533,8 @@ function Invoke-KbpOwnedRollback {
             -NotePropertyValue ([DateTime]::UtcNow.ToString('o')) -Force
     }
     Write-KbpJsonAtomic $transactionPath $Transaction
+    # The first journal carrying this invocation's reservation binds it (also when the rollback wrote it).
+    if ($null -ne $fixtureLease -and [string](Get-KbpRecordField $Transaction 'reservationToken') -ceq [string]$fixtureLease.token) { $script:fixtureJournalPath = $transactionPath }
 }
 
 # Finishes the teardown its journal names, from the journaled save root and
@@ -868,6 +875,12 @@ $seedHeader = Read-KbpSaveHeader -Path $seed.FullName
 if ([string]$seedHeader.Name -cne $seedLabel) {
     throw "Seed header Name is not exactly ${seedLabel}: $($seedHeader.Name)"
 }
+# Every seed field the journal records is validated before anything is locked.
+$seedGameId = [string](Get-KbpRecordField $seedHeader 'GameId')
+$seedGameName = [string](Get-KbpRecordField $seedHeader 'GameName')
+if ([string]::IsNullOrWhiteSpace($seedGameId) -or [string]::IsNullOrWhiteSpace($seedGameName)) {
+    throw "Seed header lacks the campaign identity (GameId, GameName) the fixture journal records."
+}
 
 $allSaves = @(Get-ChildItem -LiteralPath $SaveRoot -Filter '*.zks' -File)
 $maxIndex = 0
@@ -907,7 +920,7 @@ $transaction = [ordered]@{
     protectedInventory = $protectedBefore
     status = 'Staging'; createdAtUtc = [DateTime]::UtcNow.ToString('o')
     saveRoot = $SaveRoot; saveRootIdentity = $saveRootIdentity; seedPath = $seed.FullName
-    gameId = [string]$seedHeader.GameId; gameName = [string]$seedHeader.GameName
+    gameId = $seedGameId; gameName = $seedGameName
     baselineName = $baselineName; workingName = $workingName
     publishedPaths = @(); stagingRoot = $stagingRoot; archiveRoot = $ArchiveRoot
 }
@@ -987,6 +1000,7 @@ try {
     $fixtureMutated = $true
     Publish-KbpStagedFixture -StagedPath $stagedBaseline -DestinationPath $baselinePath
     if ($FailAfterMove -ceq 'baseline') { throw "Injected failure after publishing baseline." }
+    Invoke-KbpTestPause 'bootstrap-published-baseline'
     Assert-KbpFixtureLease 'bootstrap; baseline published, working not yet'
     Publish-KbpStagedFixture -StagedPath $stagedWorking -DestinationPath $workingPath
     if ($FailAfterMove -ceq 'working') { throw "Injected failure after publishing working." }
@@ -1004,6 +1018,12 @@ try {
     }
     if ((Test-Path -LiteralPath $stagedBaseline) -or (Test-Path -LiteralPath $stagedWorking)) {
         throw 'Staging residue after publication; rolling back.'
+    }
+    # Both published files together, at the journaled folder, with their sealed bytes.
+    Assert-KbpJournaledSaveRoot $transaction
+    if (-not (Test-Path -LiteralPath $baselinePath -PathType Leaf) -or -not (Test-Path -LiteralPath $workingPath -PathType Leaf) -or
+        (Get-KbpSha256 $baselinePath) -cne [string]$manifest.baseline.sha256 -or (Get-KbpSha256 $workingPath) -cne [string]$manifest.working.sha256) {
+        throw 'The published fixture pair is not complete at the journaled save folder; rolling back.'
     }
     $transaction.status = 'Completed'
     $transaction.completedAtUtc = [DateTime]::UtcNow.ToString('o')

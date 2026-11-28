@@ -146,11 +146,17 @@ lab acquires and releases it the same way when installed alone.
    obligation a known kind at its own location (a sidecar beside the journal;
    the Heroism preparation in the evidence root the journal names, never a
    caller's), each receipt there declared - with typed evidence once its
-   mutation started (journaled progress in its identified format: the exact
-   game settings written before launch, the game launch; a receipt whose
-   mutation never started is closed without replay, an uncaptured one keeps
-   nothing, and a journal whose progress cannot be established keeps every
-   receipt pending). Before the launch only the values the launcher wrote,
+   mutation started (journaled progress in its identified format: the
+   write-ahead intent for the exact game settings, their completion, the
+   launch dispatch and its outcome - observed, definitely failed, or
+   indeterminate; a receipt whose mutation never started is closed without
+   replay, an uncaptured one keeps nothing, and a journal whose progress
+   cannot be established - malformed, or its markers, recorded writes and
+   declared obligations contradicting one another - or whose launch outcome
+   is indeterminate keeps every receipt pending, in the launcher's cleanup
+   and in recovery alike). Only a receipt present when it was admitted, with
+   exactly the bytes admitted, is ever replayed or closed; one that appears
+   later is preserved. Before the launch only the values the launcher wrote,
    still as it wrote them, are restored; a value changed since is recorded as
    a conflict and left alone. The registry writer consumes exactly the receipt
    bytes admitted (a changed receipt is preserved): protected-save comparison clean or an
@@ -158,16 +164,25 @@ lab acquires and releases it the same way when installed alone.
    display verified, Heroism preparation settled. A missing, partial or
    contradictory map (recorded before this lab took part, or interrupted) is
    never settled by a tool. Retirement is non-interactive, verified and
-   journaled with recoverable progress: pending (`reservationRetiringToken`),
-   the record removed, then `reservationReleasedAtUtc`; a pending retirement
-   whose record is gone is journaled by the next recovery, and a failure to
-   journal a completed removal is reported as such; a refused removal (the
-   reservation lost) is journaled as refused and never repaired into a
-   completed one; a repair is serialized with the retirer under the mutex. A
-   bound retirement needs its readable journal and a successful pending
-   write before the record is removed. Release verifies and removes the
-   record through one exclusive handle; a takeover replaces it in one atomic
-   step and puts back a record installed meanwhile. A refusal before any
+   journaled with recoverable progress, per attempt: pending
+   (`reservationRetiringToken` and a fresh `reservationRetirementAttempt`),
+   verified (`reservationRetirementVerified`, journaled while the verified
+   record is held, just before its removal), then `reservationReleasedAtUtc`;
+   the next recovery journals a pending retirement as completed only when
+   that attempt was verified and its record is gone or is now another
+   reservation (an earlier incident of the run is kept, and does not prevent
+   it), and a failure to journal a completed removal is reported as such; a
+   refused removal (the reservation lost) is journaled as refused for its
+   attempt and never repaired into a completed one; a repair is serialized
+   with the retirer under the mutex. A bound retirement needs its readable
+   journal and a successful pending write before the record is removed.
+   Release verifies and removes, and a takeover verifies and rewrites, the
+   record through one exclusive handle, so no other record can take its
+   place in between (an interrupted rewrite leaves an unreadable record that
+   still excludes everyone and is resolved by the owner). A reservation loss
+   any tool or borrowed helper detects is shared in-process with the
+   operation that borrowed it, whether or not an incident file could be
+   written. A refusal before any
    shared change releases a reservation the tool took fresh; an adopted
    reservation is released only by an affirmatively verified recovery;
    anything unresolved keeps it and fails the command. A tool's every early
@@ -200,12 +215,17 @@ lab acquires and releases it the same way when installed alone.
   completion record's own `reservationFailure` field (never in
   `restorationFailure`, which the display recovery reads), and an unreadable
   journal still yields both terminal records (`Write-KbpRunTerminalRecords`).
-  A standalone `Deploy-Local.ps1` deploys only the installation it reserved. An allowance-bound scenario
+  It passes its pinned installation to the deployment, which checks it
+  against the borrowed record; registry writes check ownership at their
+  dispatch, after any wait. A standalone `Deploy-Local.ps1` deploys only the installation it reserved. An allowance-bound scenario
   without `-RunId` refuses before anything is reserved.
 - `Deploy-Local.ps1` standalone (and `compatibility\Enter-KingmakerCompatibilityProfile.ps1`):
   validates a forwarded reservation first, or reserves first; the entry
   journals the token and holds the per-run restore mutex while it runs, and
-  reports what it created (its provenance); the reservation stays with the
+  reports what it created (its provenance: a pre-journal folder still
+  holding anything is kept, named and still the run's); it refuses an
+  installation other than the one the reservation was admitted for and
+  journals that installation for later verification; the reservation stays with the
   active transaction and is retired if the entry created nothing or rolled
   back verified with nothing of it left.
 - `Restore-Local.ps1` (and `compatibility\Restore-KingmakerCompatibilityProfile.ps1`,
@@ -215,13 +235,19 @@ lab acquires and releases it the same way when installed alone.
   journal, every transaction path it uses, the run-bound sidecars, the private
   boundary (per-run transaction and evidence folders included) and its local
   lock, each transaction path a value of its own kind and bound to its
-  installation and lab roots (no two roles aliasing), the installation the
-  reservation was admitted for (its record names it, an explicit deployment
-  target included), the evidence root the journal names, and the
+  installation and lab roots (no two roles aliasing), every destination
+  absolute and normalized (a relative one is refused; the admitted values are
+  the ones used throughout, retries and the lock removal included), the
+  installation the reservation was admitted for (the journal's admitted
+  installation, consistent with the record; an unreadable record after the
+  claim is a loss), the evidence root the journal names, and the
   destinations and local token it acts on rebuilt from that read and passed
   to the helpers that move Mods and remove the lock; a staging folder is
   removed only as the folder the run created and marked, in one journaled,
-  retryable step. Shared writes need the run's own lock; a
+  retryable step (a mark naming another run is preserved with its folder).
+  A current-format display recovery needs its journal to declare both
+  display obligations and an observed launch; a journal recorded before
+  progress existed keeps the display recovery's own chronology. Shared writes need the run's own lock; a
   Restored run only restores the exact registry receipt its obligation names
   (the game's key), never once its retirement is journaled. A run whose
   retirement is journaled is only verified - never rebound or changed. A
@@ -234,7 +260,11 @@ lab acquires and releases it the same way when installed alone.
   display recovery excepted).
 - `New-KbpAutomationFixture.ps1` (single process): bootstrap and teardown
   reserve first; teardown rereads the manifest and revalidates both files
-  under its lock, journals its ownership, the consented pair and the
+  under its lock (bootstrap validates every seed field it journals before
+  locking, and publishes each file only into the journaled save folder under
+  its exact lock, verifying both together before completion; any journal
+  carrying its reservation, a rollback's included, binds its release),
+  journals its ownership, the consented pair and the
   protected-save inventory (`teardown.json`) before the first deletion,
   deletes non-interactively and verifies each file absent and the inventory
   unchanged before removing its lock; bootstrap enumerates the save folder

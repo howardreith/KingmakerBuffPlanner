@@ -37,6 +37,11 @@ if (-not [string]::IsNullOrEmpty($ReservationToken)) {
     $deployIncident = Join-Path $script:KbpRuntimeStateRoot ('transactions\' + $RunId)
     Assert-KbpNativeReservation -RunId $RunId -Token $ReservationToken -StateRoot $script:KbpRuntimeStateRoot -Targets $deployTargets `
         -IncidentDirectory $(if (Test-Path -LiteralPath $deployIncident) { $deployIncident } else { $null }) -Progress 'deployment admission'
+    # The borrowed reservation's pinned installation is the one deployed.
+    $forwarded = Read-KbpReservationRecord (Get-KbpRunReservationConvention $script:KbpRuntimeStateRoot $RunId $deployTargets)
+    if ($null -eq $forwarded -or ($null -ne $forwarded.PSObject.Properties['installation'] -and [string]$forwarded.installation -ine $gameForLease.TrimEnd('\'))) {
+        throw "Run $RunId's reservation pins the installation $($forwarded.installation), not $gameForLease; nothing was deployed."
+    }
 }
 elseif (-not $requestedWhatIf) {
     $deployLease = Enter-KbpNativeReservation -RunId $RunId -Purpose 'deploy-local' -StateRoot $script:KbpRuntimeStateRoot -Targets $deployTargets -Installation $gameForLease

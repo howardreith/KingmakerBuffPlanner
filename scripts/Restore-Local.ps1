@@ -133,7 +133,12 @@ function Get-KbpLocalRecoveryAdmission {
         throw "Run $RunId's journal changed its reservation before recovery was admitted; nothing was changed."
     }
     $directory = Split-Path -Parent $statePath
-    $value = { param([string]$Name) $v = Get-KbpRecordValue $journal $Name; if ($v -is [string] -and -not [string]::IsNullOrWhiteSpace($v)) { [IO.Path]::GetFullPath($v).TrimEnd('\') } else { $null } }
+    # Only absolute, normalized destinations are admitted (a relative one would
+    # resolve differently for .NET and PowerShell); the admitted values are the
+    # ones used from here on.
+    $value = { param([string]$Name) $v = Get-KbpRecordValue $journal $Name
+        if ($v -is [string] -and -not [string]::IsNullOrWhiteSpace($v) -and [IO.Path]::IsPathRooted($v) -and $v -match '^[A-Za-z]:\\' -and
+            [IO.Path]::GetFullPath($v).TrimEnd('\') -ieq $v.TrimEnd('\')) { [IO.Path]::GetFullPath($v).TrimEnd('\') } else { $null } }
     $stateFull = [IO.Path]::GetFullPath($StateRoot).TrimEnd('\')
     $lockValue = & $value 'lockPath'; $modsValue = & $value 'modsPath'; $originalValue = & $value 'originalBackup'
     $stagedValue = & $value 'stagedQuarantine'; $stagingValue = & $value 'stagingRunRoot'
@@ -178,9 +183,14 @@ function Get-KbpLocalRecoveryAdmission {
     # The installation is the one the reservation was admitted for (its record
     # names it, an explicitly selected deployment target included), else the
     # derived one; a journal naming another installation refuses.
-    $record = $null
-    try { $record = Read-KbpReservationRecord $convention } catch { $record = $null }
-    $bound = if ($null -ne $record -and $null -ne $record.PSObject.Properties['installation'] -and $record.installation -is [string]) { [string]$record.installation } else { Get-KbpDerivedInstallation }
+    try { $record = Read-KbpReservationRecord $convention }
+    catch { throw "Run $RunId's reservation record cannot be read after it was claimed: the reservation is lost; nothing was changed." }
+    $recordInstallation = if ($null -ne $record -and $null -ne $record.PSObject.Properties['installation'] -and $record.installation -is [string]) { [IO.Path]::GetFullPath([string]$record.installation).TrimEnd('\') } else { $null }
+    $journalInstallation = & $value 'admittedInstallation'
+    if ($null -ne $journalInstallation -and $null -ne $recordInstallation -and $journalInstallation -ine $recordInstallation -and -not $recoveryLease.Fresh) {
+        throw "Run $RunId's journal and its reservation name different installations; recovery admits nothing."
+    }
+    $bound = if ($null -ne $journalInstallation) { $journalInstallation } elseif ($null -ne $recordInstallation) { $recordInstallation } else { Get-KbpDerivedInstallation }
     if ($gameValue -ine [IO.Path]::GetFullPath($bound).TrimEnd('\')) {
         throw "Run $RunId's journal names the installation $gameValue, not the one its reservation was admitted for ($bound); recovery admits nothing."
     }
@@ -199,6 +209,9 @@ function Get-KbpLocalRecoveryAdmission {
     if ($registryPresent -and $convention.Private -and $null -eq $script:KbpTestGamePath) { throw 'A private test reservation is refused for a run that restores a game registry key.' }
     $registryRestored = $true
     $registrySha = $null
+    # Each receipt's presence and exact bytes, as admitted: only these are ever replayed or closed.
+    $physicalPath = Join-Path $directory 'display-physical.json'
+    $physicalSha = if (Test-Path -LiteralPath $physicalPath -PathType Leaf) { Get-KbpSha256 $physicalPath } else { $null }
     if ($registryPresent) {
         # One read: the receipt the registry writer later consumes must be these bytes.
         $receiptBytes = [IO.File]::ReadAllBytes($registryPath)
@@ -219,7 +232,7 @@ function Get-KbpLocalRecoveryAdmission {
         }
     }
     return [pscustomobject]@{ SharedWrites = $sharedWrites; Targets = $targets; LockPath = $lockValue; Token = [string]$journal.token; GameRoot = $gameValue
-        RegistrySha256 = $registrySha
+        RegistrySha256 = $registrySha; RegistryPresent = $registryPresent; PhysicalSha256 = $physicalSha
         Destinations = @{ lockPath = $lockValue; modsPath = $modsValue; originalBackup = $originalValue; stagedQuarantine = $stagedValue; stagingRunRoot = $stagingValue; token = [string]$journal.token } }
 }
 
@@ -232,6 +245,7 @@ function Get-KbpPendingComparison {
 
 function Invoke-LocalRecovery {
 $admission = Get-KbpLocalRecoveryAdmission
+Invoke-KbpTestPause 'recovery-admitted'
 $script:recoveryTargets = $admission.Targets
 $script:admittedLockPath = $admission.LockPath
 $script:admittedToken = $admission.Token
@@ -270,6 +284,19 @@ if ($CloseUnverifiableComparison -and -not $pending) {
     $transaction = Read-KbpJson $statePath
     if ($RestoreModsOnly -or $null -ne $transaction.PSObject.Properties['modsRecovery']) {
         if ($SkipProtectedSaveComparison -or $CloseUnverifiableComparison) { throw 'Display recovery requires clean save evidence.' }
+        # A current-format journal must establish the display run: both display
+        # obligations declared at their places and the game launch observed. A
+        # journal recorded before progress existed keeps the display recovery's
+        # own receipt chronology.
+        if ($null -ne $transaction.PSObject.Properties['progress'] -and $transaction.progress -is [pscustomobject] -and $null -ne $transaction.progress.PSObject.Properties['format']) {
+            $displayProgress = Get-KbpRunProgress $transaction
+            $displayObligations = if ($null -ne $transaction.PSObject.Properties['obligations'] -and $transaction.obligations -is [pscustomobject]) { $transaction.obligations } else { $null }
+            $declares = { param([string]$Name, [string]$Leaf) $null -ne $displayObligations -and $null -ne $displayObligations.PSObject.Properties[$Name] -and
+                $displayObligations.$Name -is [string] -and [IO.Path]::GetFullPath([string]$displayObligations.$Name) -ieq (Join-Path (Split-Path -Parent $statePath) $Leaf) }
+            if ($null -eq $displayProgress -or $displayProgress.Launch -cne 'observed' -or -not (& $declares 'displayRegistry' 'display-registry.json') -or -not (& $declares 'displayPhysical' 'display-physical.json')) {
+                throw "Run $RunId's journal does not establish a launched display run; display recovery admits nothing."
+            }
+        }
         if (-not $admission.SharedWrites) { throw "Run $RunId no longer holds its deployment lock; display recovery refuses." }
         . (Join-Path $PSScriptRoot 'RuntimeDisplayRecovery.ps1')
         $script:KbpRecoveryLease = [pscustomobject]@{ RunId = $RunId; Token = $recoveryLease.Token; StateRoot = $StateRoot; Targets = $script:recoveryTargets
@@ -287,22 +314,28 @@ $registryPath = Join-Path (Split-Path -Parent $statePath) 'display-registry.json
 # (an intervening change is not the run's and is preserved).
 # A journal that cannot establish its progress leaves pending receipts as
 # they are (its settlement then keeps the reservation).
+# An indeterminate launch (dispatched, outcome unknown) keeps both receipts
+# pending as well. Only the receipts present at admission, with their exact
+# bytes, are ever replayed or closed.
 $progress = Get-KbpRunProgress (Read-KbpJson $statePath)
-if ($admission.SharedWrites -and (Test-Path -LiteralPath $registryPath -PathType Leaf) -and $null -ne $progress) {
-    Assert-KbpNativeReservation -RunId $RunId -Token $recoveryLease.Token -StateRoot $StateRoot -Targets $script:recoveryTargets `
-        -IncidentDirectory (Split-Path -Parent $statePath) -Progress 'before the game registry restoration'
-    if ($progress.RegistryWrite -or $progress.GameLaunch) {
-        # The receipt admitted under both guards (its exact bytes, run and key).
+$receiptsDecidable = $null -ne $progress -and $progress.Launch -cne 'indeterminate'
+$registryLatch = New-KbpLeaseLatch $RunId $recoveryLease.Token $StateRoot $script:recoveryTargets
+$registryCheck = { if (-not (Test-KbpLeaseLatch $registryLatch 'at the game registry write')) { throw $registryLatch.Lost } }
+if ($admission.SharedWrites -and $admission.RegistryPresent -and $receiptsDecidable) {
+    & $registryCheck
+    if ($progress.RegistryWrite -or $progress.Launch -ceq 'observed') {
+        # The receipt admitted under both guards (its exact bytes, run and key);
+        # ownership is checked again at the write dispatch.
         Invoke-KbpTestPause 'registry-dispatch'
-        $registryRestored = @(Restore-KbpRunRegistryReceipt -Path $registryPath -RunId $RunId -KeyPath $script:KbpGameRegistryKey -ExpectedSha256 $admission.RegistrySha256 -Progress $progress)
+        $registryRestored = @(Restore-KbpRunRegistryReceipt -Path $registryPath -RunId $RunId -KeyPath $script:KbpGameRegistryKey -ExpectedSha256 $admission.RegistrySha256 -Progress $progress -OwnershipCheck $registryCheck)
         Write-Host "Game registry restoration: verified=True run=$RunId values=$($registryRestored.Count)"
     }
-    else { Close-KbpUnincurredReceipt $registryPath; Write-Host "Game registry: run $RunId never wrote it; nothing replayed." }
+    else { Close-KbpUnincurredReceipt $registryPath -ExpectedSha256 $admission.RegistrySha256; Write-Host "Game registry: run $RunId never wrote it; nothing replayed." }
 }
 $physicalDisplayPath = Join-Path (Split-Path -Parent $statePath) 'display-physical.json'
-if ((Test-Path -LiteralPath $physicalDisplayPath -PathType Leaf) -and $null -eq $progress) { }
-elseif ((Test-Path -LiteralPath $physicalDisplayPath -PathType Leaf) -and -not $progress.GameLaunch) {
-    Close-KbpUnincurredReceipt $physicalDisplayPath
+if ($null -eq $admission.PhysicalSha256 -or -not $receiptsDecidable) { }
+elseif ($progress.Launch -cne 'observed') {
+    Close-KbpUnincurredReceipt $physicalDisplayPath -ExpectedSha256 $admission.PhysicalSha256
 }
 elseif (Test-Path -LiteralPath $physicalDisplayPath -PathType Leaf) {
     $displayTransactionActive = [string](Read-KbpJson $statePath).status -cne 'Restored'
