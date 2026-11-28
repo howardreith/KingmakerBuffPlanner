@@ -26,67 +26,106 @@ if ([string]::IsNullOrEmpty($EvidenceRoot)) { $EvidenceRoot = $script:KbpRuntime
 $statePath = Join-Path $StateRoot ('transactions\' + $RunId + '\transaction.json')
 if (-not (Test-Path -LiteralPath $statePath -PathType Leaf)) { throw "Runtime transaction state is missing: $statePath" }
 $baselinePath = Join-Path (Split-Path -Parent $statePath) 'protected-saves-before.json'
-$pending = $false
-if (Test-Path -LiteralPath $baselinePath -PathType Leaf) {
-    # An unreadable baseline is a pending comparison that cannot be made.
-    try { $pending = -not [bool](Read-KbpJson $baselinePath).compared }
-    catch { $pending = $true }
+if (-not $PSCmdlet.ShouldProcess($RunId, 'restore and hash-verify the exact pre-run Mods state')) { return }
+
+function Get-KbpRecordValue($Record, [string]$Name) {
+    if ($null -eq $Record -or $null -eq $Record.PSObject.Properties[$Name]) { return $null }
+    return $Record.$Name
 }
+
+# Recovery admission (docs/NATIVE-RESERVATION.md), first and before any
+# registry, display, save-evidence or Mods step:
+# - the journal must be valid (schema, run, a phase this lab writes, a
+#   well-formed reservation token, a verified Restored journal), and every
+#   sidecar it will act on must name this run;
+# - the reservation is the launcher's for exactly this run and process
+#   (-ReservationToken, an in-process helper); or the journaled one, continued
+#   only by a separate process after its writer exited (re-registered to this
+#   process); or, for a run whose release is journaled or a transaction
+#   recorded before this lab took part, a free one taken now. Anything else
+#   refuses and leaves everything.
+# Shared writes are authorized only while the run still holds its own lock (or
+# it is Restored); without it, only the existing recording of an unverifiable
+# comparison remains possible.
+function Enter-KbpLocalRecoveryLease {
+    $journal = Read-KbpJson $statePath
+    $status = [string](Get-KbpRecordValue $journal 'status')
+    if ($journal.schemaVersion -isnot [int] -or [int]$journal.schemaVersion -ne 1 -or [string]$journal.runId -cne $RunId -or
+        @('Preparing', 'Prepared', 'OriginalMoved', 'Active', 'RestorationFailed', 'RecoveringMods', 'ModsRestoredPendingDisplay', 'Restored') -cnotcontains $status) {
+        throw "Runtime transaction state identity is invalid; recovery admits nothing: $statePath"
+    }
+    $hasToken = $null -ne $journal.PSObject.Properties['reservationToken']
+    $journaled = Get-KbpStateReservationToken $journal
+    if ($hasToken -and $journaled -cnotmatch '^[0-9a-f]{32}$') { throw "Run $RunId's journaled reservation token is invalid; recovery admits nothing." }
+    if ($status -ceq 'Restored' -and -not (Test-KbpTrue (Get-KbpRecordValue $journal 'restorationVerified'))) {
+        throw "Run $RunId is marked Restored without verification; recovery admits nothing."
+    }
+    $directory = Split-Path -Parent $statePath
+    foreach ($sidecar in @('display-registry.json', 'display-physical.json', 'protected-saves-before.json')) {
+        $sidecarPath = Join-Path $directory $sidecar
+        if (Test-Path -LiteralPath $sidecarPath -PathType Leaf) {
+            $sidecarRun = $null
+            try { $sidecarRun = [string](Get-KbpRecordValue (Read-KbpJson $sidecarPath) 'runId') } catch { $sidecarRun = $null }
+            # An unreadable baseline stays the existing unverifiable-comparison case.
+            if ($null -ne $sidecarRun -and $sidecarRun -cne $RunId) { throw "The sidecar $sidecar does not belong to run $RunId; recovery admits nothing." }
+        }
+    }
+    $targets = @($StateRoot, (Join-Path $StateRoot 'protected-save-violations'), $EvidenceRoot, (Join-Path $EvidenceRoot $RunId),
+        [string](Get-KbpRecordValue $journal 'modsPath'), [string](Get-KbpRecordValue $journal 'originalBackup'),
+        [string](Get-KbpRecordValue $journal 'stagedQuarantine'), [string](Get-KbpRecordValue $journal 'stagingRunRoot'),
+        [string](Get-KbpRecordValue $journal 'lockPath')) | Where-Object { -not [string]::IsNullOrEmpty($_) }
+    if ((Get-KbpReservationConvention -Targets $targets).Private -and (Test-Path -LiteralPath (Join-Path $directory 'display-registry.json'))) {
+        throw 'A private test reservation is refused for a run that restores a game registry key.'
+    }
+    $lockHeld = $status -ceq 'Restored' -or (Test-KbpRunLockHeld -State $journal -RunId $RunId)
+    $lease = [pscustomobject]@{ Token = $null; Own = $true; Fresh = $false; Targets = $targets; SharedWrites = $lockHeld }
+    if (-not [string]::IsNullOrEmpty($ReservationToken)) {
+        if ($journaled -cne $ReservationToken) { throw "Run $RunId's journal does not name the launcher's reservation; nothing was changed." }
+        Assert-KbpNativeReservation -RunId $RunId -Token $ReservationToken -StateRoot $StateRoot -Targets $targets -IncidentDirectory $directory -Progress 'launcher restoration'
+        $lease.Token = $ReservationToken; $lease.Own = $false
+        return $lease
+    }
+    $released = $null -ne $journal.PSObject.Properties['reservationReleasedAtUtc']
+    if ($hasToken -and -not $released) {
+        Resume-KbpNativeReservation -RunId $RunId -Token $journaled -StateRoot $StateRoot -Targets $targets -IncidentDirectory $directory
+        $lease.Token = $journaled
+        return $lease
+    }
+    $fresh = Enter-KbpNativeReservation -RunId $RunId -Purpose 'restore-local' -StateRoot $StateRoot -Targets $targets
+    $lease.Token = [string]$fresh.token; $lease.Fresh = $true
+    return $lease
+}
+
+function Get-KbpPendingComparison {
+    if (-not (Test-Path -LiteralPath $baselinePath -PathType Leaf)) { return $false }
+    # An unreadable baseline is a pending comparison that cannot be made.
+    try { return -not (Test-KbpTrue (Read-KbpJson $baselinePath).compared) }
+    catch { return $true }
+}
+
+function Invoke-LocalRecovery {
 # Re-review (harness): the launcher skips the comparison only after making
-# it; while it is pending, it is never skipped.
+# it; while it is pending, it is never skipped. Decided only now, under the
+# reservation and the run mutex, from the sidecars as they are.
+$pending = Get-KbpPendingComparison
 if ($SkipProtectedSaveComparison -and $pending) {
     throw "Refusing -SkipProtectedSaveComparison: the protected-save comparison of run $RunId is pending (run Restore-Local.ps1 -RunId $RunId without it)."
 }
 if ($CloseUnverifiableComparison -and -not $pending) {
     throw "Refusing -CloseUnverifiableComparison: no protected-save comparison of run $RunId is pending."
 }
-if (-not $PSCmdlet.ShouldProcess($RunId, 'restore and hash-verify the exact pre-run Mods state')) { return }
-# Recovery admission, before any registry, display, save-evidence or Mods
-# step (docs/NATIVE-RESERVATION.md): the journal must be valid; the
-# reservation is the launcher's for exactly this run, the journaled one
-# (continued only while the record names this run, token and state root), or,
-# for a finished run or a transaction recorded before this lab took part, a
-# free one taken now. Anything else refuses and leaves everything.
-function Enter-KbpLocalRecoveryLease {
-    $journal = Read-KbpJson $statePath
-    if ($journal.schemaVersion -isnot [int] -or [int]$journal.schemaVersion -ne 1 -or [string]$journal.runId -cne $RunId -or
-        @('Preparing', 'Prepared', 'OriginalMoved', 'Active', 'RestorationFailed', 'Restored') -cnotcontains [string]$journal.status) {
-        throw "Runtime transaction state identity is invalid; recovery admits nothing: $statePath"
+    $script:recoveryStarted = $true
+    if ($recoveryLease.Fresh) {
+        $journal = Read-KbpJson $statePath
+        if ($null -eq $journal.PSObject.Properties['reservationToken'] -and [string]$journal.status -cne 'Restored') {
+            $journal | Add-Member -NotePropertyName reservationToken -NotePropertyValue $recoveryLease.Token -Force
+            Write-KbpJsonAtomic $statePath $journal
+        }
     }
-    $targets = @($StateRoot, $EvidenceRoot, [string](Get-KbpRecordValue $journal 'modsPath'), [string](Get-KbpRecordValue $journal 'originalBackup'),
-        [string](Get-KbpRecordValue $journal 'stagedQuarantine'), [string](Get-KbpRecordValue $journal 'stagingRunRoot'),
-        [string](Get-KbpRecordValue $journal 'lockPath')) | Where-Object { -not [string]::IsNullOrEmpty($_) }
-    $registryFile = Join-Path (Split-Path -Parent $statePath) 'display-registry.json'
-    if ((Get-KbpReservationConvention -Targets $targets).Private -and (Test-Path -LiteralPath $registryFile)) {
-        throw 'A private test reservation is refused for a run that restores a game registry key.'
-    }
-    $journaled = Get-KbpStateReservationToken $journal
-    if (-not [string]::IsNullOrEmpty($ReservationToken)) {
-        if ($journaled -cne $ReservationToken) { throw "Run $RunId's journal does not name the launcher's reservation; nothing was changed." }
-        Assert-KbpNativeReservation -RunId $RunId -Token $ReservationToken -StateRoot $StateRoot -Targets $targets
-        return [pscustomobject]@{ Token = $ReservationToken; Own = $false; Targets = $targets }
-    }
-    if ($null -ne $journaled -and [string]$journal.status -cne 'Restored') {
-        Assert-KbpNativeReservation -RunId $RunId -Token $journaled -StateRoot $StateRoot -Targets $targets
-        return [pscustomobject]@{ Token = $journaled; Own = $true; Targets = $targets }
-    }
-    $fresh = Enter-KbpNativeReservation -RunId $RunId -Purpose 'restore-local' -StateRoot $StateRoot -Targets $targets
-    if ($null -eq $journaled) {
-        $journal | Add-Member -NotePropertyName reservationToken -NotePropertyValue ([string]$fresh.token) -Force
-        Write-KbpJsonAtomic $statePath $journal
-    }
-    return [pscustomobject]@{ Token = [string]$fresh.token; Own = $true; Targets = $targets }
-}
-
-function Get-KbpRecordValue($Record, [string]$Name) {
-    if ($null -eq $Record.PSObject.Properties[$Name]) { return $null }
-    return $Record.$Name
-}
-
-function Invoke-LocalRecovery {
     $transaction = Read-KbpJson $statePath
     if ($RestoreModsOnly -or $null -ne $transaction.PSObject.Properties['modsRecovery']) {
         if ($SkipProtectedSaveComparison -or $CloseUnverifiableComparison) { throw 'Display recovery requires clean save evidence.' }
+        if (-not $recoveryLease.SharedWrites) { throw "Run $RunId no longer holds its deployment lock; display recovery refuses." }
         . (Join-Path $PSScriptRoot 'RuntimeDisplayRecovery.ps1')
         $script:KbpRecoveryLease = [pscustomobject]@{ RunId = $RunId; Token = $recoveryLease.Token; StateRoot = $StateRoot; Targets = $recoveryLease.Targets }
         $recovered = Invoke-KbpDisplayRecovery $RunId $StateRoot $EvidenceRoot -ModsOnly:$RestoreModsOnly
@@ -96,7 +135,9 @@ function Invoke-LocalRecovery {
 # A display-mode run's saved game registry comes back first (the game must
 # not run); an already restored snapshot is left as it is.
 $registryPath = Join-Path (Split-Path -Parent $statePath) 'display-registry.json'
-if (Test-Path -LiteralPath $registryPath -PathType Leaf) {
+if ($recoveryLease.SharedWrites -and (Test-Path -LiteralPath $registryPath -PathType Leaf)) {
+    Assert-KbpNativeReservation -RunId $RunId -Token $recoveryLease.Token -StateRoot $StateRoot -Targets $recoveryLease.Targets `
+        -IncidentDirectory (Split-Path -Parent $statePath) -Progress 'before the game registry restoration'
     $registryRestored = @(Restore-KbpRegistrySnapshotFile -Path $registryPath)
     Write-Host "Game registry restoration: verified=True run=$RunId values=$($registryRestored.Count)"
 }
@@ -191,21 +232,50 @@ Write-Host "Runtime restoration: verified=$($state.restorationVerified) run=$Run
 if ($null -ne $saveFailure) { throw $saveFailure }
 }
 
-# Serializes retries, including ordinary restoration racing an explicit recovery.
-# A process interruption abandons the mutex but keeps the durable deployment lock.
+# The guards in protocol order: the Kingmaker native-test reservation first,
+# then this lab's per-run restore mutex (it serializes retries, including
+# ordinary restoration racing an explicit recovery, and keeps a restore off a
+# run whose entry is still running). A process interruption abandons the
+# mutex but keeps the durable deployment lock and the reservation.
+$recoveryLease = Enter-KbpLocalRecoveryLease
+$script:recoveryStarted = $false
+$recoveryCompleted = $false
 $mutex = [Threading.Mutex]::new($false, ('Global\KbpRestore-' + $RunId.ToLowerInvariant()))
 $held = $false
 try {
-    try { $held = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $held = $true }
-    if (-not $held) { throw "Another restore is active for $RunId." }
-    $recoveryLease = Enter-KbpLocalRecoveryLease
-    Invoke-LocalRecovery
-    # Released last, only after the verified recovery left the run settled;
-    # any failure above keeps it for the owner (the launcher releases its own).
-    if ($recoveryLease.Own -and (Test-KbpRunSettled $StateRoot $RunId)) {
+    try {
+        try { $held = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $held = $true }
+        if (-not $held) { throw "Another restore is active for $RunId." }
+        Invoke-LocalRecovery
+        # A cleanup interrupted after the Restored write: this run's own lock is
+        # reconciled under its reservation before that is retired.
+        $finished = Read-KbpJson $statePath
+        if ([string]$finished.status -ceq 'Restored' -and (Test-Path -LiteralPath ([string]$finished.lockPath))) {
+            Assert-KbpNativeReservation -RunId $RunId -Token $recoveryLease.Token -StateRoot $StateRoot -Targets $recoveryLease.Targets `
+                -IncidentDirectory (Split-Path -Parent $statePath) -Progress 'reconciling the lock of a Restored run'
+            Remove-KbpOwnedLock ([string]$finished.lockPath) $RunId ([string]$finished.token)
+        }
+        $recoveryCompleted = $true
+    } finally {
+        # The local guard goes first.
+        if ($held) { $mutex.ReleaseMutex() }
+        $mutex.Dispose()
+    }
+}
+catch {
+    # A reservation this invocation took fresh, refused before it changed anything, is released.
+    if ($recoveryLease.Fresh -and -not $script:recoveryStarted) {
         Exit-KbpNativeReservation -RunId $RunId -Token $recoveryLease.Token -StateRoot $StateRoot -Targets $recoveryLease.Targets
     }
-} finally {
-    if ($held) { $mutex.ReleaseMutex() }
-    $mutex.Dispose()
+    throw
+}
+# Retired last, only after the verified recovery left the run settled (every
+# journaled obligation included); anything else keeps it for the owner. The
+# launcher retires its own.
+if ($recoveryLease.Own -and $recoveryCompleted) {
+    $unsettled = Get-KbpRunUnsettledReasons $StateRoot $RunId
+    if ($unsettled.Count -eq 0) {
+        Complete-KbpRunReservation -StateRoot $StateRoot -RunId $RunId -Token $recoveryLease.Token -Targets $recoveryLease.Targets
+    }
+    else { Write-Warning ("Run $RunId keeps its Kingmaker native-test reservation for the owner: " + ($unsettled -join '; ')) }
 }

@@ -115,48 +115,68 @@ lab acquires and releases it the same way when installed alone.
 
 1. A participating tool acquires the reservation as its first action after
    argument and WhatIf handling, before any mutable read (saves, installation,
-   display, Steam, run-ID availability, this lab's state), and before this
-   lab's own lock. WhatIf never reserves.
-2. It holds the reservation for its whole process and checks it again before
-   each shared change: before every attempt of a live Mods rename, before the
-   game is launched, before cleanup, before fixture publication, deletion and
-   rollback. A lost, replaced or unreadable record stops the tool there; the
-   new record is left alone and nothing more is changed.
-3. It releases the reservation last - after its lock - and only after its own
-   existing verification succeeded (restoration verified, protected saves
-   compared clean, the run's own lock gone). A refusal or failure before any
-   shared change releases it. Anything unresolved after a shared change keeps
-   it, for the owner.
-4. Nothing is adopted, resumed or reconciled automatically. A record is a
-   reservation whoever wrote it and whether or not its writer still runs.
-
-Ownership binds lab, token, run and state root: a tool borrows the
-reservation only for exactly the run, token and state root its record names,
-and a transaction continues only while its journal names that reservation.
+   display, Steam, run-ID availability, this lab's state) and before this
+   lab's own lock or per-run mutex; only configuration (GamePath.props) names
+   its targets. WhatIf never reserves.
+2. The record binds lab, token, run, state root and its writer process (PID
+   and start instant). An in-process helper (the launcher's Deploy-Local and
+   Restore-Local, an entry's own rollback) borrows the reservation only for
+   exactly that run, token, state root and writer. A separate process
+   continues a journaled reservation only after its writer has exited (an
+   inconclusive check counts as alive), re-registering the same token to
+   itself under the mutex; a live writer is refused byte-for-byte.
+3. The tool checks ownership afresh before each shared change: every attempt
+   of a live Mods rename (the restore rename also rechecks the original tree
+   and its destination), the game launch, every physical input, the game
+   registry and WORKING restoration after waits, and fixture publication,
+   deletion and rollback. A lost, replaced or unreadable record stops it there,
+   keeps the first incident (`reservation-incident.json`) beside the run, and
+   leaves the new record alone.
+4. It retires the reservation last - after its lock and mutex - and only after
+   its own verification: the run Restored and verified, no lock or owned path
+   of the run left, and every obligation the launcher journaled
+   (`obligations` in `transaction.json`: protected-save comparison made with
+   no blocking change, game registry restored, physical display verified,
+   Heroism preparation settled) with run-bound, typed evidence. Retirement is
+   non-interactive, verified, and journaled (`reservationReleasedAtUtc`). A
+   refusal before any shared change releases it; anything unresolved keeps it.
+5. Recovery continues only journal-bound reservations: Restore-Local for a
+   runtime run (including a run whose retirement was interrupted after the
+   Restored write: it reconciles the run's own lock, then retires), and
+   `New-KbpAutomationFixture.ps1 -Recover` for a fixture run (its journal
+   records the reservation and the protected-save inventory). A missing record
+   for a journaled, unreleased reservation is ambiguous and refuses.
 
 ### Participating tools
 
-- `Invoke-KingmakerRuntimeTest.ps1` (single process): reserves first; the
-  in-process `Deploy-Local.ps1` and `Restore-Local.ps1` borrow it for the run
-  (`-ReservationToken`); releases after its final process observation and
-  before the completion record, which carries a release failure.
+- `Invoke-KingmakerRuntimeTest.ps1` (single process): reserves first; takes
+  every restoration baseline (protected saves, display, registry) under the
+  reservation before deployment changes anything, and journals them (and the
+  Heroism backup) as obligations once the transaction exists; the in-process
+  `Deploy-Local.ps1` and `Restore-Local.ps1` borrow the reservation
+  (`-ReservationToken`); it retires it after its final process observation and
+  before the completion record, which carries a retained or failed outcome.
 - `Deploy-Local.ps1` standalone (and `compatibility\Enter-KingmakerCompatibilityProfile.ps1`):
-  reserves first; the entry journals the token (`reservationToken` in
-  `transaction.json`) and the reservation stays with the active transaction;
-  it is released if the deployment was refused or rolled back verified.
+  validates a forwarded reservation first, or reserves first; the entry
+  journals the token and holds the per-run restore mutex while it runs; the
+  reservation stays with the active transaction and is retired if the
+  deployment was refused or rolled back verified with nothing of it left.
 - `Restore-Local.ps1` (and `compatibility\Restore-KingmakerCompatibilityProfile.ps1`,
-  display recovery): validates the journal (schema, run, a phase this lab
-  writes) before anything, then continues only the journaled reservation
-  (lab, token, run, state root), or takes a free one for a finished run or a
-  transaction recorded before this lab took part; the per-run restore mutex
-  (also held by the entry while it runs) keeps two processes off one run. It
-  releases after the verified recovery left the run settled. Restoration
-  verifies the original Mods tree against its recorded manifest at its current
-  location before every move that would install it.
-- `New-KbpAutomationFixture.ps1` bootstrap, teardown and `-Recover` (single
-  process): reserve first (before reading the save folder), release after the
-  script's own success verification with its fixture lock gone, or when it
-  stopped before changing the save folder.
+  display recovery): after confirmation, admits recovery first (valid journal
+  and phase, including the display-recovery phases; a verified Restored
+  journal; well-formed token; run-bound sidecars; bounded per-run
+  destinations), then takes the per-run mutex, decides on the save comparison
+  from the sidecars as they are, and acts. Without its own lock a run only
+  records an unverifiable comparison. It releases the mutex, then retires the
+  reservation when the run is settled.
+- `New-KbpAutomationFixture.ps1` (single process): bootstrap and teardown
+  reserve first; teardown rereads the manifest and revalidates both files
+  under its lock; bootstrap enumerates the save folder again before reporting
+  success (a change, removal or addition is journaled drift that keeps both
+  guards), removes only the lock it took, and checks ownership afresh before
+  any rollback. `-Recover` continues the journaled reservation, tolerates
+  cleanup an earlier attempt finished, verifies the journaled inventory, and
+  retires the reservation of a finished run.
 
 Not participating, with their data boundaries:
 
@@ -174,22 +194,26 @@ Not participating, with their data boundaries:
 
 ### Owner procedure for a kept reservation
 
-A kept reservation means a run of this lab stopped after a shared change, or
-lost its reservation, or the record is unreadable. Every participating lab
-refuses until it is resolved:
+A kept reservation means a run stopped after a shared change, lost its
+reservation, or the record is unreadable. Every participating lab refuses
+until it is resolved:
 
 1. Read `%ProgramData%\KingmakerNativeTest\reservation.v1.json` (lab, runId,
    holderProcessId). If it names another lab, resolve it there.
-2. Make sure no Kingmaker process and no process of that run is still running.
-3. Inspect and settle the run with this lab's existing tools: `Restore-Local.ps1
-   -RunId <run>` for a runtime transaction (it continues the journaled
-   reservation and releases it after a verified recovery); for a fixture run,
-   check the save folder, `runtime-fixture-state\<run>\transaction.json` and
-   `fixture.lock`; review any protected-save violation
-   (`Confirm-KbpProtectedSaveReview.ps1`).
-4. Only when the shared state is verified as intended, delete the record by
-   hand (then, for a fixture run, `New-KbpAutomationFixture.ps1 -Recover -RunId
-   <run>` may roll back its own partial artifacts under a fresh reservation).
+2. Wait until no Kingmaker process and no process of that run is running.
+3. For a run of this lab, use its recovery, which continues the journaled
+   reservation and retires it itself once the run is verified:
+   `Restore-Local.ps1 -RunId <run>` for a runtime run, or
+   `New-KbpAutomationFixture.ps1 -Recover -RunId <run>` for a fixture run;
+   review any protected-save violation first (`Confirm-KbpProtectedSaveReview.ps1`)
+   or clear recorded fixture drift after inspecting the save folder. The
+   procedure ends when the recovery reports success: the record is gone. Do
+   not delete it afterwards.
+4. Only for a genuinely ambiguous record (unreadable, or naming a run whose
+   journal no longer exists) may the owner clear it by hand, and only after
+   checking - while no lab runs - that the file still has exactly the bytes
+   (SHA-256) inspected in step 1; a different record belongs to a successor
+   and is left alone.
 
 ### Tests
 

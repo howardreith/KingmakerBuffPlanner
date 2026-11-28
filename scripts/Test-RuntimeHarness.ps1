@@ -415,9 +415,10 @@ try {
         return $saveRoot
     }
     $realBootstrapScript = Join-Path $repo 'scripts\New-KbpAutomationFixture.ps1'
-    # Each fixture invocation gets its own private reservation: a run that
-    # stops after changing the save folder keeps its reservation for the
-    # owner, which must not block the next independent case.
+    # Each fixture run (state root + run ID) gets its own private reservation:
+    # a run that stops after changing the save folder keeps its reservation
+    # for the owner (and for its own -Recover), which must not block the next
+    # independent case.
     function Invoke-TestBootstrap {
         $named = @{}
         $i = 0
@@ -427,7 +428,11 @@ try {
             if ($i + 1 -lt $args.Count -and -not ([string]$args[$i + 1]).StartsWith('-')) { $named[$token.TrimStart('-')] = $args[$i + 1]; $i += 2 }
             else { $named[$token.TrimStart('-')] = $true; $i++ }
         }
-        $env:KBP_TEST_RESERVATION_ROOT = Join-Path $root ('reservation-' + [Guid]::NewGuid().ToString('N'))
+        $runKey = [string]$named['StateRoot'] + '|' + $(if ($named.Contains('RunId')) { [string]$named['RunId'] } else { 'default' })
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try { $runDigest = -join ($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($runKey.ToLowerInvariant()))[0..7] | ForEach-Object { $_.ToString('x2') }) }
+        finally { $sha.Dispose() }
+        $env:KBP_TEST_RESERVATION_ROOT = Join-Path $root ('reservation-' + $runDigest)
         & $realBootstrapScript @named
     }
     $bootstrapScript = ${function:Invoke-TestBootstrap}
@@ -2059,7 +2064,7 @@ try {
         $lock = Join-Path $rlRoot ($Run + '.lock')
         if ($HoldLock) { New-KbpOwnedLock $lock $Run 't' }
         Write-KbpJsonAtomic (Join-Path $directory 'transaction.json') ([ordered]@{
-            schemaVersion = 1; runId = $Run; status = $Status; lockPath = $lock; token = 't' })
+            schemaVersion = 1; runId = $Run; status = $Status; restorationVerified = ($Status -ceq 'Restored'); lockPath = $lock; token = 't' })
         return (Save-KbpProtectedSaveBaseline -TransactionDirectory $directory -RunId $Run -Scenario 'live-cast-qual' `
             -FixtureFamily 'Automation' -WorkingFileName 'Manual_2_WORKING.zks' -SaveRoot $RecordedSaveRoot `
             -Snapshot (Get-KbpSaveFolderSnapshot -SaveRoot $saveFolder))
@@ -2182,11 +2187,17 @@ try {
     # compares only an entered run, keeps the lock while a comparison is
     # unfinished, refuses a PASS after its abort, keeps the rehearsal to the
     # manual session, and never exits a success with an incomplete record.
-    $enteredAt2 = $launcherText.IndexOf('$transactionEntered = $true')
-    $snapshotAt2 = $launcherText.IndexOf('$protectedBefore = Get-KbpSaveFolderSnapshot -SaveRoot $protectedSaveRoot')
-    $baselineAt2 = $launcherText.IndexOf('$protectedBaselinePath = Save-KbpProtectedSaveBaseline')
+    # The saves are read under the Kingmaker native-test reservation, before
+    # deployment activates anything (the required baseline is checked first),
+    # and journaled beside the transaction once it exists.
+    $reserveAt2 = $launcherText.IndexOf('$launchLease = Enter-KbpNativeReservation')
+    $snapshotAt2 = $launcherText.IndexOf('$capturedSaves = Get-KbpSaveFolderSnapshot -SaveRoot $protectedSaveRoot')
     $workingAt2 = $launcherText.IndexOf('throw "The WORKING save changed after it was bound:')
-    if ($enteredAt2 -lt 0 -or $snapshotAt2 -lt $enteredAt2 -or $baselineAt2 -lt $snapshotAt2 -or $workingAt2 -lt $baselineAt2 -or
+    $deployAt2 = $launcherText.IndexOf("`$statePath = & (Join-Path `$PSScriptRoot 'Deploy-Local.ps1')")
+    $enteredAt2 = $launcherText.IndexOf('$transactionEntered = $true')
+    $baselineAt2 = $launcherText.IndexOf('$protectedBaselinePath = Save-KbpProtectedSaveBaseline')
+    if ($reserveAt2 -lt 0 -or $snapshotAt2 -lt $reserveAt2 -or $workingAt2 -lt $snapshotAt2 -or $deployAt2 -lt $workingAt2 -or
+        $enteredAt2 -lt $deployAt2 -or $baselineAt2 -lt $enteredAt2 -or
         ([regex]::Matches($launcherText, 'Get-KbpSaveFolderSnapshot -SaveRoot \$protectedSaveRoot')).Count -ne 1 -or
         -not $launcherText.Contains('if ($transactionEntered -and $null -ne $protectedBefore) {') -or
         -not $launcherText.Contains("elseif (`$restoreDecision -ceq 'withheld-pending') {") -or
@@ -2209,7 +2220,9 @@ try {
     $compareAt2 = $restoreLf.IndexOf('$comparison = Complete-KbpProtectedSaveComparison -BaselinePath $baselinePath')
     $failedCompareAt = $restoreLf.IndexOf('throw ("The protected-save comparison of run $RunId failed; the Mods folder was not restored')
     $restoreCallAt = $restoreLf.IndexOf('$state = Restore-KbpRuntimeTransaction -RunId $RunId')
-    if ($skipAt -lt 0 -or $skipAt -gt $processAt -or $unverifiableAt -lt $processAt -or $compareAt2 -lt $unverifiableAt -or
+    # The skip refusal is decided after confirmation and recovery admission (from the sidecars read under them).
+    $admissionAt = $restoreLf.IndexOf('$recoveryLease = Enter-KbpLocalRecoveryLease')
+    if ($skipAt -lt 0 -or $skipAt -lt $processAt -or $admissionAt -lt $processAt -or $unverifiableAt -lt $processAt -or $compareAt2 -lt $unverifiableAt -or
         $failedCompareAt -lt $compareAt2 -or $restoreCallAt -lt $failedCompareAt -or
         -not $restoreLf.Contains("if (`$null -ne `$saveFailure) { throw (`$saveFailure + ' | Restoration: ' + `$_.Exception.Message) }")) {
         throw 'Restore-Local can skip a pending comparison, restore after a failed one, compare after a released lock, or lose a save violation.'

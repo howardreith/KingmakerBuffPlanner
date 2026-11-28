@@ -7,7 +7,10 @@ param(
     [Parameter(Mandatory = $true)][string]$LabRoot,
     [Parameter(Mandatory = $true)][string]$PackagePath,
     # Announce <Name>.ready, then wait at the shared start barrier (<Signals>\start).
-    [switch]$Barrier
+    [switch]$Barrier,
+    # After a successful entry, stay alive (as the reservation's writer, like a
+    # launcher between deployment and restoration) until <Name>.exit appears.
+    [switch]$HoldUntilExitSignal
 )
 
 # A disposable contender for scripts\Test-NativeReservation.ps1 only: a separate
@@ -47,6 +50,10 @@ try {
             -StateRoot $stateRoot -StagingRoot (Join-Path $LabRoot 'staging') -BackupRoot (Join-Path $LabRoot 'backups') `
             -RunId $RunId -FixtureMode -KnownKingmakerProcessIds @() -MoveAttempts 20 -MoveDelayMilliseconds 1000)
         Write-ContenderSignal 'active'
+        if ($HoldUntilExitSignal) {
+            $until = (Get-Date).AddSeconds(300)
+            while (-not (Test-Path -LiteralPath (Join-Path $Signals "$Name.exit")) -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 50 }
+        }
     }
     else {
         Write-ContenderSignal 'restoring'

@@ -22,10 +22,15 @@ $WhatIfPreference = $false
 # A real standalone deployment reserves before any mutable read and keeps the
 # reservation with the transaction it enters; a refusal before that releases.
 $deployLease = $null
-if (-not $requestedWhatIf -and [string]::IsNullOrEmpty($ReservationToken)) {
-    $gameForLease = if ($KingmakerInstallDir) { $KingmakerInstallDir } else { Get-KbpGamePath }
-    $deployLease = Enter-KbpNativeReservation -RunId $RunId -Purpose 'deploy-local' -StateRoot $script:KbpRuntimeStateRoot `
-        -Targets @($script:KbpRuntimeStagingRoot, $script:KbpRuntimeBackupRoot, $gameForLease)
+# Configuration only before the reservation; the installation is inspected under it.
+$gameForLease = if ($KingmakerInstallDir) { [IO.Path]::GetFullPath($KingmakerInstallDir) } else { Get-KbpConfiguredGamePath }
+$deployTargets = @($script:KbpRuntimeStagingRoot, $script:KbpRuntimeBackupRoot, $gameForLease)
+if (-not [string]::IsNullOrEmpty($ReservationToken)) {
+    # A forwarded reservation is validated first: exactly this run, state root and writer process.
+    Assert-KbpNativeReservation -RunId $RunId -Token $ReservationToken -StateRoot $script:KbpRuntimeStateRoot -Targets $deployTargets
+}
+elseif (-not $requestedWhatIf) {
+    $deployLease = Enter-KbpNativeReservation -RunId $RunId -Purpose 'deploy-local' -StateRoot $script:KbpRuntimeStateRoot -Targets $deployTargets
     $ReservationToken = [string]$deployLease.token
 }
 try {
@@ -62,8 +67,7 @@ finally {
     # An own reservation stays with an entered (active) transaction; it is
     # released only when nothing of the run remains unresolved (refused before
     # any change, or rolled back and verified).
-    if ($null -ne $deployLease -and (Test-KbpRunSettled $script:KbpRuntimeStateRoot $RunId)) {
-        Exit-KbpNativeReservation -RunId $RunId -Token $deployLease.token -StateRoot $script:KbpRuntimeStateRoot `
-            -Targets @($script:KbpRuntimeStagingRoot, $script:KbpRuntimeBackupRoot, $gameForLease)
+    if ($null -ne $deployLease -and (Test-KbpRunSettled $script:KbpRuntimeStateRoot $RunId $script:KbpRuntimeStagingRoot $script:KbpRuntimeBackupRoot)) {
+        Complete-KbpRunReservation -StateRoot $script:KbpRuntimeStateRoot -RunId $RunId -Token $deployLease.token -Targets $deployTargets
     }
 }
