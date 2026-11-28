@@ -180,9 +180,10 @@ lab acquires and releases it the same way when installed alone.
    record through one exclusive handle, so no other record can take its
    place in between (an interrupted rewrite leaves an unreadable record that
    still excludes everyone and is resolved by the owner). A reservation loss
-   any tool or borrowed helper detects is shared in-process with the
-   operation that borrowed it, whether or not an incident file could be
-   written. A refusal before any
+   any tool or borrowed helper detects is shared in-process with every
+   operation of that reservation already under way, whether or not an
+   incident file could be written; a reader meeting a momentary exclusive
+   holder waits briefly before counting the record unreadable. A refusal before any
    shared change releases a reservation the tool took fresh; an adopted
    reservation is released only by an affirmatively verified recovery;
    anything unresolved keeps it and fails the command. A tool's every early

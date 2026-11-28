@@ -471,6 +471,12 @@ try {
             $journal = Read-KbpJson $statePath
             $journal.status = $phase
             $journal | Add-Member -NotePropertyName modsRecovery -NotePropertyValue ([pscustomobject]@{ proof = 'stand-in' }) -Force
+            # A current-format journal establishing the launched display run (R8-F7).
+            $directory = Split-Path -Parent $statePath
+            $journal.obligations = [pscustomobject]@{ displayPhysical = (Join-Path $directory 'display-physical.json'); displayRegistry = (Join-Path $directory 'display-registry.json') }
+            $at = [DateTime]::UtcNow.ToString('o')
+            $journal.progress = [pscustomobject]@{ format = 'kbp-run-progress/1'; registryWriteStartedAtUtc = $at; registryWrites = [pscustomobject]@{ probe = 'DWord:1' }
+                registryWriteCompletedAtUtc = $at; gameLaunchStartedAtUtc = $at; gameLaunchObservedAtUtc = $at }
             Write-KbpJsonAtomic $statePath $journal
             Assert-Throws { & $restoreLocal -RunId 'run' -StateRoot $labState -EvidenceRoot $labEvidence -Confirm:$false } 'Invalid display recovery roots' "the $phase phase did not reach the display recovery"
         }
@@ -1000,6 +1006,9 @@ try {
         $journal = Read-KbpJson $statePath
         $journal.PSObject.Properties.Remove('reservationReleasedAtUtc')
         $journal | Add-Member -NotePropertyName reservationRetiringToken -NotePropertyValue ([string]$journal.reservationToken)
+        # The attempt was verified just before its removal (R8-F6).
+        $journal | Add-Member -NotePropertyName reservationRetirementAttempt -NotePropertyValue 'attempt-1'
+        $journal | Add-Member -NotePropertyName reservationRetirementVerified -NotePropertyValue 'attempt-1'
         Write-KbpJsonAtomic $statePath $journal
         Set-Lease 'KingmakerFlight' 4 'successor'
         $successor = Get-LeaseHash
@@ -1527,9 +1536,7 @@ try {
         Assert-That (-not (Test-KbpLeaseLatch $latch 'after the wait')) 'a replaced record passed the latch'
         [IO.File]::WriteAllBytes((Get-LeasePath), $saved)
         Assert-That (-not (Test-KbpLeaseLatch $latch 'before the Mods restoration')) 'a latched loss was forgotten when the record read as the run''s again'
-        # A loss a borrowed helper records after the latch began stops it too (a new reservation: the lost one stays lost here).
-        Exit-KbpNativeReservation -RunId 'run' -Token $lease.token -StateRoot $state
-        $lease = Enter-KbpNativeReservation -RunId 'run' -Purpose 'test' -StateRoot $state
+        # A loss a borrowed helper records after the latch began stops it too.
         $fresh = New-KbpLeaseLatch 'run' ([string]$lease.token) $state @()
         Write-KbpReservationIncident (Join-Path $state 'transactions\run') 'run' 'a borrowed helper''s loss' 'helper' (Get-KbpReservationConvention)
         Assert-That (-not (Test-KbpLeaseLatch $fresh 'after the deployment') -and $fresh.Lost -like '*loss is recorded*') 'a helper''s recorded loss did not stop the launcher'
@@ -1897,9 +1904,7 @@ try {
         [IO.File]::WriteAllBytes((Get-LeasePath), $saved)
         $mods = Invoke-KbpCleanupStep $latch 'mods' { $dispatched.Add('mods') }
         Assert-That ($settings.Ran -and $settings.Output -ceq 'done' -and -not $saves.Ran -and -not $mods.Ran -and ($dispatched -join ',') -ceq 'settings') "cleanup went on after a loss: $($dispatched -join ',')"
-        # A helper's loss recorded after the latch began stops it too (a new reservation: the lost one stays lost here).
-        Exit-KbpNativeReservation -RunId 'run' -Token $lease.token -StateRoot $state
-        $lease = Enter-KbpNativeReservation -RunId 'run' -Purpose 'test' -StateRoot $state
+        # A helper's loss recorded after the latch began stops it too.
         $fresh = New-KbpLeaseLatch 'run' ([string]$lease.token) $state @()
         Assert-That (Test-KbpLeaseLatch $fresh 'before') 'the fresh latch did not hold the reservation'
         Write-KbpReservationIncident (Join-Path $state 'transactions\run') 'run' 'a borrowed helper''s loss' 'helper' (Get-KbpReservationConvention)

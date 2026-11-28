@@ -715,13 +715,20 @@ function Get-KbpRunReservationConvention([string]$StateRoot, [string]$RunId, [st
     return Get-KbpReservationConvention -Targets (@($StateRoot, (Join-Path $StateRoot ('transactions\' + $RunId)), $IncidentDirectory) + @($Targets))
 }
 
-# Reservation losses detected in this process, by token: shared by a tool and
-# the in-process helpers that borrow its reservation (each loads this file
-# into its own script scope, so the state is global). A loss is terminal for
-# that token in this process until an explicit recovery re-registers it.
-if ($null -eq (Get-Variable -Name KbpReservationLosses -Scope Global -ErrorAction SilentlyContinue)) { $global:KbpReservationLosses = @{} }
+# Reservation losses detected in this process, by the identity the caller
+# asserted (run, token, state root): shared by a tool and the in-process
+# helpers that borrow its reservation (each loads this file into its own
+# script scope, so the state is global). A latch trips on a loss recorded
+# after it began, as it does on a new incident file, whether or not that
+# file could be written.
+if ($null -eq (Get-Variable -Name KbpReservationLosses -Scope Global -ErrorAction SilentlyContinue)) { $global:KbpReservationLosses = @{}; $global:KbpReservationLossSequence = 0 }
+function Get-KbpReservationLossKey([string]$RunId, [string]$Token, [string]$StateRoot) {
+    $root = if ([string]::IsNullOrWhiteSpace($StateRoot)) { '' } else { [IO.Path]::GetFullPath($StateRoot).TrimEnd('\').ToLowerInvariant() }
+    return "$RunId|$Token|$root"
+}
 function Set-KbpReservationLoss([string]$Key, [string]$Message) {
-    if (-not $global:KbpReservationLosses.ContainsKey($Key)) { $global:KbpReservationLosses[$Key] = $Message }
+    $global:KbpReservationLossSequence++
+    $global:KbpReservationLosses[$Key] = [pscustomobject]@{ Sequence = $global:KbpReservationLossSequence; Message = $Message }
 }
 
 # Runs $Body while holding the reservation mutex: a short critical section
@@ -864,7 +871,14 @@ function Read-KbpReservationRecord($Convention) {
     $path = [string]$Convention.RecordPath
     if (-not (Test-Path -LiteralPath $path)) { return $null }
     $bytes = $null
-    try { $bytes = [IO.File]::ReadAllBytes($path) } catch { }
+    # A release or takeover holds the record exclusively for a moment: a
+    # sharing violation is waited out briefly before the record counts as unreadable.
+    for ($attempt = 0; $attempt -lt 50 -and $null -eq $bytes; $attempt++) {
+        try { $bytes = [IO.File]::ReadAllBytes($path) }
+        catch [IO.FileNotFoundException] { return $null }
+        catch [IO.IOException] { if ($_.Exception -is [IO.DirectoryNotFoundException]) { return $null }; Start-Sleep -Milliseconds 20 }
+        catch { break }
+    }
     return ConvertFrom-KbpReservationBytes $bytes $path
 }
 
@@ -1016,30 +1030,38 @@ function Resume-KbpNativeReservation {
     $leaseConvention = Get-KbpRunReservationConvention $StateRoot $RunId $Targets $IncidentDirectory
     Invoke-KbpUnderReservationMutex $leaseConvention {
         $path = [string]$leaseConvention.RecordPath
-        # The record is verified and rewritten through one exclusive handle:
-        # no other file can take its place in between, and the pathname never
-        # becomes free (an interrupted rewrite leaves an unreadable record,
-        # which still excludes everyone and is resolved by the owner).
-        $stream = $null; $current = $null; $readFailure = $null
-        try { $stream = New-Object IO.FileStream($path, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None) }
-        catch [IO.FileNotFoundException] { $stream = $null }
-        catch { $readFailure = 'an unreadable or malformed record' }
+        $refuse = { param($Record, $Failure)
+            $refusal = Get-KbpHolderText $Record $Failure
+            Write-KbpReservationIncident $IncidentDirectory $RunId $refusal 'recovery admission' $leaseConvention
+            throw ("Run $RunId does not hold its Kingmaker native-test reservation (now: $refusal; $path). " +
+                "Nothing was changed; the owner resolves the transaction (docs/VALIDATION-POLICY.md).") }
+        $observed = $null; $readFailure = $null
+        try { $observed = Read-KbpReservationRecord $leaseConvention } catch { $readFailure = 'an unreadable or malformed record' }
+        if ($null -ne $readFailure -or -not (Test-KbpRecordBinding $observed $RunId $Token $StateRoot)) { & $refuse $observed $readFailure }
+        if (-not (Test-KbpWriterIsCurrent $observed) -and (Test-KbpWriterAlive $observed)) {
+            throw "Run $RunId is still held by its live process $($observed.holderProcessId); recovery waits until that process has exited."
+        }
+        # The record is then verified again and rewritten through one exclusive
+        # handle: no other file can take its place in between, and the pathname
+        # never becomes free (an interrupted rewrite leaves an unreadable
+        # record, which still excludes everyone and is resolved by the owner).
+        $stream = $null; $current = $null
+        for ($attempt = 0; $attempt -lt 50 -and $null -eq $stream; $attempt++) {
+            try { $stream = New-Object IO.FileStream($path, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None) }
+            catch [IO.FileNotFoundException] { & $refuse $null $null }
+            catch [IO.IOException] { Start-Sleep -Milliseconds 20 }
+            catch { break }
+        }
+        if ($null -eq $stream) { throw "Run $RunId's reservation record could not be opened for its takeover; nothing was changed: $path" }
         try {
-            if ($null -ne $stream) {
-                $buffer = New-Object byte[] $stream.Length
-                $read = 0
-                while ($read -lt $buffer.Length) { $chunk = $stream.Read($buffer, $read, $buffer.Length - $read); if ($chunk -le 0) { break }; $read += $chunk }
-                try { $current = ConvertFrom-KbpReservationBytes $buffer $path } catch { $readFailure = 'an unreadable or malformed record' }
-            }
-            if ($null -ne $readFailure -or -not (Test-KbpRecordBinding $current $RunId $Token $StateRoot)) {
-                $refusal = Get-KbpHolderText $current $readFailure
-                if ($null -ne $stream) { $stream.Dispose(); $stream = $null }
-                Write-KbpReservationIncident $IncidentDirectory $RunId $refusal 'recovery admission' $leaseConvention
-                throw ("Run $RunId does not hold its Kingmaker native-test reservation (now: $refusal; $path). " +
-                    "Nothing was changed; the owner resolves the transaction (docs/VALIDATION-POLICY.md).")
-            }
-            if (-not (Test-KbpWriterIsCurrent $current) -and (Test-KbpWriterAlive $current)) {
-                throw "Run $RunId is still held by its live process $($current.holderProcessId); recovery waits until that process has exited."
+            $buffer = New-Object byte[] $stream.Length
+            $read = 0
+            while ($read -lt $buffer.Length) { $chunk = $stream.Read($buffer, $read, $buffer.Length - $read); if ($chunk -le 0) { break }; $read += $chunk }
+            try { $current = ConvertFrom-KbpReservationBytes $buffer $path } catch { $readFailure = 'an unreadable or malformed record' }
+            if ($null -ne $readFailure -or -not (Test-KbpRecordBinding $current $RunId $Token $StateRoot) -or
+                [string]$current.holderProcessId -cne [string]$observed.holderProcessId -or [string]$current.holderStartUtc -cne [string]$observed.holderStartUtc) {
+                $stream.Dispose(); $stream = $null
+                & $refuse $current $readFailure
             }
             $lease = [ordered]@{}
             foreach ($property in $current.PSObject.Properties) { $lease[$property.Name] = $property.Value }
@@ -1055,8 +1077,6 @@ function Resume-KbpNativeReservation {
             $stream.Flush($true)
         }
         finally { if ($null -ne $stream) { $stream.Dispose() } }
-        # An explicit recovery's own admission: earlier losses of this token in this process are behind it.
-        [void]$global:KbpReservationLosses.Remove("$RunId|$Token")
     }
 }
 
@@ -1075,14 +1095,14 @@ function Assert-KbpNativeReservation {
         # Another process took this run over: a loss for this caller, recorded as such.
         Write-KbpReservationIncident $IncidentDirectory $RunId "this run, registered to process $($current.holderProcessId)" $Progress $leaseConvention
         $loss = "Run $RunId does not hold its Kingmaker native-test reservation (registered to process $($current.holderProcessId), not this one); only a separate recovery after that process exited may continue it."
-        Set-KbpReservationLoss "$RunId|$Token" $loss
+        Set-KbpReservationLoss (Get-KbpReservationLossKey $RunId $Token $StateRoot) $loss
         throw $loss
     }
     $observed = Get-KbpHolderText $current $readFailure
     Write-KbpReservationIncident $IncidentDirectory $RunId $observed $Progress $leaseConvention
     $loss = ("Run $RunId does not hold its Kingmaker native-test reservation (now: $observed; $($leaseConvention.RecordPath)). " +
         "Nothing more was changed; the owner resolves the transaction (docs/VALIDATION-POLICY.md).")
-    Set-KbpReservationLoss "$RunId|$Token" $loss
+    Set-KbpReservationLoss (Get-KbpReservationLossKey $RunId $Token $StateRoot) $loss
     throw $loss
 }
 
@@ -1111,12 +1131,12 @@ function Exit-KbpNativeReservation {
         finally { if ($null -ne $opened -and $null -ne $opened.Stream) { $opened.Stream.Dispose() } }
         if ($foreignWriter) {
             $loss = "Run $RunId's reservation is registered to process $($current.holderProcessId), not this one; only a separate recovery after that process exited may continue it."
-            Set-KbpReservationLoss "$RunId|$Token" $loss
+            Set-KbpReservationLoss (Get-KbpReservationLossKey $RunId $Token $StateRoot) $loss
             throw $loss
         }
         if ($null -ne $refusal) {
             Write-KbpReservationIncident $IncidentDirectory $RunId $refusal 'release' $leaseConvention
-            Set-KbpReservationLoss "$RunId|$Token" "Run $RunId does not hold its Kingmaker native-test reservation (now: $refusal)."
+            Set-KbpReservationLoss (Get-KbpReservationLossKey $RunId $Token $StateRoot) "Run $RunId does not hold its Kingmaker native-test reservation (now: $refusal)."
             throw ("Run $RunId does not hold its Kingmaker native-test reservation (now: $refusal; $($leaseConvention.RecordPath)). " +
                 "Nothing more was changed; the owner resolves the transaction (docs/VALIDATION-POLICY.md).")
         }
@@ -1364,12 +1384,14 @@ function New-KbpLeaseLatch([string]$RunId, [string]$Token, [string]$StateRoot, [
     # Incidents recorded before this operation began belong to earlier ones
     # (an explicit recovery under its own admission is not stopped by them).
     $incident = Join-Path $StateRoot ('transactions\' + $RunId)
-    return [pscustomobject]@{ RunId = $RunId; Token = $Token; StateRoot = $StateRoot; Targets = $Targets; Lost = $null; Earlier = @(Get-KbpIncidentNames $incident) }
+    return [pscustomobject]@{ RunId = $RunId; Token = $Token; StateRoot = $StateRoot; Targets = $Targets; Lost = $null; Earlier = @(Get-KbpIncidentNames $incident)
+        LossMark = $global:KbpReservationLossSequence }
 }
 function Test-KbpLeaseLatch($Latch, [string]$Progress) {
     if ($null -ne $Latch.Lost) { return $false }
     # A loss any helper of this process detected for this reservation.
-    if ($global:KbpReservationLosses.ContainsKey("$($Latch.RunId)|$($Latch.Token)")) { $Latch.Lost = [string]$global:KbpReservationLosses["$($Latch.RunId)|$($Latch.Token)"]; return $false }
+    $shared = $global:KbpReservationLosses[(Get-KbpReservationLossKey $Latch.RunId $Latch.Token $Latch.StateRoot)]
+    if ($null -ne $shared -and $shared.Sequence -gt $Latch.LossMark) { $Latch.Lost = [string]$shared.Message; return $false }
     $incident = Join-Path $Latch.StateRoot ('transactions\' + $Latch.RunId)
     $recorded = @(Get-KbpIncidentNames $incident | Where-Object { @($Latch.Earlier) -notcontains $_ })
     if ($recorded.Count -ne 0) {
