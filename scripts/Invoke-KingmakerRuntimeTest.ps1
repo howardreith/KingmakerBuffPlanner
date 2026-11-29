@@ -1335,9 +1335,7 @@ finally {
                 if ($cleanupProgress.Launch -ceq 'indeterminate') { throw "the game launch has no known outcome; the receipts are kept for Restore-Local.ps1" }
                 # The registry receipt is replayed only as the declared obligation at its own place (no map, no replay).
                 $cleanupJournal = Read-KbpJson (Join-Path $transactionRecord 'transaction.json')
-                $cleanupObligations = if ($null -ne $cleanupJournal.PSObject.Properties['obligations'] -and $cleanupJournal.obligations -is [pscustomobject]) { $cleanupJournal.obligations } else { $null }
-                if ($null -ne $displayRegistryPath -and -not ($null -ne $cleanupObligations -and $null -ne $cleanupObligations.PSObject.Properties['displayRegistry'] -and
-                    $cleanupObligations.displayRegistry -is [string] -and [IO.Path]::GetFullPath([string]$cleanupObligations.displayRegistry) -ieq [IO.Path]::GetFullPath($displayRegistryPath))) {
+                if ($null -ne $displayRegistryPath -and -not (Test-KbpDeclaredReceipt $cleanupJournal 'displayRegistry' $displayRegistryPath)) {
                     throw "the game registry receipt is not the run's declared obligation; it is kept for the owner"
                 }
                 # Only the receipts this run captured, with their exact bytes.
@@ -1407,14 +1405,15 @@ finally {
                 $comparison = if ($null -ne $protectedBaselinePath) {
                     # Only the baseline this run captured (its exact bytes) is compared.
                     if ((Get-KbpSha256 $protectedBaselinePath) -cne $launchCapture['protectedBaselineSha256']) { throw "the protected-save baseline changed after it was captured; it is preserved for Restore-Local.ps1" }
-                    Complete-KbpProtectedSaveComparison -BaselinePath $protectedBaselinePath -EvidenceDirectory $evidence
+                    $script:KbpBaselineWrittenSha256 = $launchCapture['protectedBaselineSha256']
+                    Complete-KbpProtectedSaveComparison -BaselinePath $protectedBaselinePath -ExpectedSha256 $launchCapture['protectedBaselineSha256'] -EvidenceDirectory $evidence
                 } else {
                     Invoke-KbpProtectedSaveComparison -Before $protectedBefore -RunId $runId -Scenario $Scenario `
                         -FixtureFamily $FixtureFamily -WorkingFileName ([string]$savePair.working.fileName) `
                         -SaveRoot $protectedSaveRoot -EvidenceDirectory $evidence
                 }
                 $protectedSavesCompared = $true
-                if ($null -ne $protectedBaselinePath) { $launchCapture['protectedBaselineSha256'] = Get-KbpSha256 $protectedBaselinePath }
+                if ($null -ne $protectedBaselinePath) { $launchCapture['protectedBaselineSha256'] = $script:KbpBaselineWrittenSha256 }
                 if (@($comparison.blocking).Count -ne 0) {
                     $protectedSaveFailure = 'Protected saves changed during the run: ' + (@($comparison.blocking) -join ', ')
                 }

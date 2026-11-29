@@ -393,7 +393,12 @@ function Complete-KbpProtectedSaveComparison {
         [Parameter(Mandatory = $true)][string]$BaselinePath,
         [Parameter(Mandatory = $true)][string]$EvidenceDirectory,
         [string]$StateRoot = $script:KbpRuntimeStateRoot,
-        [int[]]$KnownProcessIds)
+        [int[]]$KnownProcessIds,
+        [string]$ExpectedSha256)
+    # Only the baseline bytes the caller admitted (when it names them) are consumed.
+    if ($ExpectedSha256 -and (-not (Test-Path -LiteralPath $BaselinePath -PathType Leaf) -or (Get-KbpSha256 $BaselinePath) -cne $ExpectedSha256)) {
+        throw "The protected-save baseline changed after admission; it is preserved and nothing was compared, closed or resolved: $BaselinePath"
+    }
     $baseline = Read-KbpJson $BaselinePath
     if ([bool]$baseline.compared) {
         return [pscustomobject]@{ violations = @(); blocking = @($baseline.blocking) }
@@ -413,6 +418,7 @@ function Complete-KbpProtectedSaveComparison {
     $baseline.blocking = @($comparison.blocking)
     $baseline | Add-Member -NotePropertyName comparedAtUtc -NotePropertyValue ([DateTime]::UtcNow.ToString('o')) -Force
     Write-KbpJsonAtomic $BaselinePath $baseline
+    $script:KbpBaselineWrittenSha256 = $script:KbpLastWrittenJsonSha256
     return $comparison
 }
 
@@ -423,7 +429,11 @@ function Complete-KbpProtectedSaveComparison {
 # owner restored the bytes). Recorded in the baseline as resolution; returns
 # $null when recorded (or nothing is blocking), else why it is not resolved.
 function Resolve-KbpProtectedSaveViolation {
-    param([Parameter(Mandatory = $true)][string]$BaselinePath, [string]$StateRoot = $script:KbpRuntimeStateRoot)
+    param([Parameter(Mandatory = $true)][string]$BaselinePath, [string]$StateRoot = $script:KbpRuntimeStateRoot, [string]$ExpectedSha256)
+    # Only the baseline bytes the caller admitted (when it names them) are consumed.
+    if ($ExpectedSha256 -and (-not (Test-Path -LiteralPath $BaselinePath -PathType Leaf) -or (Get-KbpSha256 $BaselinePath) -cne $ExpectedSha256)) {
+        throw "The protected-save baseline changed after admission; it is preserved and nothing was compared, closed or resolved: $BaselinePath"
+    }
     $baseline = Read-KbpJson $BaselinePath
     if (-not (Test-KbpTrue $baseline.compared)) { return 'the comparison is not complete' }
     $runId = [string]$baseline.runId
@@ -448,6 +458,7 @@ function Resolve-KbpProtectedSaveViolation {
         violationRecordSha256 = $acknowledged.violationRecordSha256; acknowledgementSha256 = $acknowledged.acknowledgementSha256
         savesMatchBaselineAtUtc = [DateTime]::UtcNow.ToString('o') }) -Force
     Write-KbpJsonAtomic $BaselinePath $baseline
+    $script:KbpBaselineWrittenSha256 = $script:KbpLastWrittenJsonSha256
     return $null
 }
 
@@ -487,7 +498,12 @@ function Close-KbpUnverifiableProtectedSaveComparison {
         # Focused re-review: the run, for a baseline that cannot be read,
         # and why the comparison could not be made.
         [string]$RunId,
-        [string]$Detail)
+        [string]$Detail,
+        [string]$ExpectedSha256)
+    # Only the baseline bytes the caller admitted (when it names them) are consumed.
+    if ($ExpectedSha256 -and (-not (Test-Path -LiteralPath $BaselinePath -PathType Leaf) -or (Get-KbpSha256 $BaselinePath) -cne $ExpectedSha256)) {
+        throw "The protected-save baseline changed after admission; it is preserved and nothing was compared, closed or resolved: $BaselinePath"
+    }
     try { $baseline = Read-KbpJson $BaselinePath }
     catch {
         if ([string]::IsNullOrWhiteSpace($RunId)) { throw }
@@ -520,6 +536,7 @@ function Close-KbpUnverifiableProtectedSaveComparison {
     $baseline.blocking = $blocking
     $baseline | Add-Member -NotePropertyName comparedAtUtc -NotePropertyValue ([DateTime]::UtcNow.ToString('o')) -Force
     Write-KbpJsonAtomic $BaselinePath $baseline
+    $script:KbpBaselineWrittenSha256 = $script:KbpLastWrittenJsonSha256
     return $blocking
 }
 

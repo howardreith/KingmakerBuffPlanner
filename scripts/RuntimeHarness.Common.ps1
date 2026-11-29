@@ -1775,7 +1775,10 @@ function Get-KbpViolationAcknowledgement([string]$StateRoot, [string]$RunId) {
 #   physical display verified; the Heroism preparation settled.
 function Get-KbpRunUnsettledReasons([string]$StateRoot, [string]$RunId, [string]$StagingRoot, [string]$BackupRoot, $Provenance,
     # The evidence root the caller admitted: the journal must still name it.
-    [string]$AdmittedEvidenceRoot) {
+    [string]$AdmittedEvidenceRoot,
+    # Receipt kind -> SHA-256 of the bytes the caller admitted or verified
+    # ('' for one admitted absent): settlement is decided only over those.
+    [hashtable]$VerifiedReceipts) {
     $reasons = New-Object System.Collections.Generic.List[string]
     if ($null -ne $Provenance -and -not (Test-KbpTrue $Provenance.created)) { return ,$reasons.ToArray() }
     $lockPath = Join-Path $StateRoot 'deployment.lock'
@@ -1827,6 +1830,13 @@ function Get-KbpRunUnsettledReasons([string]$StateRoot, [string]$RunId, [string]
         $located = $null -ne $declared -and $null -ne $expected -and $declared -ieq [IO.Path]::GetFullPath($expected)
         if (-not $located) { $reasons.Add("its obligation $name is unknown or names another location ($($property.Value))") }
         else { $obligations[$name] = $declared }
+    }
+    if ($null -ne $VerifiedReceipts) {
+        foreach ($name in @($VerifiedReceipts.Keys)) {
+            if (-not $locations.Contains([string]$name) -or $null -eq $VerifiedReceipts[$name]) { continue }
+            $now = if (Test-Path -LiteralPath $locations[[string]$name] -PathType Leaf) { Get-KbpSha256 $locations[[string]$name] } else { '' }
+            if ($now -cne [string]$VerifiedReceipts[$name]) { $reasons.Add("its $name receipt is not the bytes this recovery admitted or verified") }
+        }
     }
     foreach ($name in @($locations.Keys)) {
         if ((Test-Path -LiteralPath ($locations[$name] + '.update-pending')) -or (Test-Path -LiteralPath ($locations[$name] + '.displaced'))) {
@@ -2120,8 +2130,11 @@ function Enter-KbpRuntimeTransaction {
         $ownsLease = $true
     } else {
         # The installation comes from the same read that verifies the holder.
+        $entryIncident = Join-Path $StateRoot ('transactions\' + $RunId)
+        # Before the journal exists, the run's evidence folder holds the incident.
+        if (-not (Test-Path -LiteralPath $entryIncident) -and $EvidenceRoot -and (Test-Path -LiteralPath (Join-Path $EvidenceRoot $RunId))) { $entryIncident = Join-Path $EvidenceRoot $RunId }
         $admittedRecord = Assert-KbpNativeReservation -RunId $RunId -Token $ReservationToken -StateRoot $StateRoot -Targets $leaseTargets `
-            -IncidentDirectory $(if (Test-Path -LiteralPath (Join-Path $StateRoot ('transactions\' + $RunId))) { Join-Path $StateRoot ('transactions\' + $RunId) } else { $null }) -Progress 'entry admission' -PassThru
+            -IncidentDirectory $(if (Test-Path -LiteralPath $entryIncident) { $entryIncident } else { $null }) -Progress 'entry admission' -PassThru
         $entryToken = $ReservationToken
         $ownsLease = $false
     }
@@ -2689,6 +2702,15 @@ function Get-KbpComparisonHold($Journal) {
     if ($null -eq $progress) { return 'its progress record is missing or invalid' }
     if ($progress.Launch -ceq 'indeterminate') { return 'its game launch has no known outcome' }
     return $null
+}
+
+# A run-bound receipt is replayed only as its declared obligation at its own
+# place; a missing or null obligation map grants no replay (launcher and recovery).
+function Test-KbpDeclaredReceipt($Journal, [string]$Name, [string]$Path) {
+    if ($null -eq $Journal -or $null -eq $Journal.PSObject.Properties['obligations'] -or $Journal.obligations -isnot [pscustomobject]) { return $false }
+    $declared = $Journal.obligations.PSObject.Properties[$Name]
+    return $null -ne $declared -and $declared.Value -is [string] -and -not [string]::IsNullOrWhiteSpace([string]$declared.Value) -and
+        [IO.Path]::GetFullPath([string]$declared.Value) -ieq [IO.Path]::GetFullPath($Path)
 }
 
 # The launcher's per-value write recorder: each value's attempt is journaled,

@@ -294,6 +294,8 @@ function Assert-KbpAdmittedReceipt([string]$Path, [string]$Sha256) {
 function Invoke-LocalRecovery {
 $admission = Get-KbpLocalRecoveryAdmission
 $script:admittedEvidenceRoot = $admission.EvidenceRoot
+# The receipt bytes admitted, then those this recovery itself verified and wrote: settlement is decided over them.
+$script:verifiedReceipts = @{ protectedSaves = [string]$admission.BaselineSha256; displayRegistry = [string]$admission.RegistrySha256; displayPhysical = [string]$admission.PhysicalSha256 }
 Invoke-KbpTestPause 'recovery-admitted'
 $script:recoveryTargets = $admission.Targets
 $script:admittedLockPath = $admission.LockPath
@@ -303,7 +305,7 @@ if ($recoveryLease.Released) {
     # rebound or changed, and outstanding work refuses (the fresh
     # reservation is released).
     if ($RestoreModsOnly -or $SkipProtectedSaveComparison -or $CloseUnverifiableComparison) { throw "Run $RunId's retirement is journaled; it has no recovery to perform." }
-    $unsettled = Get-KbpRunUnsettledReasons $StateRoot $RunId -AdmittedEvidenceRoot $script:admittedEvidenceRoot
+    $unsettled = Get-KbpRunUnsettledReasons $StateRoot $RunId -AdmittedEvidenceRoot $script:admittedEvidenceRoot -VerifiedReceipts $script:verifiedReceipts
     if ($unsettled.Count -ne 0) {
         throw ("Run $RunId's retirement is journaled but it is not settled (" + ($unsettled -join '; ') + '); nothing was changed; the owner resolves it.')
     }
@@ -372,6 +374,8 @@ if ($CloseUnverifiableComparison -and -not $pending) {
                 'protected-saves-before.json' = $admission.BaselineSha256 }
         Write-Host "Mods recovery: run=$RunId phase=$($recovered.status) restorationVerified=$($recovered.restorationVerified)"
         $script:modsOnlyIntermediate = [string]$recovered.status -ceq 'ModsRestoredPendingDisplay'
+        # The display recovery binds its own sidecars (admitted bytes and its verified update).
+        $script:verifiedReceipts = $null
         return
     }
 # A display-mode run's saved game registry comes back first (the game must
@@ -397,10 +401,9 @@ $registryCheck = {
     if ([string]$admission.Status -cne 'Restored') { Assert-KbpOwnedLock $admission.LockPath $RunId $admission.Token }
 }
 # A receipt is replayed only as the declared obligation at its own place.
-$registryObligations = Get-KbpRecordValue $admission.Journal 'obligations'
-$registryDeclared = $null -ne $registryObligations -and $registryObligations -is [pscustomobject] -and $null -ne $registryObligations.PSObject.Properties['displayRegistry'] -and
-    $registryObligations.displayRegistry -is [string] -and [IO.Path]::GetFullPath([string]$registryObligations.displayRegistry) -ieq [IO.Path]::GetFullPath($registryPath)
+$registryDeclared = Test-KbpDeclaredReceipt $admission.Journal 'displayRegistry' $registryPath
 if ($admission.SharedWrites -and $admission.RegistryPresent -and $receiptsDecidable -and $registryDeclared) {
+    $script:KbpLastWrittenReceiptSha256 = $admission.RegistrySha256
     & $registryCheck
     if ($progress.RegistryWrite -or $progress.Launch -ceq 'observed') {
         # The receipt admitted under both guards (its exact bytes, run and key);
@@ -410,17 +413,20 @@ if ($admission.SharedWrites -and $admission.RegistryPresent -and $receiptsDecida
         Write-Host "Game registry restoration: verified=True run=$RunId values=$($registryRestored.Count)"
     }
     else { Close-KbpUnincurredReceipt $registryPath -ExpectedSha256 $admission.RegistrySha256; Write-Host "Game registry: run $RunId never wrote it; nothing replayed." }
+    $script:verifiedReceipts.displayRegistry = [string]$script:KbpLastWrittenReceiptSha256
 }
 $physicalDisplayPath = Join-Path (Split-Path -Parent $statePath) 'display-physical.json'
 if ($null -eq $admission.PhysicalSha256 -or -not $receiptsDecidable) { }
 elseif ($progress.Launch -cne 'observed') {
     Close-KbpUnincurredReceipt $physicalDisplayPath -ExpectedSha256 $admission.PhysicalSha256
+    $script:verifiedReceipts.displayPhysical = [string]$script:KbpLastWrittenReceiptSha256
 }
 elseif (Test-Path -LiteralPath $physicalDisplayPath -PathType Leaf) {
     $displayTransactionActive = [string](Read-KbpJson $statePath).status -cne 'Restored'
     # Verified from the admitted bytes, certified only over them.
     $physicalDisplay = Confirm-KbpPhysicalDisplaySnapshotFile -Path $physicalDisplayPath `
         -CurrentSnapshot (Get-KbpSessionDisplaySnapshot) -Reverify:$displayTransactionActive -ExpectedSha256 $admission.PhysicalSha256
+    $script:verifiedReceipts.displayPhysical = [string]$script:KbpLastWrittenReceiptSha256
     Write-Host ("Physical display restoration: verified=" + [bool]$physicalDisplay.restored +
         " run=$RunId size=" + [string]$physicalDisplay.original.primarySize)
 }
@@ -457,7 +463,8 @@ if ($pending) {
         elseif (-not $admittedLockHeld) { 'lock-not-held' }
         else { $null }
     if ($null -ne $unverifiableReason) {
-        $unverifiable = Close-KbpUnverifiableProtectedSaveComparison -BaselinePath $baselinePath `
+        $script:KbpBaselineWrittenSha256 = $script:verifiedReceipts.protectedSaves
+        $unverifiable = Close-KbpUnverifiableProtectedSaveComparison -BaselinePath $baselinePath -ExpectedSha256 $script:verifiedReceipts.protectedSaves `
             -Reason $unverifiableReason -EvidenceDirectory $evidenceDirectory -StateRoot $StateRoot -RunId $RunId
         $recorded = "recorded as $(@($unverifiable) -join ', ') for the owner's review"
         if ($unverifiableReason -ceq 'lock-not-held') {
@@ -473,7 +480,8 @@ if ($pending) {
     $comparison = $null
     Assert-KbpAdmittedReceipt $baselinePath $admission.BaselineSha256
     try {
-        $comparison = Complete-KbpProtectedSaveComparison -BaselinePath $baselinePath -EvidenceDirectory $evidenceDirectory `
+        $script:KbpBaselineWrittenSha256 = $script:verifiedReceipts.protectedSaves
+        $comparison = Complete-KbpProtectedSaveComparison -BaselinePath $baselinePath -ExpectedSha256 $script:verifiedReceipts.protectedSaves -EvidenceDirectory $evidenceDirectory `
             -StateRoot $StateRoot
     }
     catch {
@@ -489,18 +497,21 @@ if ($pending) {
         # last review: tried once more once the game is known to be closed.
         Assert-KbpNotRunning
         try {
-            $comparison = Complete-KbpProtectedSaveComparison -BaselinePath $baselinePath -EvidenceDirectory $evidenceDirectory `
+            $script:KbpBaselineWrittenSha256 = $script:verifiedReceipts.protectedSaves
+            $comparison = Complete-KbpProtectedSaveComparison -BaselinePath $baselinePath -ExpectedSha256 $script:verifiedReceipts.protectedSaves -EvidenceDirectory $evidenceDirectory `
                 -StateRoot $StateRoot
         }
         catch {
             $compareError = $_.Exception.Message
-            $unverifiable = Close-KbpUnverifiableProtectedSaveComparison -BaselinePath $baselinePath `
+            $script:KbpBaselineWrittenSha256 = $script:verifiedReceipts.protectedSaves
+            $unverifiable = Close-KbpUnverifiableProtectedSaveComparison -BaselinePath $baselinePath -ExpectedSha256 $script:verifiedReceipts.protectedSaves `
                 -Reason 'comparison-failed' -Detail $compareError -EvidenceDirectory $evidenceDirectory `
                 -StateRoot $StateRoot -RunId $RunId
             $saveFailure = "The protected saves of run $RunId could not be compared ($compareError); recorded as " +
                 "$(@($unverifiable) -join ', ') for the owner's review."
         }
     }
+    $script:verifiedReceipts.protectedSaves = [string]$script:KbpBaselineWrittenSha256
     if ($null -ne $comparison) {
         if (@($comparison.blocking).Count -ne 0) {
             $saveFailure = "Protected saves changed during run ${RunId}: " + (@($comparison.blocking) -join ', ')
@@ -526,7 +537,8 @@ if ($null -ne $saveFailure) { throw $saveFailure }
 # beside the first comparison, which stays as it was.
 if ($recoveryLease.Own -and -not $pending -and (Test-Path -LiteralPath $baselinePath -PathType Leaf)) {
     $resolutionGap = $null
-    try { $resolutionGap = Resolve-KbpProtectedSaveViolation -BaselinePath $baselinePath -StateRoot $StateRoot }
+    $script:KbpBaselineWrittenSha256 = $script:verifiedReceipts.protectedSaves
+    try { $resolutionGap = Resolve-KbpProtectedSaveViolation -BaselinePath $baselinePath -StateRoot $StateRoot -ExpectedSha256 $script:verifiedReceipts.protectedSaves; $script:verifiedReceipts.protectedSaves = [string]$script:KbpBaselineWrittenSha256 }
     catch { $resolutionGap = $_.Exception.Message }
     if ($null -ne $resolutionGap) { Write-Warning "The protected-save change of run $RunId is not resolved: $resolutionGap" }
 }
@@ -556,6 +568,10 @@ try {
         # reconciled under its reservation before that is retired.
         $finished = Read-KbpJson $statePath
         if (-not $recoveryLease.Released -and [string]$finished.status -ceq 'Restored' -and (Test-Path -LiteralPath ([string]$finished.lockPath))) {
+            # The terminal phase and its restoration proof first: an unverified one keeps its lock.
+            if (-not (Test-KbpTrue (Get-KbpRecordValue $finished 'restorationVerified')) -or -not (Test-KbpRecordTime (Get-KbpRecordValue $finished 'restoredAtUtc'))) {
+                throw "Run $RunId is Restored without its restoration proof; its lock is kept for the owner."
+            }
             Assert-KbpNativeReservation -RunId $RunId -Token $recoveryLease.Token -StateRoot $StateRoot -Targets $script:recoveryTargets `
                 -IncidentDirectory (Split-Path -Parent $statePath) -Progress 'reconciling the lock of a Restored run'
             # Only the lock path admitted under both guards.
@@ -582,7 +598,7 @@ catch {
 # command fails, except for the intentional Mods-only intermediate result
 # (the display recovery still to finish keeps it). The launcher retires its own.
 if ($recoveryLease.Own -and $recoveryCompleted) {
-    $unsettled = Get-KbpRunUnsettledReasons $StateRoot $RunId -AdmittedEvidenceRoot $script:admittedEvidenceRoot
+    $unsettled = Get-KbpRunUnsettledReasons $StateRoot $RunId -AdmittedEvidenceRoot $script:admittedEvidenceRoot -VerifiedReceipts $script:verifiedReceipts
     if ($unsettled.Count -eq 0 -and $recoveryLease.Released) {
         # A verification-only claim of a run already retired is unbound.
         Exit-KbpNativeReservation -RunId $RunId -Token $recoveryLease.Token -StateRoot $StateRoot -Targets $script:recoveryTargets

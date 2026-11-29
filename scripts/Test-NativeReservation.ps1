@@ -2022,6 +2022,19 @@ try {
                 [Convert]::ToBase64String([IO.File]::ReadAllBytes($receipt)) -ceq [Convert]::ToBase64String($receiptBytes) -and (Get-KbpSha256 $lockPath) -ceq $script:replacedLock -and
                 (Get-Lease).runId -ceq 'r9') "a phase change at the dispatch bypassed the admitted lock: $($outcome.Text)"
             [IO.File]::WriteAllBytes($lockPath, $lockBytes); [IO.File]::WriteAllBytes($statePath, $journalBytes)
+            # R6-F1: an admitted Active journal changed to an unverified Restored one (its lock present): a fresh admission is needed; nothing moves, the lock stays.
+            & $setJournal @{} @{}
+            $journalBytes = [IO.File]::ReadAllBytes($statePath)
+            $outcome = & $recover 'unverified-terminal' 'recovery-admitted' { $j = Read-KbpJson $statePath; $j.status = 'Restored'; $j.restorationVerified = $false; Write-KbpJsonAtomic $statePath $j }
+            Assert-That ($outcome.What -ceq 'refused' -and $outcome.Text -like '*changed its phase after admission*' -and [Convert]::ToBase64String([IO.File]::ReadAllBytes($lockPath)) -ceq [Convert]::ToBase64String($lockBytes) -and
+                (Get-TreeText (Join-Path $testLab 'game\Mods')) -ceq $mods -and (Get-Lease).runId -ceq 'r9') "an unverified terminal phase reconciled or moved: $($outcome.Text)"
+            # R6-F1: a Restored journal without its restoration proof never reconciles its lock.
+            $j = Read-KbpJson $statePath; $j.status = 'Restored'; $j.restorationVerified = $true; $j.restoredAtUtc = $null; Write-KbpJsonAtomic $statePath $j
+            $outcome = & $recover 'proofless'
+            Assert-That ($outcome.What -ceq 'refused' -and [Convert]::ToBase64String([IO.File]::ReadAllBytes($lockPath)) -ceq [Convert]::ToBase64String($lockBytes) -and
+                (Get-TreeText (Join-Path $testLab 'game\Mods')) -ceq $mods -and (Get-Lease).runId -ceq 'r9') "a proof-less Restored journal reconciled its lock: $($outcome.Text)"
+            [IO.File]::WriteAllBytes($statePath, $journalBytes)
+            & $setJournal $declared $written
             # R1-F6: a borrowed recovery never admits a receipt its launcher rejected (replaced before cleanup).
             Resume-KbpNativeReservation -RunId 'r9' -Token $token -StateRoot $labState
             $replacement = Read-KbpJson $receipt; $replacement.values.$fs.data = '5'; Write-KbpJsonAtomic $receipt $replacement
@@ -2193,6 +2206,24 @@ try {
                 [string]$states.$heightValueName -ceq 'attempted' -and $null -eq (Get-ItemProperty -LiteralPath $testKey).PSObject.Properties[$heightValueName] -and
                 [Convert]::ToBase64String([byte[]](& $named $loc)) -ceq $localeBefore -and
                 (Get-LeaseHash) -ceq $script:successorHash -and (Test-Path -LiteralPath (Join-Path $valuesDirectory 'reservation-incident.json'))) "a value write went on after the loss: $stopped"
+            # R9-F2: the comparison, closure and resolution helpers themselves refuse a baseline swapped after admission.
+            $helperDir = Join-Path $testLab 'helper-baseline'; New-Item -ItemType Directory -Path $helperDir | Out-Null
+            $helperBaseline = Save-KbpProtectedSaveBaseline -TransactionDirectory $helperDir -RunId 'r9' -Scenario 'live-workspace-qual' -FixtureFamily 'Automation' `
+                -WorkingFileName 'working' -SaveRoot (Join-Path $testLab 'saves') -Snapshot (Get-KbpSaveFolderSnapshot -SaveRoot (Join-Path $testLab 'saves'))
+            $admittedBaseline = Get-KbpSha256 $helperBaseline
+            $swapped = Read-KbpJson $helperBaseline; $swapped | Add-Member -NotePropertyName swapped -NotePropertyValue $true -Force; Write-KbpJsonAtomic $helperBaseline $swapped
+            $swappedHash = Get-KbpSha256 $helperBaseline
+            $helperRefusals = @(
+                $(try { [void](Complete-KbpProtectedSaveComparison -BaselinePath $helperBaseline -EvidenceDirectory $helperDir -StateRoot $labState -ExpectedSha256 $admittedBaseline); 'ran' } catch { $_.Exception.Message }),
+                $(try { [void](Close-KbpUnverifiableProtectedSaveComparison -BaselinePath $helperBaseline -Reason 'comparison-failed' -EvidenceDirectory $helperDir -StateRoot $labState -RunId 'r9' -ExpectedSha256 $admittedBaseline); 'ran' } catch { $_.Exception.Message }),
+                $(try { [void](Resolve-KbpProtectedSaveViolation -BaselinePath $helperBaseline -StateRoot $labState -ExpectedSha256 $admittedBaseline); 'ran' } catch { $_.Exception.Message }))
+            Assert-That (@($helperRefusals | Where-Object { $_ -like '*changed after admission*' }).Count -eq 3 -and (Get-KbpSha256 $helperBaseline) -ceq $swappedHash) "a baseline helper consumed a swapped baseline: $($helperRefusals -join ' | ')"
+            # R7-F2: the shared declared-obligation decision (launcher cleanup and recovery): no map, a null map or another place grants no replay.
+            $receiptPlace = Join-Path $directory 'display-registry.json'
+            Assert-That (-not (Test-KbpDeclaredReceipt ([pscustomobject]@{ status = 'Active' }) 'displayRegistry' $receiptPlace) -and
+                -not (Test-KbpDeclaredReceipt ([pscustomobject]@{ obligations = $null }) 'displayRegistry' $receiptPlace) -and
+                -not (Test-KbpDeclaredReceipt ([pscustomobject]@{ obligations = [pscustomobject]@{ displayRegistry = (Join-Path $directory 'other.json') } }) 'displayRegistry' $receiptPlace) -and
+                (Test-KbpDeclaredReceipt ([pscustomobject]@{ obligations = [pscustomobject]@{ displayRegistry = $receiptPlace } }) 'displayRegistry' $receiptPlace)) 'the declared-obligation decision granted replay without its exact obligation'
             # R10-F1/R11-F5: the shared comparison decision (launcher and recovery) holds unavailable, damaged or undecidable progress.
             $decide = { param($Progress) Get-KbpComparisonHold ([pscustomobject]@{ obligations = [pscustomobject]@{}; progress = $Progress }) }
             Assert-That ((& $decide ([pscustomobject]@{ format = 'kbp-run-progress/1'; gameLaunchStartedAtUtc = $at })) -like '*no known outcome*' -and
@@ -2335,9 +2366,12 @@ try {
         # R8-F1: a borrowed entry reads the installation from the read that verifies the holder: a replaced record stops it.
         $borrowLab = New-StandInLab $case 'borrow'
         $borrowLease = Enter-KbpNativeReservation -RunId 'borrowed' -Purpose 'test' -StateRoot (Join-Path $borrowLab 'state') -Installation (Join-Path $borrowLab 'game')
+        $borrowEvidence = Join-Path $borrowLab 'evidence\borrowed'; New-Item -ItemType Directory -Path $borrowEvidence -Force | Out-Null
         Set-Lease 'KingmakerFlight' 4 'successor'
+        $borrowSuccessor = Get-LeaseHash
         Assert-Throws { Enter-InProcess $case $borrowLab 'borrowed' $borrowLease.token } 'does not hold its Kingmaker native-test reservation' 'a borrowed entry over a replaced record'
-        Assert-That (-not (Test-Path -LiteralPath (Join-Path $borrowLab 'state\transactions\borrowed\transaction.json')) -and (Get-Lease).runId -ceq 'successor') 'a borrowed entry over a replaced record created work'
+        Assert-That (-not (Test-Path -LiteralPath (Join-Path $borrowLab 'state\transactions\borrowed\transaction.json')) -and (Get-LeaseHash) -ceq $borrowSuccessor -and
+            (Test-Path -LiteralPath (Join-Path $borrowEvidence 'reservation-incident.json'))) 'a borrowed entry over a replaced record created work, changed the successor or left no run-bound incident'
         Remove-Item -LiteralPath (Get-LeasePath) -Force
         # R8-F1: an explicit installation other than the default is retired, then verified again from the journal.
         $altLab = New-StandInLab $case 'alt'
@@ -2374,6 +2408,20 @@ try {
         Assert-That ($outcome.What -ceq 'refused' -and (Test-Path -LiteralPath $baseline) -and (Get-KbpSha256 $baseline) -ceq $changed -and
             (Test-Path -LiteralPath (Join-Path $state 'fixture.lock')) -and (Get-Lease).runId -ceq 'payload' -and
             [string](Read-KbpJson (Join-Path $state 'payload\transaction.json')).sealMismatch -eq $baseline) "rollback deleted a file that failed its sealed identity: $($outcome.Text)"
+        Remove-Item -LiteralPath (Get-LeasePath) -Force
+        # R11-F4: the reservation replaced inside the publication, after its journal write and before the move: nothing is published, the successor and an incident stay.
+        $publishSaves = Join-Path $case 'publish-saves'; New-SeedSaves $publishSaves
+        $publishState = Join-Path $case 'publish-state'
+        Request-Pause 'bootstrap-before-publish'
+        [void](Start-ScriptChild $case 'publish' $fixtureScript @{ RunId = 'publish'; SaveRoot = $publishSaves; StateRoot = $publishState; ArchiveRoot = (Join-Path $case 'archive-publish') })
+        Wait-Pause 'bootstrap-before-publish'
+        Set-Lease 'KingmakerFlight' 4 'successor'
+        $publishSuccessor = Get-LeaseHash
+        Release-Pause 'bootstrap-before-publish'
+        $outcome = Wait-Signal $case 'publish' @('done', 'refused')
+        Clear-Pauses
+        Assert-That ($outcome.What -ceq 'refused' -and $outcome.Text -like '*does not hold its Kingmaker native-test reservation*' -and @(Get-FixturePair $publishSaves).Count -eq 0 -and
+            (Get-LeaseHash) -ceq $publishSuccessor -and (Test-Path -LiteralPath (Join-Path $publishState 'publish\reservation-incident.json'))) "a publication went on after the loss: $($outcome.Text)"
         Remove-Item -LiteralPath (Get-LeasePath) -Force
         # R9-F3: a Completed journal whose retirement is pending, its baseline changed since: the pair check refuses and keeps the reservation.
         $sealedSaves = Join-Path $case 'sealed-saves'; New-SeedSaves $sealedSaves

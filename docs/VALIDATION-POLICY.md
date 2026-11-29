@@ -344,7 +344,14 @@ the launcher keeps them. One shared decision (`Get-KbpComparisonHold`)
 holds the protected-save comparison in the launcher and in recovery when a
 current journal's progress is unavailable, invalid or its launch
 undecidable; the save dispatch uses the admitted phase, local lock and
-token and the admitted baseline bytes. The launcher replays the registry
+token and the admitted baseline bytes; the comparison, closure and
+resolution helpers themselves take and enforce the expected baseline hash
+and report the hash they wrote, and settlement is decided only over the
+receipt bytes the recovery admitted or verified. A lock is reconciled only
+for a Restored journal with its restoration proof (verified, with its
+restoration time); an externally changed phase needs a fresh admission. The
+launcher and recovery share one declared-obligation decision
+(`Test-KbpDeclaredReceipt`). The launcher replays the registry
 only as the declared obligation, checks ownership at the launch dispatch
 and each value (the production `New-KbpValueRecorder`), and settles with
 its pinned evidence root; the fixture checks ownership inside each

@@ -365,6 +365,7 @@ function Publish-KbpStagedFixture {
     }
     Assert-KbpOwnedLock $lockPath $RunId ([string]$transaction.token)
     Assert-KbpJournaledSaveRoot $transaction
+    Invoke-KbpTestPause 'bootstrap-before-publish'
     Assert-KbpFixtureLease "bootstrap; publishing $(Split-Path -Leaf $DestinationPath)"
     [IO.File]::Move($StagedPath, $DestinationPath)
     if (-not (Test-Path -LiteralPath $DestinationPath -PathType Leaf)) {
