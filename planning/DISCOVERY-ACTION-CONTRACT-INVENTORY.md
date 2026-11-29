@@ -223,7 +223,7 @@ Exact target: installed Kingmaker 2.1.7b `Assembly-CSharp.dll` SHA-256 `3b6450ff
 | `ContextActionCastSpell` | `Spell`, DC/level overrides | recursive spell edge with cycle guard | PASS |
 | `ContextActionSpawnAreaEffect` | `AreaEffect`, duration, `OnUnit` | inspect area components | PASS |
 | `AbilityAreaEffectBuff` | `Condition`, `Buff` | conditional area-buff leaf | PASS |
-| `ContextActionsOnPet` | `Actions` | pet-target branch using descriptor pet | PASS |
+| `ContextActionsOnPet` | `Actions` | runs the children in the native cast target's `Descriptor.Pet` scope. Personal owner-to-pet routing requires a verified direct pet-buff payload. [Acid Maw checkpoint](../docs/ACID-MAW-REPAIR.md) | PASS |
 | `ContextActionPartyMembers` | `Action` | party-target branch | PASS |
 | `ContextActionEnchantWornItem` | `Enchantment`, slot, duration/permanent, caster flags | worn-item enchant leaf | PASS |
 | `AbilityEffectStickyTouch` | `TouchDeliveryAbility` | normalize to delivery ability while retaining source | PASS |
