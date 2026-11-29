@@ -233,6 +233,9 @@ namespace KingmakerBuffPlanner.GameAdapters
             }
             IList<KeyValuePair<string, bool>> preparedBefore =
                 KingmakerAnimatedCastAdapter.ReadPreparedAvailability(resolved.Caster, step.Provider);
+            string routeRefusal = KingmakerAnimatedCastAdapter.ValidateOwnerPetTarget(step, resolved);
+            if (routeRefusal != null)
+                return new InstantCastResult(false, false, false, false, false, routeRefusal);
             RuleCastSpell rule;
             try
             {

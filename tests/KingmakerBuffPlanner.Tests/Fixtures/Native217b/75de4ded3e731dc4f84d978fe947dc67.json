@@ -1,0 +1,99 @@
+{
+  "$type": "Kingmaker.UnitLogic.Abilities.Blueprints.BlueprintAbility, Assembly-CSharp",
+  "Range": "Personal",
+  "CanTargetSelf": true,
+  "Animation": "Self",
+  "AnimationStyle": "CastActionSelf",
+  "ActionType": "Standard",
+  "AvailableMetamagic": "Empower, Maximize, Quicken, Extend, Heighten",
+  "LocalizedDuration": "LocalizedString:00b2e4c2-aafe-487b-b890-d57473373da7:1 minute/level",
+  "LocalizedSavingThrow": "LocalizedString::",
+  "MaterialComponent": {
+    "$id": "1",
+    "$type": "Kingmaker.UnitLogic.Abilities.Blueprints.BlueprintAbility+MaterialComponentData, Assembly-CSharp",
+    "Count": 1
+  },
+  "ResourceAssetIds": [
+    "b2b0f28a5be7ee349b819925143d1e70"
+  ],
+  "m_DisplayName": "LocalizedString:f3474697-f580-4255-9624-e2be5eccea76:Acid Maw",
+  "m_Description": "LocalizedString:b83d61d7-87bf-41ca-b696-9eefd9f0e3ad:Your animal companion's bite attack deals an additional 1d4 points of acid damage, and the acid deals another 1d4 points of acid damage to the target on the next round.[LONGSTART] The acid continues to deal damage for 1 additional round per 4 caster levels (to a maximum of 6 total rounds at caster level 20th). This ongoing acid damage doesn't stack from multiple attacks, but the duration resets if a newer bite would cause the ongoing damage to last longer than the duration remaining from a previous one. The acid does not harm the animal companion.[LONGEND]",
+  "m_Icon": {
+    "$type": "UnityEngine.Sprite, UnityEngine.CoreModule",
+    "name": "AcidMaw"
+  },
+  "Components": [
+    {
+      "$id": "2",
+      "$type": "Kingmaker.Blueprints.Classes.Spells.SpellComponent, Assembly-CSharp",
+      "School": "Transmutation",
+      "name": "$SpellComponent$963fb46b-1056-41ec-9a0f-e38e805722f1"
+    },
+    {
+      "$id": "3",
+      "$type": "Kingmaker.Blueprints.Classes.Spells.SpellListComponent, Assembly-CSharp",
+      "SpellList": "Blueprint:29f3c338532390546bc5347826a655c4:RangerSpellList",
+      "SpellLevel": 1,
+      "name": "$SpellListComponent$6f6fdfe4-7fc2-44e8-9f6c-823b4ccb79c4"
+    },
+    {
+      "$id": "4",
+      "$type": "Kingmaker.UnitLogic.Abilities.Components.AbilityEffectRunAction, Assembly-CSharp",
+      "Actions": {
+        "$id": "5",
+        "$type": "Kingmaker.ElementsSystem.ActionList, Assembly-CSharp",
+        "Actions": [
+          {
+            "$id": "6",
+            "$type": "Kingmaker.UnitLogic.Mechanics.Actions.ContextActionsOnPet, Assembly-CSharp",
+            "Actions": {
+              "$id": "7",
+              "$type": "Kingmaker.ElementsSystem.ActionList, Assembly-CSharp",
+              "Actions": [
+                {
+                  "$id": "8",
+                  "$type": "Kingmaker.UnitLogic.Mechanics.Actions.ContextActionApplyBuff, Assembly-CSharp",
+                  "Buff": "Blueprint:f1a6799b05a40144d9acdbdca1d7c228:AcidMawBuff",
+                  "DurationValue": {
+                    "$id": "9",
+                    "$type": "Kingmaker.UnitLogic.Mechanics.ContextDurationValue, Assembly-CSharp",
+                    "m_IsExtendable": true,
+                    "Rate": "Minutes",
+                    "DiceCountValue": {
+                      "$id": "10",
+                      "$type": "Kingmaker.UnitLogic.Mechanics.ContextValue, Assembly-CSharp"
+                    },
+                    "BonusValue": {
+                      "$id": "11",
+                      "$type": "Kingmaker.UnitLogic.Mechanics.ContextValue, Assembly-CSharp",
+                      "ValueType": "Rank"
+                    }
+                  },
+                  "IsFromSpell": true,
+                  "name": "$ContextActionApplyBuff$8ec6b669-6652-4206-846d-5564495f3193"
+                }
+              ]
+            },
+            "name": "$ContextActionsOnPet$92729817-fa92-4924-9a4f-3081d9048616"
+          }
+        ]
+      },
+      "name": "$AbilityEffectRunAction$f48dc3c1-61d8-417a-9f40-ed62f2766638"
+    },
+    {
+      "$id": "12",
+      "$type": "Kingmaker.Blueprints.Classes.Spells.SpellListComponent, Assembly-CSharp",
+      "SpellList": "Blueprint:bad8638d40639d04fa2f80a1cac67d6b:DruidSpellList",
+      "SpellLevel": 1,
+      "name": "$SpellListComponent$b6117313-7b5d-4b0f-bafc-28b6001bacbe"
+    },
+    {
+      "$id": "13",
+      "$type": "Kingmaker.Blueprints.Classes.Spells.SpellDescriptorComponent, Assembly-CSharp",
+      "Descriptor": "Acid",
+      "name": "$SpellDescriptorComponent$f010b9e9-1970-4a3e-8751-6241cc25acab"
+    }
+  ],
+  "m_AssetGuid": "75de4ded3e731dc4f84d978fe947dc67",
+  "name": "AcidMaw"
+}

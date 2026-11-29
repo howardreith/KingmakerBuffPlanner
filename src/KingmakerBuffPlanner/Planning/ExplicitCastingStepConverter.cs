@@ -183,11 +183,12 @@ namespace KingmakerBuffPlanner.Planning
                 switch (casting.TargetMode)
                 {
                     case CastingTargetMode.DirectTarget:
-                        if (string.IsNullOrEmpty(casting.DirectTargetUnitId))
+                        if (string.IsNullOrEmpty(casting.DirectTargetUnitId) ||
+                            string.IsNullOrEmpty(casting.NativeDirectTargetUnitId))
                             return ExplicitStepConversion.Refuse("direct-target-missing:" + castingId);
                         anchor = null;
-                        targets = new[] { casting.DirectTargetUnitId };
-                        recipients = targets;
+                        targets = new[] { casting.NativeDirectTargetUnitId };
+                        recipients = new[] { casting.DirectTargetUnitId };
                         mass = false;
                         break;
                     case CastingTargetMode.CasterCenteredOrigin:

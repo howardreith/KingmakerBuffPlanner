@@ -410,7 +410,8 @@ namespace KingmakerBuffPlanner.Planning
                 string[] recipients = ExpectedRecipients(request.Source.Effects, selection.Option,
                     selection.Anchor, new[] { targetId });
                 context.Steps.Add(new CastStep(request.Source.SourceId, request.AssignmentId,
-                    selection.Option.Provider.Key, selection.Anchor, new[] { targetId },
+                    selection.Option.Provider.Key, selection.Anchor,
+                    new[] { selection.Option.NativeTargetForDirectBeneficiary(targetId) },
                     recipients, selection.Reservation, selection.MaterialReservation,
                     selection.Option.BindCasterLevel(request.Source.Effects), false,
                     selection.Option.ExecutionStrategy, selection.Option.ExecutionStrategyReason,
@@ -552,6 +553,7 @@ namespace KingmakerBuffPlanner.Planning
                 !context.Policy.BannedProviderKeys.Contains(option.Provider.Key.Canonical) &&
                 HasMaterial(option.Provider, context.Materials) &&
                 option.LegalAnchorIds.Count != 0 &&
+                (!option.RequiresOwnerPetCast || request.Source.Grouping == CastGroupingKind.PerTarget) &&
                 required.Any(id => option.ReachableTargetIds.Contains(id)) &&
                 IsUnderCap(option.Provider.Key.Canonical, context.Policy, context.CastsByProvider));
             // Recovery (R11-F2): each permitted candidate's best feasible

@@ -86,13 +86,9 @@ namespace KingmakerBuffPlanner.GameAdapters
             UnitEntityData master = units.FirstOrDefault(u => u.Descriptor != null &&
                 u.Descriptor.Pet != null && u.Descriptor.Pet.UniqueId == unit.UniqueId);
             bool isPet = unit.Descriptor != null && unit.Descriptor.IsPet;
-            bool alive = unit.Descriptor != null && unit.Descriptor.State != null && !unit.Descriptor.State.IsDead;
-            bool conscious = unit.Descriptor != null && unit.Descriptor.State != null && unit.Descriptor.State.IsConscious;
-            bool targetable = unit.Descriptor != null && unit.Descriptor.State != null &&
-                unit.Descriptor.State.IsUntargetable.Count == 0;
             return new UnitSnapshot(unit.UniqueId, unit.CharacterName, isPet,
                 master == null ? string.Empty : master.UniqueId,
-                new TargetValidationSnapshot(alive, conscious, unit.IsPlayerFaction, targetable));
+                KingmakerOwnerPetCast.ReadEligibility(unit));
         }
 
         private void ScanSpellbooks(

@@ -492,6 +492,7 @@ namespace KingmakerBuffPlanner.Tests
                 RunMissingBeneficialBuffsTests(root);
                 RunMissingBeneficialBuffsAuditTests();
                 RunGreaterMagicFangTests();
+                RunAcidMawTests();
             }
             finally
             {

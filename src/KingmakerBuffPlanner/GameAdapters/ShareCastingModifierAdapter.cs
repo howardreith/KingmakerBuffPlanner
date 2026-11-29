@@ -99,6 +99,8 @@ namespace KingmakerBuffPlanner.GameAdapters
         {
             if (option == null || option.Provider == null)
                 return CastingModifierResult.Unavailable("share-source-unresolved");
+            if (option.RequiresOwnerPetCast)
+                return CastingModifierResult.Unavailable("owner-pet-route-cannot-be-shared");
             // The casting's authored caster is the intent; the resolved
             // provider's caster is the fallback for a prospective draft.
             string caster = casting != null && !string.IsNullOrWhiteSpace(casting.CasterUnitId)

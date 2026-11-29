@@ -69,7 +69,8 @@ namespace KingmakerBuffPlanner.Planning
             IReadOnlyList<string> preCoveredUnitIds = null,
             CastExecutionStrategy? executionStrategy = null,
             string executionStrategyReason = null,
-            string requiredItemSelector = null)
+            string requiredItemSelector = null,
+            string nativeDirectTargetUnitId = null)
         {
             RequiredItemSelector = requiredItemSelector ?? string.Empty;
             ExecutionStrategy = executionStrategy;
@@ -83,6 +84,7 @@ namespace KingmakerBuffPlanner.Planning
             Provider = provider;
             TargetMode = targetMode;
             DirectTargetUnitId = directTargetUnitId;
+            NativeDirectTargetUnitId = nativeDirectTargetUnitId;
             Origin = origin;
             RequiredCoverageUnitIds = requiredCoverageUnitIds;
             PredictedBeneficiaryUnitIds = predictedBeneficiaryUnitIds;
@@ -162,7 +164,7 @@ namespace KingmakerBuffPlanner.Planning
                 OmittedEnhancementIds, ExistingEffectPolicy, IgnoredPresenceMarkers,
                 readiness, readinessReasons, CapableCasterUnitIds, Provenance, cost,
                 existingEffectNotes ?? ExistingEffectNotes, costShape ?? CostShape, PreCoveredUnitIds,
-                ExecutionStrategy, ExecutionStrategyReason, RequiredItemSelector);
+                ExecutionStrategy, ExecutionStrategyReason, RequiredItemSelector, NativeDirectTargetUnitId);
         }
 
         // Review R5-F5: the same casting with narrowed predicted beneficiaries
@@ -178,7 +180,7 @@ namespace KingmakerBuffPlanner.Planning
                 OmittedEnhancementIds, ExistingEffectPolicy, IgnoredPresenceMarkers,
                 Readiness, ReadinessReasons, CapableCasterUnitIds, Provenance, Cost,
                 ExistingEffectNotes, CostShape, PreCoveredUnitIds,
-                ExecutionStrategy, ExecutionStrategyReason, RequiredItemSelector);
+                ExecutionStrategy, ExecutionStrategyReason, RequiredItemSelector, NativeDirectTargetUnitId);
         }
 
         public string CastingId { get; private set; }
@@ -190,6 +192,7 @@ namespace KingmakerBuffPlanner.Planning
         public ProviderKey Provider { get; private set; }
         public CastingTargetMode TargetMode { get; private set; }
         public string DirectTargetUnitId { get; private set; }
+        public string NativeDirectTargetUnitId { get; private set; }
         public CastingOrigin Origin { get; private set; }
         public IReadOnlyList<string> RequiredCoverageUnitIds { get; private set; }
         public IReadOnlyList<string> PredictedBeneficiaryUnitIds { get; private set; }
@@ -908,7 +911,9 @@ namespace KingmakerBuffPlanner.Planning
                 reasons.Distinct(StringComparer.Ordinal)
                     .OrderBy(value => value, StringComparer.Ordinal).ToList(),
                 capableCasters, casting.Provenance, null, existingNotes, null, preCovered,
-                strategy, strategyReason, requiredItemSelector);
+                strategy, strategyReason, requiredItemSelector,
+                option == null || casting.TargetMode != CastingTargetMode.DirectTarget ? null :
+                    option.NativeTargetForDirectBeneficiary(casting.DirectTargetUnitId));
         }
 
         // Applies the casting's enabled targeting modifiers in authored

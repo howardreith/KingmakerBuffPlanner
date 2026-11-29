@@ -72,6 +72,7 @@ namespace KingmakerBuffPlanner.GameAdapters
                 // Review R1-F8: the decisions are game-free; this builder only
                 // supplies the native target verdict and live distances.
                 AbilityData verdictAbility = targetingAbility;
+                bool ownerPetPayload = KingmakerOwnerPetCast.MatchesPayload(blueprint, expression);
                 IReadOnlyDictionary<string, bool> facts = ReadCasterFacts(expression, caster,
                     provider.EffectiveCasterLevel);
                 ProviderTargetingDecision decision = ProviderTargetingPlanner.Decide(
@@ -80,7 +81,8 @@ namespace KingmakerBuffPlanner.GameAdapters
                     unitId =>
                     {
                         UnitEntityData target;
-                        return liveUnits.TryGetValue(unitId, out target) &&
+                        return (!ownerPetPayload || KingmakerOwnerPetCast.HasOwnerAnchor(verdictAbility)) &&
+                            liveUnits.TryGetValue(unitId, out target) &&
                             KingmakerAnimatedCastAdapter.CanTarget(verdictAbility, new TargetWrapper(target));
                     },
                     // Review R9 (R8-F6): a failed live read is unavailable for
@@ -106,7 +108,8 @@ namespace KingmakerBuffPlanner.GameAdapters
                     },
                     // Review R4-F3: a relation to the caster or a unit fact
                     // that is not a buff cannot be changed by a casting.
-                    NativeRecipientFactRead.IsFixed);
+                    NativeRecipientFactRead.IsFixed, ownerPetPayload,
+                    unitId => KingmakerOwnerPetCast.OwnsEligiblePet(caster, unitId));
                 bool party = decision.Party;
                 bool areaRecipients = decision.AreaRecipients;
                 bool unsafeArea = decision.UnsafeArea;
@@ -163,7 +166,7 @@ namespace KingmakerBuffPlanner.GameAdapters
                             ? string.Empty : ";delivery-resolution=" +
                                 stickyResolutionReason));
                 }
-                if (party || areaRecipients || unsafeArea || infusedPersonal)
+                if (party || areaRecipients || unsafeArea || infusedPersonal || ownerPetPayload)
                     _diagnostics.Add("base=" +
                         provider.Key.Ability.BaseAbilityGuid + ";variant=" +
                         provider.Key.Ability.VariantGuid + ";source=" +

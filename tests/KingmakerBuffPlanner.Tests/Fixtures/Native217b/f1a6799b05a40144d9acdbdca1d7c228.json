@@ -1,0 +1,112 @@
+{
+  "$type": "Kingmaker.UnitLogic.Buffs.Blueprints.BlueprintBuff, Assembly-CSharp",
+  "FxOnStart": "Resource:b2b0f28a5be7ee349b819925143d1e70:AcidMaw00",
+  "FxOnRemove": "Resource::NULL",
+  "ResourceAssetIds": [
+    "b2b0f28a5be7ee349b819925143d1e70"
+  ],
+  "m_DisplayName": "LocalizedString::",
+  "m_Description": "LocalizedString::",
+  "m_Icon": {
+    "$type": "UnityEngine.Sprite, UnityEngine.CoreModule",
+    "name": "AcidMaw"
+  },
+  "Components": [
+    {
+      "$id": "1",
+      "$type": "Kingmaker.UnitLogic.Mechanics.Components.AddInitiatorAttackWithWeaponTrigger, Assembly-CSharp",
+      "OnlyHit": true,
+      "CheckWeaponCategory": true,
+      "Category": "Bite",
+      "Action": {
+        "$id": "2",
+        "$type": "Kingmaker.ElementsSystem.ActionList, Assembly-CSharp",
+        "Actions": [
+          {
+            "$id": "3",
+            "$type": "Kingmaker.UnitLogic.Mechanics.Actions.ContextActionApplyBuff, Assembly-CSharp",
+            "Buff": "Blueprint:0e49c9cb5370ffd4082ff0ca8fbea642:AcidMawDamageBuff",
+            "DurationValue": {
+              "$id": "4",
+              "$type": "Kingmaker.UnitLogic.Mechanics.ContextDurationValue, Assembly-CSharp",
+              "m_IsExtendable": true,
+              "DiceCountValue": {
+                "$id": "5",
+                "$type": "Kingmaker.UnitLogic.Mechanics.ContextValue, Assembly-CSharp"
+              },
+              "BonusValue": {
+                "$id": "6",
+                "$type": "Kingmaker.UnitLogic.Mechanics.ContextValue, Assembly-CSharp",
+                "ValueType": "Rank",
+                "ValueRank": "DamageDice"
+              }
+            },
+            "name": "$ContextActionApplyBuff$25e7f80e-6ab7-42c7-9e28-e8fac27f639a"
+          },
+          {
+            "$id": "7",
+            "$type": "Kingmaker.UnitLogic.Mechanics.Actions.ContextActionDealDamage, Assembly-CSharp",
+            "DamageType": {
+              "$id": "8",
+              "$type": "Kingmaker.RuleSystem.Rules.Damage.DamageTypeDescription, Assembly-CSharp",
+              "Type": "Energy",
+              "Common": {
+                "$id": "9",
+                "$type": "Kingmaker.RuleSystem.Rules.Damage.DamageTypeDescription+CommomData, Assembly-CSharp"
+              },
+              "Physical": {
+                "$id": "10",
+                "$type": "Kingmaker.RuleSystem.Rules.Damage.DamageTypeDescription+PhysicalData, Assembly-CSharp",
+                "Form": "Slashing"
+              },
+              "Energy": "Acid"
+            },
+            "Duration": {
+              "$id": "11",
+              "$type": "Kingmaker.UnitLogic.Mechanics.ContextDurationValue, Assembly-CSharp",
+              "m_IsExtendable": true,
+              "DiceCountValue": {
+                "$id": "12",
+                "$type": "Kingmaker.UnitLogic.Mechanics.ContextValue, Assembly-CSharp"
+              },
+              "BonusValue": {
+                "$id": "13",
+                "$type": "Kingmaker.UnitLogic.Mechanics.ContextValue, Assembly-CSharp"
+              }
+            },
+            "Value": {
+              "$id": "14",
+              "$type": "Kingmaker.UnitLogic.Mechanics.ContextDiceValue, Assembly-CSharp",
+              "DiceType": "D4",
+              "DiceCountValue": {
+                "$id": "15",
+                "$type": "Kingmaker.UnitLogic.Mechanics.ContextValue, Assembly-CSharp",
+                "Value": 1
+              },
+              "BonusValue": {
+                "$id": "16",
+                "$type": "Kingmaker.UnitLogic.Mechanics.ContextValue, Assembly-CSharp"
+              }
+            },
+            "name": "$ContextActionDealDamage$9d010522-1d27-40ad-83aa-f5736b2e3a60"
+          }
+        ]
+      },
+      "name": "$AddInitiatorAttackWithWeaponTrigger$36d51385-48cd-4c9c-8bf7-50e001412f31"
+    },
+    {
+      "$id": "17",
+      "$type": "Kingmaker.UnitLogic.Mechanics.Components.ContextRankConfig, Assembly-CSharp",
+      "m_Type": "DamageDice",
+      "m_FeatureList": [],
+      "m_Progression": "StartPlusDivStep",
+      "m_CustomProgression": [],
+      "m_StepLevel": 4,
+      "m_Max": 20,
+      "m_Class": [],
+      "name": "$ContextRankConfig$17ab6f88-2c74-4f83-8da5-c39aaedf7205"
+    }
+  ],
+  "m_AssetGuid": "f1a6799b05a40144d9acdbdca1d7c228",
+  "name": "AcidMawBuff"
+}

@@ -34,6 +34,8 @@ namespace KingmakerBuffPlanner.GameAdapters
         // Review R10-F1: the native selector admits only allies of the caster.
         internal bool RequiresAlly;
         internal bool InfusedPersonal;
+        internal bool RequiresOwnerPetCast;
+        internal string OwnerCastPetUnitId;
         internal string TargetClass;
     }
 
@@ -60,7 +62,9 @@ namespace KingmakerBuffPlanner.GameAdapters
             Func<string, string, float?> distance,
             IReadOnlyDictionary<string, bool> casterFacts = null,
             Func<string, string, bool?> unitHasFact = null,
-            Func<string, bool> isFixedFact = null)
+            Func<string, bool> isFixedFact = null,
+            bool ownerPetPayload = false,
+            Func<string, bool> ownsEligiblePet = null)
         {
             if (provider == null) throw new ArgumentNullException("provider");
             Func<string, bool> legal = canTarget ?? (id => false);
@@ -87,7 +91,8 @@ namespace KingmakerBuffPlanner.GameAdapters
                 AreaRecipients = EffectExpressionTargetAnalysis.Contains(expression, EffectTarget.AlliedAreaRecipients),
                 UnsafeArea = EffectExpressionTargetAnalysis.Contains(expression, EffectTarget.EnemyAreaRecipients) ||
                     EffectExpressionTargetAnalysis.Contains(expression, EffectTarget.AmbiguousAreaRecipients),
-                InfusedPersonal = infusedPersonal
+                InfusedPersonal = infusedPersonal,
+                RequiresOwnerPetCast = ownerPetPayload
             };
             // Greater Magic Fang repair (review): a caster-level tier
             // selection this provider's caster facts leave unresolved (its
@@ -113,6 +118,21 @@ namespace KingmakerBuffPlanner.GameAdapters
                 reachable = units.Where(u => u.UnitId == casterId && casterReadable && legal(u.UnitId));
                 anchors = reachable.Select(u => u.UnitId).ToArray();
             }
+            else if (ownerPetPayload)
+            {
+                UnitSnapshot[] pets = units.Where(unit => unit.IsPet && unit.MasterUnitId == casterId &&
+                    KingmakerOwnerPetCast.IsEligible(unit.TargetValidation)).ToArray();
+                bool valid = casterReadable && pets.Length == 1 &&
+                    units.Any(unit => unit.UnitId == casterId && KingmakerOwnerPetCast.IsEligible(unit.TargetValidation)) &&
+                    ownsEligiblePet != null && ownsEligiblePet(pets[0].UnitId) && legal(casterId);
+                reachable = valid ? pets : new UnitSnapshot[0];
+                anchors = valid ? new[] { casterId } : new string[0];
+                if (valid)
+                {
+                    decision.OwnerCastPetUnitId = pets[0].UnitId;
+                    decision.RecipientIdsByAnchor.Add(casterId, new[] { pets[0].UnitId });
+                }
+            }
             // Re-review: a party effect that also reaches pets is planned as
             // a party effect (every unit, pets included, from a legal
             // origin); only a pet-only effect is limited to the pet.
@@ -127,7 +147,12 @@ namespace KingmakerBuffPlanner.GameAdapters
             }
             else if (EffectExpressionTargetAnalysis.Contains(expression, EffectTarget.Pet))
             {
-                reachable = units.Where(u => u.IsPet && u.MasterUnitId == casterId);
+                // An unverified Pet payload cannot establish a redirected
+                // cast. Keep a mixed graph's direct path only when native
+                // targeting still permits that pet.
+                reachable = EffectExpressionTargetAnalysis.ContainsOnly(expression, EffectTarget.Pet)
+                    ? new UnitSnapshot[0]
+                    : units.Where(u => u.IsPet && u.MasterUnitId == casterId && casterReadable && legal(u.UnitId));
                 anchors = reachable.Select(u => u.UnitId).ToArray();
             }
             // Review R11-F5: a non-finite or non-positive radius is no usable
@@ -284,7 +309,7 @@ namespace KingmakerBuffPlanner.GameAdapters
             decision.TargetClass = decision.Party ? "Party" : decision.AreaRecipients
                 ? "AlliedAreaRecipients" : decision.UnsafeArea
                     ? "UnsafeArea" : infusedPersonal
-                        ? "NativeAlchemistInfusion" : personal ? "Caster" : "Direct";
+                        ? "NativeAlchemistInfusion" : personal ? "Caster" : ownerPetPayload ? "OwnerToPet" : "Direct";
             return decision;
         }
 
@@ -321,7 +346,8 @@ namespace KingmakerBuffPlanner.GameAdapters
                     pair => (IReadOnlyDictionary<string, bool>)pair.Value, StringComparer.Ordinal),
                 decision.RecipientFactReads.ToDictionary(pair => pair.Key,
                     pair => (IReadOnlyDictionary<string, bool>)pair.Value, StringComparer.Ordinal),
-                decision.RequiresAlly, decision.UncertainIdsByAnchor);
+                decision.RequiresAlly, decision.UncertainIdsByAnchor, decision.OwnerCastPetUnitId,
+                decision.RequiresOwnerPetCast);
         }
 
         private static string[] LegalAnchorIds(IEnumerable<UnitSnapshot> units, Func<string, bool> canTarget)

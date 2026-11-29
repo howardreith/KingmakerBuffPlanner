@@ -213,7 +213,8 @@ namespace KingmakerBuffPlanner.Domain.Planning
                 // Missing-beneficial-buffs review R11 (R10-F1): the native
                 // Ally-selector restriction survives a strategy change (and,
                 // recovery R9-F5, so does every unmeasured reach).
-                option.RequiresAllyRelation, option.UncertainCopy());
+                option.RequiresAllyRelation, option.UncertainCopy(), option.OwnerCastPetUnitId,
+                option.RequiresOwnerPetCast);
         }
     }
 }

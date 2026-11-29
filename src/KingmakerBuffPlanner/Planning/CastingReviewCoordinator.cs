@@ -89,7 +89,11 @@ namespace KingmakerBuffPlanner.Planning
                             (value.ExactSourceRef ?? string.Empty)))).Append('|')
                     .Append(casting.ExistingEffectPolicy).Append('|')
                     .Append(string.Join(",", casting.CostShape)).Append('|')
-                    .Append(ReadinessClass(casting.Readiness)).Append(';');
+                    .Append(ReadinessClass(casting.Readiness));
+                if (casting.NativeDirectTargetUnitId != null &&
+                    casting.NativeDirectTargetUnitId != casting.DirectTargetUnitId)
+                    builder.Append("|native-target:").Append(casting.NativeDirectTargetUnitId);
+                builder.Append(';');
             }
             return new CastingPlanSignature(builder.ToString());
         }

@@ -86,6 +86,8 @@ namespace KingmakerBuffPlanner.GameAdapters
         internal static CastRuntimeValidation ValidateResolvedSource(CastStep step,
             ResolvedCast resolved, bool validateTarget)
         {
+            string routeRefusal = ValidateOwnerPetTarget(step, resolved);
+            if (routeRefusal != null) return CastRuntimeValidation.Fail(routeRefusal);
             string countRefusal = AvailableCountJudgement.BeforeSubmission(step.Reservation,
                 SafeAvailableCount(resolved.Ability));
             if (countRefusal != null) return CastRuntimeValidation.Fail(countRefusal);
@@ -104,6 +106,13 @@ namespace KingmakerBuffPlanner.GameAdapters
                     resolved.Target))
                 return CastRuntimeValidation.Fail("target-invalid");
             return CastRuntimeValidation.Pass();
+        }
+
+        internal static string ValidateOwnerPetTarget(CastStep step, ResolvedCast resolved)
+        {
+            return KingmakerOwnerPetCast.Validate(step, resolved.Ability.Blueprint,
+                () => KingmakerOwnerPetCast.HasOwnerAnchor(resolved.Ability) && CanTarget(resolved.Ability, resolved.Target),
+                petId => KingmakerOwnerPetCast.OwnsEligiblePet(resolved.Caster, petId));
         }
 
         public CastEnhancementPreparation PrepareEnhancements(CastStep step)
@@ -142,6 +151,8 @@ namespace KingmakerBuffPlanner.GameAdapters
             UnitCommand previousCommand = resolved.Caster.Commands.PreviousCommand;
             IList<KeyValuePair<string, bool>> preparedBefore =
                 ReadPreparedAvailability(resolved.Caster, step.Provider);
+            string routeRefusal = ValidateOwnerPetTarget(step, resolved);
+            if (routeRefusal != null) throw new InvalidOperationException(routeRefusal);
             resolved.Caster.Commands.AddToQueue(command);
             return new KingmakerAnimatedOperation(command, step,
                 resolved.Caster, resolved.Target, resolved.Ability,

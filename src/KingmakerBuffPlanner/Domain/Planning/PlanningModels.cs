@@ -283,7 +283,9 @@ namespace KingmakerBuffPlanner.Domain.Planning
             IDictionary<string, IReadOnlyDictionary<string, bool>> fixedRecipientFacts = null,
             IDictionary<string, IReadOnlyDictionary<string, bool>> recipientFactReads = null,
             bool requiresAllyRelation = false,
-            IDictionary<string, IEnumerable<string>> uncertainIdsByAnchor = null)
+            IDictionary<string, IEnumerable<string>> uncertainIdsByAnchor = null,
+            string ownerCastPetUnitId = null,
+            bool requiresOwnerPetCast = false)
         {
             Provider = provider ?? throw new ArgumentNullException("provider");
             RequiresAllyRelation = requiresAllyRelation;
@@ -312,6 +314,16 @@ namespace KingmakerBuffPlanner.Domain.Planning
             if (expectedDurationRounds < 0) throw new ArgumentOutOfRangeException("expectedDurationRounds");
             ReachableTargetIds = Sorted(reachableTargetIds);
             LegalAnchorIds = Sorted(legalAnchorIds);
+            if (ownerCastPetUnitId != null &&
+                (ownerCastPetUnitId == Provider.Key.CasterUnitId ||
+                 !ReachableTargetIds.SequenceEqual(new[] { ownerCastPetUnitId }) ||
+                 !LegalAnchorIds.SequenceEqual(new[] { Provider.Key.CasterUnitId })))
+                throw new ArgumentException("An owner cast must reach only its own pet.", "ownerCastPetUnitId");
+            OwnerCastPetUnitId = ownerCastPetUnitId;
+            RequiresOwnerPetCast = requiresOwnerPetCast || ownerCastPetUnitId != null;
+            if (RequiresOwnerPetCast && ownerCastPetUnitId == null &&
+                (ReachableTargetIds.Count != 0 || LegalAnchorIds.Count != 0))
+                throw new ArgumentException("An unavailable owner cast cannot offer targets.", "requiresOwnerPetCast");
             var reachable = new HashSet<string>(ReachableTargetIds, StringComparer.Ordinal);
             var coverage = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
             foreach (KeyValuePair<string, IEnumerable<string>> pair in recipientIdsByAnchor ??
@@ -344,6 +356,16 @@ namespace KingmakerBuffPlanner.Domain.Planning
         public ProviderSnapshot Provider { get; private set; }
         public IReadOnlyList<string> ReachableTargetIds { get; private set; }
         public IReadOnlyList<string> LegalAnchorIds { get; private set; }
+        // A direct assignment to this pet targets the provider's caster.
+        public string OwnerCastPetUnitId { get; private set; }
+        // The native payload still requires the owner when no pet is available.
+        public bool RequiresOwnerPetCast { get; private set; }
+
+        public string NativeTargetForDirectBeneficiary(string beneficiaryUnitId)
+        {
+            return OwnerCastPetUnitId != null && OwnerCastPetUnitId == beneficiaryUnitId
+                ? Provider.Key.CasterUnitId : beneficiaryUnitId;
+        }
         public IReadOnlyDictionary<string, IReadOnlyList<string>> RecipientIdsByAnchor
         {
             get; private set;
@@ -471,6 +493,9 @@ namespace KingmakerBuffPlanner.Domain.Planning
             IDictionary<string, IEnumerable<string>> recipientIdsByAnchor,
             IDictionary<string, IReadOnlyDictionary<string, bool>> recipientFactReads = null)
         {
+            // Forecasts can recompute burst coverage. The verified native
+            // owner-to-pet relationship is independent of that coverage.
+            if (RequiresOwnerPetCast) return this;
             IEnumerable<string> reachable = ReachableTargetIds.Concat((recipientIdsByAnchor ??
                     new Dictionary<string, IEnumerable<string>>()).Values.SelectMany(value => value ?? new string[0]));
             return new ProviderPlanningOption(Provider, reachable, LegalAnchorIds, EffectiveCasterLevel,

@@ -33,6 +33,8 @@ namespace KingmakerBuffPlanner.GameAdapters
             CastEnhancementSnapshot[] selected = context.SelectedEnhancements
                 .Where(value => value.AffectsTargeting).ToArray();
             if (selected.Length == 0) return option;
+            if (option.RequiresOwnerPetCast)
+                return Reject(option, "owner-pet-route-cannot-be-shared");
             if (selected.Length != 1 || selected[0].SourceBlueprintGuid !=
                     BrownFurShareTransmutationProfile.ActivatableGuid)
                 return Reject(option, "unsupported-targeting-enhancement-set");
