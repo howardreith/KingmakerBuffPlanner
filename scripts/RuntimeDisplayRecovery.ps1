@@ -226,7 +226,7 @@ function Invoke-KbpDisplayRecovery([string]$RunId, [string]$StateRoot, [string]$
     }
     if ($ModsOnly) { return $s }
     # Keep the original byte-exact snapshot even after the active copy is confirmed.
-    $verified = Confirm-KbpPhysicalDisplaySnapshotFile -Path $displayPath -CurrentSnapshot (Get-KbpSessionDisplaySnapshot) -Reverify
+    $verified = Confirm-KbpPhysicalDisplaySnapshotFile -ExpectedSha256 $(if ($null -ne $AdmittedReceipts -and $AdmittedReceipts['display-physical.json']) { [string]$AdmittedReceipts['display-physical.json'] } else { '' }) -Path $displayPath -CurrentSnapshot (Get-KbpSessionDisplaySnapshot) -Reverify
     Assert-KbpDisplayRecoveryOwner $s
     # The candidate was renamed out of staging: only the run's own mark
     # remains in the folder it created (one recoverable, journaled step).

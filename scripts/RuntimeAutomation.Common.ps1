@@ -527,7 +527,7 @@ function Wait-KbpNewKingmakerProcess {
     param([int[]]$PreexistingIds, [int]$TimeoutSeconds)
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
     while ([DateTime]::UtcNow -lt $deadline) {
-        $candidates = @(Get-Process -Name $script:KbpGameProcessName -ErrorAction SilentlyContinue |
+        $candidates = @(Get-Process -Name $script:KbpGameProcessNames -ErrorAction SilentlyContinue |
             Where-Object { $PreexistingIds -notcontains $_.Id } | Sort-Object StartTime)
         if ($candidates.Count -eq 1) { return $candidates[0] }
         if ($candidates.Count -gt 1) { throw 'More than one new Kingmaker process appeared.' }

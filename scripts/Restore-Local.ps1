@@ -217,6 +217,7 @@ function Get-KbpLocalRecoveryAdmission {
             if ($null -ne $sidecarRun -and $sidecarRun -cne $RunId) { throw "The sidecar $sidecar does not belong to run $RunId; recovery admits nothing." }
         }
     }
+    foreach ($sidecar in @('display-registry.json', 'display-physical.json', 'protected-saves-before.json')) { Resolve-KbpReceiptUpdate (Join-Path $directory $sidecar) }
     $registryPath = Join-Path $directory 'display-registry.json'
     $registryPresent = Test-Path -LiteralPath $registryPath -PathType Leaf
     # A private test reservation restores only a test lab's own inert key (KBP_TEST_LAB_ROOT).
@@ -432,15 +433,28 @@ elseif (Test-Path -LiteralPath $physicalDisplayPath -PathType Leaf) {
 # unverifiable for the owner's review instead of being compared.
 $saveFailure = $null
 $evidenceDirectory = Join-Path $admission.EvidenceRoot $RunId
-# The comparison is made only against the baseline admitted (its exact bytes).
+# The save dispatch uses the admitted phase, local lock and token and the
+# admitted baseline bytes; unavailable or undecidable progress holds it.
+$assertAdmittedPhase = { if ([string](Read-KbpJson $statePath).status -cne [string]$admission.Status) { throw "Run $RunId's journal changed its phase after admission; a fresh recovery admits it." } }
+if ($pending) {
+    & $assertAdmittedPhase
+    $comparisonHold = Get-KbpComparisonHold (Read-KbpJson $statePath)
+    if ($null -ne $comparisonHold) { throw "The protected-save comparison of run $RunId is held: $comparisonHold; its baseline, lock and reservation are kept." }
+    Assert-KbpAdmittedReceipt $baselinePath $admission.BaselineSha256
+}
 if ($pending) {
     # Focused re-review: compared only while this run still holds its lock
     # (a lock removed by hand, or already released, means another operation
     # may have changed the saves since); otherwise it is recorded as
     # unverifiable for the owner's review instead.
     $state = Read-KbpJson $statePath
-    $unverifiableReason = if ([string]$state.status -ceq 'Restored') { 'lock-released-before-comparison' }
-        elseif (-not (Test-KbpRunLockHeld -State $state -RunId $RunId)) { 'lock-not-held' }
+    $admittedLockHeld = $true
+    try { Assert-KbpOwnedLock $admission.LockPath $RunId $admission.Token } catch { $admittedLockHeld = $false }
+    if ([string]$admission.Status -cne 'Restored' -and -not $admittedLockHeld -and (Test-Path -LiteralPath $admission.LockPath)) {
+        throw "Run $RunId's local lock is no longer the admitted one; the baseline, lock and reservation are kept for the owner."
+    }
+    $unverifiableReason = if ([string]$admission.Status -ceq 'Restored') { 'lock-released-before-comparison' }
+        elseif (-not $admittedLockHeld) { 'lock-not-held' }
         else { $null }
     if ($null -ne $unverifiableReason) {
         $unverifiable = Close-KbpUnverifiableProtectedSaveComparison -BaselinePath $baselinePath `
@@ -457,6 +471,7 @@ if ($pending) {
 }
 if ($pending) {
     $comparison = $null
+    Assert-KbpAdmittedReceipt $baselinePath $admission.BaselineSha256
     try {
         $comparison = Complete-KbpProtectedSaveComparison -BaselinePath $baselinePath -EvidenceDirectory $evidenceDirectory `
             -StateRoot $StateRoot
@@ -496,7 +511,8 @@ if ($pending) {
 # Re-review (harness): a restoration failure never hides a save violation.
 try {
     $restoreBorrow = @{}
-    if ([string](Read-KbpJson $statePath).status -cne 'Restored') { $restoreBorrow.BorrowedToken = $recoveryLease.Token }
+    & $assertAdmittedPhase
+    if ([string]$admission.Status -cne 'Restored') { $restoreBorrow.BorrowedToken = $recoveryLease.Token }
     $state = Restore-KbpRuntimeTransaction -RunId $RunId -StateRoot $StateRoot @restoreBorrow -Admitted $admission.Destinations
 }
 catch {

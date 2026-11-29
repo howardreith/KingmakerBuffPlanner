@@ -332,7 +332,26 @@ lab acquires and releases it the same way when installed alone.
 Offline private-mode probes: with a private test reservation the disposable
 game probes run under an isolated process name (`KBP_TEST_GAME_PROCESS_NAME`,
 `KbpGameProbe...`), so no other lab's process check can mistake them for the
-game; every production check looks for `Kingmaker`. The launcher's
+game; the probe name is only added - every guard, shared-target ones
+included, still queries the real `Kingmaker` process.
+
+Receipt updates are provisional until proven: a marker names the expected
+and written identities before the swap, and an interrupted update is
+completed only when the displaced bytes are the expected ones (otherwise
+both are kept and the receipt and run are held; settlement never consumes
+it). Baseline writers' digests are those of the bytes they serialized, and
+the launcher keeps them. One shared decision (`Get-KbpComparisonHold`)
+holds the protected-save comparison in the launcher and in recovery when a
+current journal's progress is unavailable, invalid or its launch
+undecidable; the save dispatch uses the admitted phase, local lock and
+token and the admitted baseline bytes. The launcher replays the registry
+only as the declared obligation, checks ownership at the launch dispatch
+and each value (the production `New-KbpValueRecorder`), and settles with
+its pinned evidence root; the fixture checks ownership inside each
+publication; a registry rollback checks it before each value. An
+interrupted takeover's backup is removed only as this run's record whose
+writer has exited; a fixture's fallback seals come only from the
+transaction's own archive manifest with matching archive provenance. The launcher's
 preflights, deployment and entry use the pinned installation, a borrowed
 deployment or entry reading it from the same record read that verifies the
 holder.

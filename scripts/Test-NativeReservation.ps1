@@ -761,7 +761,7 @@ try {
             registryCheck = $text.IndexOf("Invoke-KbpCleanupStep `$launchLatch 'after the game exit wait; before the game registry restoration'")
             workingCheck = $text.IndexOf("Test-KbpLaunchLease 'before the WORKING save rollback'")
             restore = $text.IndexOf('-SkipProtectedSaveComparison -ReservationToken $launchLease.token')
-            observe = $text.IndexOf('$finalKingmakerExited = @(Get-Process -Name $script:KbpGameProcessName')
+            observe = $text.IndexOf('$finalKingmakerExited = @(Get-Process -Name $script:KbpGameProcessNames')
             release = $text.IndexOf('Complete-KbpRunReservation -StateRoot $script:KbpRuntimeStateRoot -RunId $launchRunId')
             record = $text.IndexOf('$terminal = Write-KbpRunTerminalRecords') }
         $text = $text.Replace("`r`n", "`n")
@@ -2107,6 +2107,26 @@ try {
                 $script:substituted = Get-KbpSha256 $baselineFile }
             Assert-That ($outcome.What -ceq 'refused' -and $outcome.Text -like '*protected-saves-before.json changed after admission*' -and (Get-KbpSha256 $baselineFile) -ceq $script:substituted -and
                 (Get-Lease).runId -ceq 'r9') "a baseline marked clean after admission skipped the comparison: $($outcome.Text)"
+            # R11-F5: damaged progress with a pending baseline: the comparison is held and the baseline bytes stay.
+            $b = Read-KbpJson $baselineFile; $b.compared = $false; $b.PSObject.Properties.Remove('comparedAtUtc'); Write-KbpJsonAtomic $baselineFile $b
+            $pendingHash = Get-KbpSha256 $baselineFile
+            $j = Read-KbpJson $statePath; $savedProgress = $j.progress; $j.progress = 'broken'; Write-KbpJsonAtomic $statePath $j
+            $outcome = & $recover 'held-comparison'
+            Assert-That ($outcome.What -ceq 'refused' -and $outcome.Text -like '*comparison*is held*' -and (Get-KbpSha256 $baselineFile) -ceq $pendingHash -and
+                -not (Test-KbpTrue (Read-KbpJson $baselineFile).compared) -and (Get-Lease).runId -ceq 'r9') "a comparison ran on damaged progress: $($outcome.Text)"
+            $j = Read-KbpJson $statePath; $j.progress = $savedProgress; Write-KbpJsonAtomic $statePath $j
+            # R11-F1: a receipt update interrupted after its swap with different displaced bytes is held; a matching interruption is completed.
+            $updated = Join-Path $directory 'display-physical.json'
+            Save-KbpPhysicalDisplaySnapshotFile -Path $updated -Snapshot $odd -RunId 'r9' -ExpectedWindowSize '1280x720'
+            [IO.File]::WriteAllText($updated + '.displaced', 'other bytes')
+            Write-KbpJsonAtomic ($updated + '.update-pending') ([ordered]@{ expectedSha256 = ('0' * 64); writtenSha256 = (Get-KbpSha256 $updated) })
+            $outcome = & $recover 'interrupted-update'
+            Assert-That ($outcome.What -ceq 'refused' -and $outcome.Text -like '*interrupted with displaced bytes*' -and ([IO.File]::ReadAllText($updated + '.displaced')) -ceq 'other bytes' -and
+                (Test-Path -LiteralPath ($updated + '.update-pending')) -and (Get-Lease).runId -ceq 'r9') "an ambiguous interrupted update was consumed: $($outcome.Text)"
+            Write-KbpJsonAtomic ($updated + '.update-pending') ([ordered]@{ expectedSha256 = (Get-KbpSha256 ($updated + '.displaced')); writtenSha256 = (Get-KbpSha256 $updated) })
+            Resolve-KbpReceiptUpdate $updated
+            Assert-That (-not (Test-Path -LiteralPath ($updated + '.displaced')) -and -not (Test-Path -LiteralPath ($updated + '.update-pending'))) 'a matching interrupted update was not completed'
+            Remove-Item -LiteralPath $updated -Force
             # R9-F7: a relative journaled evidence root with a pending comparison: refused before either evidence directory changes.
             $b = Read-KbpJson $baselineFile; $b.compared = $false; $b.PSObject.Properties.Remove('comparedAtUtc'); Write-KbpJsonAtomic $baselineFile $b
             $evidenceBefore = Get-TreeText $labEvidence
@@ -2143,7 +2163,11 @@ try {
             $plannedLocale = [Text.Encoding]::ASCII.GetBytes("zhCN`0")
             Set-ItemProperty -LiteralPath $testKey -Name $loc -Value $plannedLocale
             Set-ItemProperty -LiteralPath $testKey -Name $fs -Value 0
-            & $setJournal $declared @{ registryWriteStartedAtUtc = $at; registryWrites = $planned; registryValueStates = [pscustomobject]@{} }
+            & $setJournal $declared @{}
+            $plannedValues = [ordered]@{}; foreach ($p in $planned.PSObject.Properties) { $plannedValues[$p.Name] = [string]$p.Value }
+            Set-KbpRunProgress $statePath 'registryWrite' -Values $plannedValues
+            $intent = (Read-KbpJson $statePath).progress
+            Assert-That ($null -ne $intent.PSObject.Properties['registryValueStates'] -and @($intent.registryValueStates.PSObject.Properties).Count -eq 0) 'the production intent did not persist the empty per-value state'
             $outcome = & $recover 'before-first-value'
             Assert-That ($outcome.What -ceq 'done' -and [Convert]::ToBase64String([byte[]](& $named $loc)) -ceq [Convert]::ToBase64String($plannedLocale) -and (& $named $fs) -eq 0) "an unattempted value was treated as the run's write: $($outcome.What) $($outcome.Text)"
             # R10-F6: the reservation lost between two attempted value writes: no later setting changes, the successor's record survives, the loss is recorded.
@@ -2152,16 +2176,28 @@ try {
             $valuesLatch = New-KbpLeaseLatch 'values' ([string]$valuesLease.token) $labState @()
             $heightValueName = 'Screenmanager Resolution Height_h2627697771'
             if ((Get-ItemProperty -LiteralPath $testKey).PSObject.Properties[$heightValueName]) { Remove-ItemProperty -LiteralPath $testKey -Name $heightValueName }
-            $valuesSaved = [IO.File]::ReadAllBytes((Get-LeasePath))
+            $valuesJournal = Join-Path $valuesDirectory 'transaction.json'
+            Write-KbpJsonAtomic $valuesJournal ([ordered]@{ runId = 'values'; progress = [ordered]@{ format = 'kbp-run-progress/1' } })
+            $valuesPlan = Get-KbpWindowedScreenWrites '1280x720'
+            Set-KbpRunProgress $valuesJournal 'registryWrite' -Values $valuesPlan
+            $widthValueName = 'Screenmanager Resolution Width_h182942802'
+            $localeBefore = [Convert]::ToBase64String([byte[]](& $named $loc))
+            # The production recorder with the launcher's ownership check (the latch); only the replacement is injected, at the attempted boundary.
+            $recorder = New-KbpValueRecorder $valuesJournal { param([string]$Name)
+                if ($Name -ceq $heightValueName) { Set-Lease 'KingmakerFlight' 4 'successor'; $script:successorHash = Get-LeaseHash }
+                if (-not (Test-KbpLeaseLatch $valuesLatch "before the game setting $Name")) { throw $valuesLatch.Lost } }
             $stopped = $null
-            try {
-                Set-KbpWindowedScreenValues -KeyPath $testKey -Size '1280x720' -OnValue { param([string]$Name, [string]$Phase)
-                    if ($Phase -ceq 'attempted') {
-                        if ($Name -ceq $heightValueName) { Set-Lease 'KingmakerFlight' 4 'successor'; $script:successorHash = Get-LeaseHash }
-                        if (-not (Test-KbpLeaseLatch $valuesLatch "before the game setting $Name")) { throw $valuesLatch.Lost } } }
-            } catch { $stopped = $_.Exception.Message }
-            Assert-That ($stopped -like '*does not hold*' -and $null -eq (Get-ItemProperty -LiteralPath $testKey).PSObject.Properties[$heightValueName] -and
+            try { Set-KbpWindowedScreenValues -KeyPath $testKey -Size '1280x720' -OnValue $recorder } catch { $stopped = $_.Exception.Message }
+            $states = (Read-KbpJson $valuesJournal).progress.registryValueStates
+            Assert-That ($stopped -like '*does not hold*' -and (& $named $widthValueName) -eq 1280 -and [string]$states.$widthValueName -ceq 'completed' -and
+                [string]$states.$heightValueName -ceq 'attempted' -and $null -eq (Get-ItemProperty -LiteralPath $testKey).PSObject.Properties[$heightValueName] -and
+                [Convert]::ToBase64String([byte[]](& $named $loc)) -ceq $localeBefore -and
                 (Get-LeaseHash) -ceq $script:successorHash -and (Test-Path -LiteralPath (Join-Path $valuesDirectory 'reservation-incident.json'))) "a value write went on after the loss: $stopped"
+            # R10-F1/R11-F5: the shared comparison decision (launcher and recovery) holds unavailable, damaged or undecidable progress.
+            $decide = { param($Progress) Get-KbpComparisonHold ([pscustomobject]@{ obligations = [pscustomobject]@{}; progress = $Progress }) }
+            Assert-That ((& $decide ([pscustomobject]@{ format = 'kbp-run-progress/1'; gameLaunchStartedAtUtc = $at })) -like '*no known outcome*' -and
+                (& $decide 'broken') -like '*missing or invalid*' -and (Get-KbpComparisonHold ([pscustomobject]@{ obligations = [pscustomobject]@{} })) -like '*missing or invalid*' -and
+                $null -eq (& $decide ([pscustomobject]@{ format = 'kbp-run-progress/1'; gameLaunchStartedAtUtc = $at; gameLaunchObservedAtUtc = $at }))) 'the comparison decision did not hold undecidable progress'
             Remove-Item -LiteralPath (Get-LeasePath) -Force
         }
         finally {
@@ -2217,6 +2253,22 @@ try {
         Assert-That ($outcome.What -ceq 'refused' -and $outcome.Text -like '*interrupted takeover left a record*' -and
             [Convert]::ToBase64String([IO.File]::ReadAllBytes($displaced)) -ceq $successorBytes -and
             (Test-Path -LiteralPath (Join-Path $lab2 'state\transactions\xfer2\reservation-incident.json')) -and $peer.What -ceq 'refused') "the retry discarded a displaced successor: $($outcome.Text) / $($peer.What)"
+        Remove-Item -LiteralPath $displaced -Force
+        # R9-F4: the same lab, run, root and token, but another live writer, displaced by an interrupted takeover: kept, recorded, recovery refused.
+        $public = Get-Lease
+        $liveWriter = [ordered]@{}; foreach ($p in $public.PSObject.Properties) { $liveWriter[$p.Name] = $p.Value }
+        $liveWriter.holderProcessId = $PID; $liveWriter.holderStartUtc = (Get-Process -Id $PID).StartTime.ToUniversalTime().ToString('o')
+        [IO.File]::WriteAllText($displaced, ($liveWriter | ConvertTo-Json))
+        $liveBytes = [Convert]::ToBase64String([IO.File]::ReadAllBytes($displaced))
+        $incidentsBefore = @(Get-ChildItem -LiteralPath (Join-Path $lab2 'state\transactions\xfer2') -Filter 'reservation-incident*.json').Count
+        $publicHash = Get-LeaseHash
+        [void](Start-ScriptChild $case 'retry3' $restoreLocal @{ RunId = 'xfer2'; StateRoot = (Join-Path $lab2 'state'); EvidenceRoot = (Join-Path $lab2 'evidence') })
+        $outcome = Wait-Signal $case 'retry3' @('done', 'refused')
+        [void](Start-Contender $case 'Enter' 'peer3' $peerLab 'peer3')
+        $peer = Wait-Signal $case 'peer3' @('active', 'refused')
+        Assert-That ($outcome.What -ceq 'refused' -and $outcome.Text -like '*interrupted takeover left a record*' -and [Convert]::ToBase64String([IO.File]::ReadAllBytes($displaced)) -ceq $liveBytes -and
+            (Get-LeaseHash) -ceq $publicHash -and @(Get-ChildItem -LiteralPath (Join-Path $lab2 'state\transactions\xfer2') -Filter 'reservation-incident*.json').Count -gt $incidentsBefore -and
+            $peer.What -ceq 'refused') "a displaced record of another live writer was removed: $($outcome.Text) / $($peer.What)"
         Remove-Item -LiteralPath $displaced -Force; Remove-Item -LiteralPath (Get-LeasePath) -Force
         # R8-F6: a retirer interrupted after verifying ownership and before the deletion disposition; a successor arrives after its handle closed.
         $entry = Start-Contender $case 'Enter' 'e2' $lab 'held'
@@ -2338,10 +2390,15 @@ try {
         $outcome = Wait-Signal $case 'sealed-recover' @('done', 'refused')
         Assert-That ($outcome.What -ceq 'refused' -and $outcome.Text -like '*sealed identity*' -and (Get-KbpSha256 $sealedBaseline) -ceq $changed -and (Get-Lease).runId -ceq 'sealed') "a Completed journal settled with a changed pair: $($outcome.Text)"
         # R9-F3: without journaled seals the transaction-bound manifest supplies them; without that either, the file and reservation are kept.
-        foreach ($missing in @('seal', 'seal-and-manifest')) {
+        $otherArchive = Join-Path $case 'archive-other'; New-Item -ItemType Directory -Path $otherArchive | Out-Null
+        $otherManifest = Read-KbpJson (Join-Path $case 'archive-sealed\fixture-manifest.json')
+        $otherManifest.baseline.sha256 = $changed
+        Write-KbpJsonAtomic (Join-Path $otherArchive 'fixture-manifest.json') $otherManifest
+        foreach ($missing in @('seal', 'seal-and-manifest', 'other-archive')) {
             $sealedJournal = Read-KbpJson $sealedJournalPath
             $sealedJournal.PSObject.Properties.Remove('sealedSha256')
             if ($missing -ceq 'seal-and-manifest') { $sealedJournal.PSObject.Properties.Remove('manifestPath') }
+            if ($missing -ceq 'other-archive') { $sealedJournal | Add-Member -NotePropertyName manifestPath -NotePropertyValue (Join-Path $otherArchive 'fixture-manifest.json') -Force }
             Write-KbpJsonAtomic $sealedJournalPath $sealedJournal
             Set-Lease 'KingmakerBuffPlanner' (Get-DeadProcessId) 'sealed' $sealedState ([string]$sealedJournal.reservationToken)
             [void](Start-ScriptChild $case "unsealed-$missing" $fixtureScript @{ RunId = 'sealed'; SaveRoot = $sealedSaves; StateRoot = $sealedState } @('Recover'))

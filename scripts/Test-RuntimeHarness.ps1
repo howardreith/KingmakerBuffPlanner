@@ -17,7 +17,7 @@ $env:KBP_TEST_RESERVATION_ROOT = Join-Path $root 'reservation'
 # mode only), so no other lab's guard sees them as Kingmaker.
 $priorProbeName = $env:KBP_TEST_GAME_PROCESS_NAME
 $env:KBP_TEST_GAME_PROCESS_NAME = 'KbpGameProbe'
-$script:KbpGameProcessName = 'KbpGameProbe'
+$script:KbpGameProcessNames = @('Kingmaker', 'KbpGameProbe')
 $stateRoot = Join-Path $root 'state'
 $stagingRoot = Join-Path $root 'staging'
 $backupRoot = Join-Path $root 'backups'
@@ -456,6 +456,9 @@ try {
         $guardSawProcess = $false
         try { Assert-KbpNotRunning } catch { $guardSawProcess = $true }
         if (-not $guardSawProcess) { throw 'Real process discovery failed to see the probe.' }
+        # R11-F3: every guard still queries the real game name next to the probe name.
+        $shared = & { . (Join-Path $PSScriptRoot 'RuntimeHarness.Common.ps1'); $script:KbpGameProcessNames }
+        if (@($shared) -cnotcontains 'Kingmaker' -or @($shared) -cnotcontains 'KbpGameProbe') { throw "The guards do not query the real game name next to the probe name: $($shared -join ',')" }
         # R10-F3: the disposable guard sees its probe, but a default Kingmaker query (any other lab's) cannot.
         if (@(Get-Process -Name Kingmaker -ErrorAction SilentlyContinue | Where-Object { $_.Id -eq $probe.Id }).Count -ne 0) {
             throw 'The disposable probe is visible to other labs as a Kingmaker process.'

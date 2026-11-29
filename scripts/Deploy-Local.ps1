@@ -35,6 +35,8 @@ $deployTargets = @($script:KbpRuntimeStagingRoot, $script:KbpRuntimeBackupRoot, 
 if (-not [string]::IsNullOrEmpty($ReservationToken)) {
     # A forwarded reservation is validated first: exactly this run, state root and writer process.
     $deployIncident = Join-Path $script:KbpRuntimeStateRoot ('transactions\' + $RunId)
+    # Before the journal exists, the run's evidence folder holds the incident.
+    if (-not (Test-Path -LiteralPath $deployIncident) -and (Test-Path -LiteralPath (Join-Path $script:KbpRuntimeEvidenceRoot $RunId))) { $deployIncident = Join-Path $script:KbpRuntimeEvidenceRoot $RunId }
     # The borrowed reservation's pinned installation is the one deployed, read
     # from the same record read that verifies the holder.
     $forwarded = Assert-KbpNativeReservation -RunId $RunId -Token $ReservationToken -StateRoot $script:KbpRuntimeStateRoot -Targets $deployTargets `

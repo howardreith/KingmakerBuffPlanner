@@ -365,6 +365,7 @@ function Publish-KbpStagedFixture {
     }
     Assert-KbpOwnedLock $lockPath $RunId ([string]$transaction.token)
     Assert-KbpJournaledSaveRoot $transaction
+    Assert-KbpFixtureLease "bootstrap; publishing $(Split-Path -Leaf $DestinationPath)"
     [IO.File]::Move($StagedPath, $DestinationPath)
     if (-not (Test-Path -LiteralPath $DestinationPath -PathType Leaf)) {
         throw "Publication verification failed: $DestinationPath"
@@ -467,7 +468,9 @@ function Get-KbpSealedSha256($Transaction, [string]$Role) {
     # An older journal: the seal of the manifest it names, only when that
     # manifest is bound to this transaction (run, campaign, file names).
     $manifestFile = [string](Get-KbpRecordField $Transaction 'manifestPath')
-    if ([string]::IsNullOrWhiteSpace($manifestFile) -or -not (Test-Path -LiteralPath $manifestFile -PathType Leaf)) { return $null }
+    $archive = [string](Get-KbpRecordField $Transaction 'archiveRoot')
+    if ([string]::IsNullOrWhiteSpace($manifestFile) -or [string]::IsNullOrWhiteSpace($archive) -or -not (Test-Path -LiteralPath $manifestFile -PathType Leaf) -or
+        [IO.Path]::GetFullPath($manifestFile) -ine [IO.Path]::GetFullPath((Join-Path $archive 'fixture-manifest.json'))) { return $null }
     $bound = $null
     try { $bound = Read-KbpJson $manifestFile } catch { return $null }
     $part = Get-KbpRecordField $bound $Role.ToLowerInvariant()
@@ -476,6 +479,9 @@ function Get-KbpSealedSha256($Transaction, [string]$Role) {
         [string](Get-KbpRecordField $bound 'gameId') -cne [string](Get-KbpRecordField $Transaction 'gameId') -or
         $null -eq $part -or [string](Get-KbpRecordField $part 'fileName') -cne $expectedName -or
         [string](Get-KbpRecordField $part 'sha256') -cnotmatch '^[0-9a-f]{64}$') { return $null }
+    # The archived baseline copy is the manifest's provenance: it must still match.
+    $archivedBaseline = Join-Path $archive ([string](Get-KbpRecordField $Transaction 'baselineName'))
+    if (-not (Test-Path -LiteralPath $archivedBaseline -PathType Leaf) -or (Get-KbpSha256 $archivedBaseline) -cne [string](Get-KbpRecordField $bound 'baselineBackupSha256')) { return $null }
     return [string](Get-KbpRecordField $part 'sha256')
 }
 # A finished (Completed) bootstrap settles only with both published files in
