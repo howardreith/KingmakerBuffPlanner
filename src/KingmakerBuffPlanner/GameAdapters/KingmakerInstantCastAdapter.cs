@@ -233,15 +233,13 @@ namespace KingmakerBuffPlanner.GameAdapters
             }
             IList<KeyValuePair<string, bool>> preparedBefore =
                 KingmakerAnimatedCastAdapter.ReadPreparedAvailability(resolved.Caster, step.Provider);
-            string routeRefusal = KingmakerAnimatedCastAdapter.ValidateOwnerPetTarget(step, resolved);
-            if (routeRefusal != null)
-                return new InstantCastResult(false, false, false, false, false, routeRefusal);
-            RuleCastSpell rule;
+            RuleCastSpell rule = null;
             try
             {
                 if (providerDirect) TraceProvider(step, "RuleCastSpell-enter");
-                rule = Rulebook.Trigger(new RuleCastSpell(
-                    executionAbility, resolved.Target));
+                if (!KingmakerOwnerPetCast.TrySubmit(step, sourceAbility, resolved.Caster, resolved.Target,
+                        () => rule = Rulebook.Trigger(new RuleCastSpell(executionAbility, resolved.Target)), out reason))
+                    return new InstantCastResult(false, false, false, false, false, reason);
             }
             catch (Exception exception)
             {

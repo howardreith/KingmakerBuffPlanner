@@ -197,7 +197,9 @@ namespace KingmakerBuffPlanner.UI
                     // forecast assumptions justify. Conditional alternatives
                     // are NOT a union: mutually exclusive branches stay
                     // unproven, and kinds/targeting structure are preserved.
-                    foreach (ProjectedEffect projection in ProjectEffects(step))
+                    ProviderPlanningOption stepOption;
+                    optionsByProvider.TryGetValue(step.Provider.Canonical, out stepOption);
+                    foreach (ProjectedEffect projection in ProjectEffects(step, stepOption))
                     {
                         HashSet<ActiveEffectMarker> markers;
                         if (!carriedEffects.TryGetValue(projection.RecipientUnitId,
@@ -226,8 +228,6 @@ namespace KingmakerBuffPlanner.UI
                     // gone; a removal certainly followed by re-application is
                     // not one; a later removal undoes an earlier grant), are
                     // no longer carried forward as active.
-                    ProviderPlanningOption stepOption;
-                    optionsByProvider.TryGetValue(step.Provider.Canonical, out stepOption);
                     // Missing-beneficial-buffs review R10 (R9-F3): a group
                     // step's expected effects are its beneficiaries' friendly
                     // branch (confirmation); its changes on every unit it
@@ -415,15 +415,18 @@ namespace KingmakerBuffPlanner.UI
             return recipients.Distinct(StringComparer.Ordinal).ToList();
         }
 
-        private static IEnumerable<ProjectedEffect> ProjectEffects(CastStep step)
+        private static IEnumerable<ProjectedEffect> ProjectEffects(CastStep step, ProviderPlanningOption option)
         {
             var projections = new List<ProjectedEffect>();
-            CollectJustified(step.ExpectedEffects, step, projections, null);
+            bool reachesPet = option != null && option.OwnerCastPetUnitId != null &&
+                step.HasRedirectedDirectTarget && step.ExpectedRecipientUnitIds.Count == 1 &&
+                step.ExpectedRecipientUnitIds[0] == option.OwnerCastPetUnitId;
+            CollectJustified(step.ExpectedEffects, step, projections, null, reachesPet);
             return projections;
         }
 
         private static void CollectJustified(EffectExpression expression,
-            CastStep step, List<ProjectedEffect> projections, EffectTarget? outer)
+            CastStep step, List<ProjectedEffect> projections, EffectTarget? outer, bool reachesPet)
         {
             var leaf = expression as EffectLeafExpression;
             if (leaf != null)
@@ -452,7 +455,7 @@ namespace KingmakerBuffPlanner.UI
                         RecipientUnitId = step.TargetUnitIds[0]
                     });
                 }
-                else if (role == EffectTarget.Party ||
+                else if ((role == EffectTarget.Pet && reachesPet) || role == EffectTarget.Party ||
                     role == EffectTarget.AlliedAreaRecipients)
                 {
                     foreach (string candidate in step.ExpectedRecipientUnitIds)
@@ -468,7 +471,7 @@ namespace KingmakerBuffPlanner.UI
             if (sequence != null)
             {
                 foreach (EffectExpression child in sequence.Children)
-                    CollectJustified(child, step, projections, outer);
+                    CollectJustified(child, step, projections, outer, reachesPet);
                 return;
             }
             var targeted = expression as TargetedEffectExpression;
@@ -481,15 +484,16 @@ namespace KingmakerBuffPlanner.UI
                 // to the step's predicted recipients.
                 if (targeted.Target == EffectTarget.CurrentTarget &&
                     step.TargetUnitIds.Count == 1)
-                    CollectJustified(targeted.Child, step, projections, outer);
-                else if (step.MassCast && (targeted.Target == EffectTarget.AlliedAreaRecipients ||
-                    targeted.Target == EffectTarget.Party))
+                    CollectJustified(targeted.Child, step, projections, outer, reachesPet);
+                else if ((targeted.Target == EffectTarget.Pet && reachesPet) ||
+                    (step.MassCast && (targeted.Target == EffectTarget.AlliedAreaRecipients ||
+                    targeted.Target == EffectTarget.Party)))
                     CollectJustified(targeted.Child, step, projections,
-                        EffectRecipientScope.Resolve(targeted.Target, outer));
+                        EffectRecipientScope.Resolve(targeted.Target, outer), reachesPet);
                 return;
             }
             var referenced = expression as ReferencedAbilityExpression;
-            if (referenced != null) { CollectJustified(referenced.Child, step, projections, outer); return; }
+            if (referenced != null) { CollectJustified(referenced.Child, step, projections, outer, reachesPet); return; }
             // ConditionalEffectExpression and unknown nodes: no projection.
         }
     }

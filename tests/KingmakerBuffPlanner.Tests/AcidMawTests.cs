@@ -9,6 +9,7 @@ using Kingmaker.UnitLogic;
 using Kingmaker.UnitLogic.Abilities;
 using Kingmaker.UnitLogic.Abilities.Blueprints;
 using Kingmaker.UnitLogic.Abilities.Components;
+using Kingmaker.UnitLogic.Commands.Base;
 using Kingmaker.UnitLogic.Mechanics.Actions;
 using Kingmaker.Utility;
 using KingmakerBuffPlanner.Discovery;
@@ -21,6 +22,7 @@ using KingmakerBuffPlanner.Execution;
 using KingmakerBuffPlanner.GameAdapters;
 using KingmakerBuffPlanner.Persistence;
 using KingmakerBuffPlanner.Planning;
+using KingmakerBuffPlanner.UI;
 using Newtonsoft.Json.Linq;
 
 namespace KingmakerBuffPlanner.Tests
@@ -43,6 +45,8 @@ namespace KingmakerBuffPlanner.Tests
             Run("acid-maw-option-transforms-preserve-the-route-and-refuse-sharing", TestAcidMawOptionTransforms);
             Run("acid-maw-saved-pet-assignment-derives-a-new-execution-identity", TestAcidMawPersistence);
             Run("acid-maw-ordinary-direct-and-personal-targets-remain-identities", TestAcidMawAdjacentTargeting);
+            Run("acid-maw-classic-forecast-carries-coverage-on-the-pet", TestAcidMawClassicForecast);
+            Run("acid-maw-animated-command-rechecks-pet-when-action-starts", TestAcidMawQueuedCommand);
         }
 
         private sealed class AcidMawParty
@@ -334,7 +338,6 @@ namespace KingmakerBuffPlanner.Tests
         private sealed class AcidMawWorld : ICastRuntimeAdapter, IInstantCastRuntimeAdapter
         {
             private readonly AbilityData _ability;
-            private readonly BlueprintAbility _blueprint;
             private readonly UnitEntityData _owner;
             private readonly UnitEntityData _pet;
             private readonly AcidMawApplication _application;
@@ -348,7 +351,6 @@ namespace KingmakerBuffPlanner.Tests
 
             internal AcidMawWorld(BlueprintAbility blueprint, string ownerId, AcidMawApplication application)
             {
-                _blueprint = blueprint;
                 _owner = AcidMawNativeUnit(ownerId);
                 _pet = AcidMawNativeUnit(ownerId + "-pet");
                 SetAcidMawNativePet(_owner, _pet);
@@ -367,14 +369,16 @@ namespace KingmakerBuffPlanner.Tests
                 return id == _owner.UniqueId ? _owner : id == _pet.UniqueId ? _pet : null;
             }
 
-            private string RouteRefusal(CastStep step)
+            private TargetValidationSnapshot ReadEligibility(UnitEntityData unit)
+            {
+                return unit == _owner ? new TargetValidationSnapshot(true, true, true, true) : PetState;
+            }
+
+            internal string RouteRefusal(CastStep step)
             {
                 UnitEntityData target = NativeTarget(step);
-                return KingmakerOwnerPetCast.Validate(step, _blueprint,
-                    () => target != null && KingmakerOwnerPetCast.HasOwnerAnchor(_ability) &&
-                        _ability.CanTarget(new TargetWrapper(target)),
-                    petId => KingmakerOwnerPetCast.OwnsEligiblePet(_owner, petId,
-                        unit => unit == _owner ? new TargetValidationSnapshot(true, true, true, true) : PetState));
+                return KingmakerOwnerPetCast.Validate(step, _ability, _owner,
+                    target == null ? null : new TargetWrapper(target), ReadEligibility);
             }
 
             public CastRuntimeValidation Validate(CastStep step)
@@ -392,16 +396,22 @@ namespace KingmakerBuffPlanner.Tests
                 _baseline = new EffectBaseline(step.EffectObservationUnitIds.ToDictionary(id => id, Read,
                     StringComparer.Ordinal));
                 if (BeforeSubmission != null) BeforeSubmission(this);
-                string refusal = RouteRefusal(step);
-                if (refusal != null) return new InstantCastResult(false, false, false, false, refusal);
                 UnitEntityData target = NativeTarget(step);
+                string refusal;
+                if (!KingmakerOwnerPetCast.TrySubmit(step, _ability, _owner, new TargetWrapper(target),
+                        () => Submit(step, target), out refusal, ReadEligibility))
+                    return new InstantCastResult(false, false, false, false, refusal);
+                return new InstantCastResult(true, true, EffectsObserved(step), true, "fixture");
+            }
+
+            private void Submit(CastStep step, UnitEntityData target)
+            {
                 SubmittedTargets.Add(target.UniqueId);
                 RemainingSlots -= step.Reservation.Units;
                 string pet = target.Descriptor.Pet.UniqueId;
                 if (_application == AcidMawApplication.Fresh) _effects[pet] = Effect("new", 500L);
                 if (_application == AcidMawApplication.Refresh) _effects[pet] = Effect("old", 500L);
                 if (_application == AcidMawApplication.OwnerOnly) _effects[target.UniqueId] = Effect("new", 500L);
-                return new InstantCastResult(true, true, EffectsObserved(step), true, "fixture");
             }
 
             public IAnimatedCastOperation StartAnimated(CastStep step)
@@ -544,6 +554,45 @@ namespace KingmakerBuffPlanner.Tests
                         step.ExpectedRecipientUnitIds.SequenceEqual(new[] { sample.Unit }),
                         "Ordinary personal and direct buffs must preserve the target and recipient identity.");
             }
+        }
+
+        private static void TestAcidMawClassicForecast()
+        {
+            var party = new AcidMawParty();
+            BuffPlannerProfile profile = BuffPlannerProfile.CreateDefault("acid-maw-forecast");
+            foreach (RoutineProfile routine in profile.Routines.Where(value => value.RoutineId == "long" ||
+                value.RoutineId == "short"))
+            {
+                SourceAssignmentProfile saved = Assignment(party.Ability.Canonical, party.Ability, new[] { "ranger-pet" });
+                saved.CastingAssignments[0].CasterUnitId = "ranger";
+                routine.Assignments.Add(saved);
+            }
+            SequentialForecastPlanner.Result forecast = SequentialForecastPlanner.Compute(profile, new[] { "long", "short" },
+                party.Snapshot, GmfLive(), party.Effects, party.Options, null);
+            AssertAcidMawStep(forecast.Occurrences[0].Plan.Steps.Single(), "ranger", "ranger-pet");
+            CastPlan next = forecast.Occurrences[1].Plan;
+            MbbExpect(next.Steps.Count == 0 && next.Outcomes.Single().UnitId == "ranger-pet" &&
+                next.Outcomes.Single().Kind == TargetOutcomeKind.SkippedAlreadyActive,
+                "The second routine should forecast the pet already covered, observed " +
+                next.Outcomes.Single().Kind + ": " + next.Outcomes.Single().Reason);
+        }
+
+        private static void TestAcidMawQueuedCommand()
+        {
+            var party = new AcidMawParty();
+            var world = new AcidMawWorld(party.Blueprint, "ranger", AcidMawApplication.Fresh);
+            CastStep step = party.Classic("ranger", "ranger-pet").Steps.Single();
+            MbbExpect(world.RouteRefusal(step) == null, "The original pet must be eligible at queue admission.");
+
+            // Native command construction and queue ticking depend on Unity.
+            // Run the production action override on the detached instance.
+            var command = GmfDetached<KingmakerOwnerPetCommand>();
+            GmfSet(command, "_validateRoute", (Func<string>)(() => world.RouteRefusal(step)));
+            world.ReplacePet();
+            var action = typeof(KingmakerOwnerPetCommand).GetMethod("OnAction", BindingFlags.Instance | BindingFlags.NonPublic);
+            var result = (UnitCommand.ResultType)action.Invoke(command, null);
+            MbbExpect(result == UnitCommand.ResultType.Fail && command.RouteRefusal == "owner-pet-recipient-unavailable",
+                "The native action should stop before casting or spending when the pet changes after queue admission.");
         }
 
         private static void TestAcidMawPersistence()

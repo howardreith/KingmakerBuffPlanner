@@ -1041,6 +1041,10 @@ namespace KingmakerBuffPlanner.Domain.Planning
         // turning the caster into another primary area beneficiary/cast target.
         public IReadOnlyList<string> EffectObservationUnitIds { get; private set; }
         public bool MassCast { get; private set; }
+        internal bool HasRedirectedDirectTarget
+        {
+            get { return !MassCast && !TargetUnitIds.SequenceEqual(ExpectedRecipientUnitIds); }
+        }
         public CastExecutionStrategy ExecutionStrategy { get; private set; }
         public string ExecutionStrategyReason { get; private set; }
         public IReadOnlyList<string> EnhancementIds { get; private set; }

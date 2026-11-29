@@ -86,7 +86,7 @@ namespace KingmakerBuffPlanner.GameAdapters
         internal static CastRuntimeValidation ValidateResolvedSource(CastStep step,
             ResolvedCast resolved, bool validateTarget)
         {
-            string routeRefusal = ValidateOwnerPetTarget(step, resolved);
+            string routeRefusal = KingmakerOwnerPetCast.Validate(step, resolved.Ability, resolved.Caster, resolved.Target);
             if (routeRefusal != null) return CastRuntimeValidation.Fail(routeRefusal);
             string countRefusal = AvailableCountJudgement.BeforeSubmission(step.Reservation,
                 SafeAvailableCount(resolved.Ability));
@@ -106,13 +106,6 @@ namespace KingmakerBuffPlanner.GameAdapters
                     resolved.Target))
                 return CastRuntimeValidation.Fail("target-invalid");
             return CastRuntimeValidation.Pass();
-        }
-
-        internal static string ValidateOwnerPetTarget(CastStep step, ResolvedCast resolved)
-        {
-            return KingmakerOwnerPetCast.Validate(step, resolved.Ability.Blueprint,
-                () => KingmakerOwnerPetCast.HasOwnerAnchor(resolved.Ability) && CanTarget(resolved.Ability, resolved.Target),
-                petId => KingmakerOwnerPetCast.OwnsEligiblePet(resolved.Caster, petId));
         }
 
         public CastEnhancementPreparation PrepareEnhancements(CastStep step)
@@ -137,7 +130,10 @@ namespace KingmakerBuffPlanner.GameAdapters
                     resolved.Caster, null))
                 throw new InvalidOperationException(
                     "sticky-touch-held-charge-already-active");
-            UnitCommand command = UnitUseAbility.CreateCastCommand(resolved.Ability, resolved.Target);
+            UnitCommand command = step.HasRedirectedDirectTarget
+                ? new KingmakerOwnerPetCommand(resolved.Ability, resolved.Target,
+                    () => KingmakerOwnerPetCast.Validate(step, resolved.Ability, resolved.Caster, resolved.Target))
+                : UnitUseAbility.CreateCastCommand(resolved.Ability, resolved.Target);
             if (command == null) throw new InvalidOperationException("Kingmaker returned no cast command.");
             // Final review A3: the read before submission that confirmation
             // is judged against; without it nothing is queued.
@@ -151,9 +147,12 @@ namespace KingmakerBuffPlanner.GameAdapters
             UnitCommand previousCommand = resolved.Caster.Commands.PreviousCommand;
             IList<KeyValuePair<string, bool>> preparedBefore =
                 ReadPreparedAvailability(resolved.Caster, step.Provider);
-            string routeRefusal = ValidateOwnerPetTarget(step, resolved);
-            if (routeRefusal != null) throw new InvalidOperationException(routeRefusal);
-            resolved.Caster.Commands.AddToQueue(command);
+            if (!KingmakerOwnerPetCast.TrySubmit(step, resolved.Ability, resolved.Caster, resolved.Target,
+                    () =>
+                    {
+                        resolved.Caster.Commands.AddToQueue(command);
+                    }, out reason))
+                throw new InvalidOperationException(reason);
             return new KingmakerAnimatedOperation(command, step,
                 resolved.Caster, resolved.Target, resolved.Ability,
                 delivery, previousCommand, availableBefore, resolved.Resolution, baseline,
@@ -704,12 +703,15 @@ namespace KingmakerBuffPlanner.GameAdapters
             {
                 get
                 {
+                    var ownerPet = _carrierCommand as KingmakerOwnerPetCommand;
                     return "original-command-start:" +
                         _carrierCommand.IsStarted +
                         ";original-command-end:" +
                         _carrierCommand.IsFinished +
                         ";original-command-result:" +
                         _carrierCommand.Result +
+                        (ownerPet == null || ownerPet.RouteRefusal == null ? string.Empty :
+                            ";owner-pet-command-refused:" + ownerPet.RouteRefusal) +
                         ";delivery-command-identified:" +
                         (_deliveryCommand != null) +
                         ";delivery-command-start:" +
