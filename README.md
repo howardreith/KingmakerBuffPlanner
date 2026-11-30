@@ -1,5 +1,11 @@
 # Mr. Bard's Kingmaker Buff Planner
 
+## [0.6.23 release](https://github.com/howardreith/KingmakerBuffPlanner/releases/tag/v0.6.23)
+
+The Casting workspace and Classic scale automatically on high-resolution
+displays. Acid Maw routes the cast through the ranger or druid for their
+assigned companion. [Release notes](docs/RELEASE-NOTES-0.6.23.md)
+
 ## [0.6.19 release](https://github.com/howardreith/KingmakerBuffPlanner/releases/tag/v0.6.19)
 
 Choose Automatic, English, or 简体中文 in Unity Mod Manager. The planner can follow Kingmaker's language or use your preference. Native spell and item names follow the game. [Release notes](docs/RELEASE-NOTES-0.6.19.md).

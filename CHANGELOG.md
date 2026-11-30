@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.23 - 2026-11-29 - Resolution scaling and Acid Maw
+
+- The Casting workspace and Classic scale automatically with the rendered window. UI scale stays at 1× at 1080p, 1920×1200 and smaller sizes, rises to 4/3× at 2560×1440 and 3440×1440, and reaches 2× at 4K.
+- Open controller spell descriptions rewrap when resized, preserve their scroll position within the new bounds, and return focus to the original control on close.
+- Acid Maw routes the cast through the ranger or druid and applies the planned buff to their assigned companion. Both planners reserve one ordinary spell-slot charge and recheck the caster's ownership before submission. Saved companion assignments carry forward.
+- Owner-authorized pre-runtime release. [Release notes](docs/RELEASE-NOTES-0.6.23.md)
+
 ## 0.6.22 - 2026-11-26 - Greater Magic Fang repair
 
 - Greater Magic Fang can be cast on several pets in one run, including pets of other party members. Before, only the first casting went ahead (often on the Druid's own pet) and every later one was stopped. The planner had expected all five enhancement tiers at once; it now expects the duration buff and the single tier the caster's level gives (+1 per four levels, up to +5), including Call of the Wild's replacement tiers.

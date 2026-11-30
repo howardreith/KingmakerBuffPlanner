@@ -4,7 +4,7 @@ The 0.6.22 development candidate on
 `codex/kingmaker-buff-planner-resolution-scaling` passes focused offline
 validation. Use the corrected tested product commit
 `e51cd6bc35c9f0f2a8d01a33d3ad4dcc78a2ce9a` for binary identity.
-Native visual and input acceptance remain pending. [Draft PR #31](https://github.com/howardreith/KingmakerBuffPlanner/pull/31)
+Native visual and input acceptance remain pending. [PR #31](https://github.com/howardreith/KingmakerBuffPlanner/pull/31)
 
 ## Controller reader review correction
 
@@ -13,8 +13,10 @@ Independent source review of PR head
 controller description could rewrap after an ultrawide-to-4K transition
 while retaining its opening content height. The reader now measures the
 same text at the settled logical viewport width before scroll restoration
-clamps its offset. It stays open and keeps its return-focus key. Developer
-review of the correction is complete. Independent re-review is pending.
+clamps its offset. It stays open and keeps its return-focus key. The
+independent source re-review of `6ee0896` closed the P2 and found no new
+actionable issues. The owner accepted the checkpoint and authorized the
+merge and 0.6.23 release with native checks outstanding.
 
 ```powershell
 .\scripts\Test-Development.ps1 -Only 'ui-resolution-scaling-controller-reader'
