@@ -200,9 +200,10 @@ namespace KingmakerBuffPlanner.RuntimeTesting
         [JsonProperty("uiRetiredPrimaryLabelCount", Order = 164)] public int UiRetiredPrimaryLabelCount { get; set; }
         [JsonProperty("uiThemeResolution", Order = 165)] public string UiThemeResolution { get; set; }
         [JsonProperty("uiTextRenderingEvidence", Order = 166)] public string UiTextRenderingEvidence { get; set; }
-        [JsonProperty("uiNestedPlannerCanvasScalerCount", Order = 167)]
-        public int UiNestedPlannerCanvasScalerCount { get; set; }
-        [JsonProperty("uiFractionalRectCount", Order = 168)] public int UiFractionalRectCount { get; set; }
+        [JsonProperty("uiPlannerScaling", NullValueHandling = NullValueHandling.Ignore)]
+        internal UI.PlannerScalingEvidence UiPlannerScaling { get; set; }
+        [JsonProperty("uiLayoutPreservedTransforms", NullValueHandling = NullValueHandling.Ignore)]
+        public bool? UiLayoutPreservedTransforms { get; set; }
         [JsonProperty("menuFrameScreenshotSha256", Order = 169)] public string MenuFrameScreenshotSha256 { get; set; }
         [JsonProperty("menuFrameEngineScreenshotSha256", Order = 170)] public string MenuFrameEngineScreenshotSha256 { get; set; }
         [JsonProperty("menuFrameWidth", Order = 171)] public int MenuFrameWidth { get; set; }

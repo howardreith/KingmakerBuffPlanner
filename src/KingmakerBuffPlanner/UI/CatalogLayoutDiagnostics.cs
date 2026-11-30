@@ -22,9 +22,8 @@ namespace KingmakerBuffPlanner.UI
         [JsonProperty("retiredPrimaryLabelCount", Order = 15)] public int RetiredPrimaryLabelCount { get; set; }
         [JsonProperty("themeResolution", Order = 16)] public string ThemeResolution { get; set; }
         [JsonProperty("textRenderingEvidence", Order = 17)] public string TextRenderingEvidence { get; set; }
-        [JsonProperty("nestedCanvasScalerCount", Order = 18)] public int NestedCanvasScalerCount { get; set; }
-        [JsonProperty("fractionalRectCount", Order = 19)] public int FractionalRectCount { get; set; }
-        [JsonProperty("pixelSnapEvidence", Order = 20)] public string PixelSnapEvidence { get; set; }
+        [JsonProperty("scaling", Order = 21)] public PlannerScalingEvidence Scaling { get; set; }
+        [JsonProperty("layoutPreservedTransforms", Order = 22)] public bool LayoutPreservedTransforms { get; set; }
     }
 
     internal sealed class CatalogLayoutDiagnostics

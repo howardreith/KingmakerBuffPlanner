@@ -865,10 +865,8 @@ namespace KingmakerBuffPlanner.RuntimeTesting
                         _liveRenderDiagnostics.ThemeResolution,
                     UiTextRenderingEvidence = _liveRenderDiagnostics == null ? null :
                         _liveRenderDiagnostics.TextRenderingEvidence,
-                    UiNestedPlannerCanvasScalerCount = _liveRenderDiagnostics == null ? -1 :
-                        _liveRenderDiagnostics.NestedCanvasScalerCount,
-                    UiFractionalRectCount = _liveRenderDiagnostics == null ? -1 :
-                        _liveRenderDiagnostics.FractionalRectCount,
+                    UiPlannerScaling = _liveRenderDiagnostics?.Scaling,
+                    UiLayoutPreservedTransforms = _liveRenderDiagnostics?.LayoutPreservedTransforms,
                     MenuFrameScreenshotSha256 = _menuDiagnostic == null
                         ? null : _menuDiagnostic.MenuFrameScreenshotSha256,
                     MenuFrameEngineScreenshotSha256 = _menuDiagnostic == null
@@ -1977,15 +1975,17 @@ namespace KingmakerBuffPlanner.RuntimeTesting
                             ui.HudObjectEvidence ?? "missing");
                         AddUiAssertion(result, "ui-text-native-pixel-path",
                             _liveRenderDiagnostics != null &&
-                            _liveRenderDiagnostics.NestedCanvasScalerCount == 0 &&
-                            _liveRenderDiagnostics.FractionalRectCount == 0 &&
+                            _liveRenderDiagnostics.Scaling.PixelPerfect &&
                             _liveRenderDiagnostics.TextRenderingEvidence.Contains("font=Arial") &&
                             _liveRenderDiagnostics.TextRenderingEvidence.Contains("bestFit=False") &&
                             _liveRenderDiagnostics.TextRenderingEvidence.Contains("shader=UI/Default"),
-                            "no-scaler/no-fractional/Arial/fixed/UI-Default",
-                            _liveRenderDiagnostics == null ? "missing" :
-                                _liveRenderDiagnostics.TextRenderingEvidence + ";fractional=" +
-                                _liveRenderDiagnostics.FractionalRectCount);
+                            "canvas pixel alignment/Arial/fixed/UI-Default",
+                            _liveRenderDiagnostics?.TextRenderingEvidence ?? "missing");
+                        AddUiAssertion(result, "ui-planner-resolution-scaling",
+                            _liveRenderDiagnostics != null && _liveRenderDiagnostics.Scaling.Valid &&
+                            _liveRenderDiagnostics.LayoutPreservedTransforms,
+                            "one automatic root scaler; viewport projection and transforms preserved",
+                            _liveRenderDiagnostics == null ? "missing" : Serialize(_liveRenderDiagnostics.Scaling));
                         AddUiAssertion(result, "ui-card-aggregation-evidence",
                             ui.CatalogAggregateAbilityCount >= ui.CatalogVisibleViewModels &&
                             ui.CatalogProviderCount >= ui.CatalogAggregateAbilityCount &&
@@ -3070,8 +3070,9 @@ namespace KingmakerBuffPlanner.RuntimeTesting
                     _liveRenderDiagnostics.RetiredPrimaryLabelCount != 0 ||
                     string.IsNullOrWhiteSpace(_liveRenderDiagnostics.ThemeResolution) ||
                     string.IsNullOrWhiteSpace(_liveRenderDiagnostics.TextRenderingEvidence) ||
-                    _liveRenderDiagnostics.NestedCanvasScalerCount != 0 ||
-                    _liveRenderDiagnostics.FractionalRectCount != 0)
+                    !_liveRenderDiagnostics.Scaling.Valid ||
+                    !_liveRenderDiagnostics.Scaling.PixelPerfect ||
+                    !_liveRenderDiagnostics.LayoutPreservedTransforms)
                     throw new InvalidOperationException("Live production render evidence is incomplete: " +
                         Serialize(_liveRenderDiagnostics));
                 AtomicFile.WriteUtf8(Path.Combine(_request.EvidenceDirectory,

@@ -11,6 +11,10 @@ namespace KingmakerBuffPlanner.UI
     {
         private Button _clearPlanButton;
         private RectTransform _clearOverlay;
+        private RectTransform _clearDialog;
+        private TMP_Text _clearWarning;
+        private Button _clearCancelButton;
+        private Button _clearConfirmButton;
         // The dialog's native DialogMessageBox scroll paper and its scroll
         // rule, registered with the theme only while the dialog exists.
         private ParchmentSurface _clearParchment;
@@ -145,9 +149,9 @@ namespace KingmakerBuffPlanner.UI
         private void BuildClearDialog(string message, int castingCount)
         {
             RectTransform dialog = KingmakerUiFactory.CreateRect("Dialog", _clearOverlay);
+            _clearDialog = dialog;
             KingmakerUiFactory.SetAnchors(dialog, .5f, .5f, .5f, .5f);
             dialog.pivot = new Vector2(.5f, .5f);
-            float width = Mathf.Min(ClearDialogMaximumWidth, Mathf.Max(360f, _root.rect.width - 96f));
             // Exact fallback ground (yielded while the native paper draws).
             Color fallback = _theme.ParchmentRaised; fallback.a = 1;
             KingmakerUiFactory.AddFramedPanel(dialog, fallback, _theme.GoldAccent).raycastTarget = true;
@@ -160,23 +164,19 @@ namespace KingmakerBuffPlanner.UI
             title.rectTransform.anchoredPosition = new Vector2(0f, -ClearTopPadding);
             TMP_Text body = _kit.Text(dialog, "Warning", message, PlannerTextRole.Body, 19f,
                 TextAlignmentOptions.Top);
+            _clearWarning = body;
             body.enableWordWrapping = true;
-            float textWidth = width - 2f * ClearSidePadding;
-            float bodyHeight = Mathf.Ceil(body.GetPreferredValues(message, textWidth, 0f).y) + 4f;
             float bodyTop = ClearTopPadding + ClearTitleHeight + ClearRuleGap + ClearRuleHeight + ClearBodyGap;
             KingmakerUiFactory.SetAnchors(body.rectTransform, 0f, 1f, 1f, 1f, ClearSidePadding, ClearSidePadding, 0f, 0f);
             body.rectTransform.pivot = new Vector2(.5f, 1f);
-            body.rectTransform.sizeDelta = new Vector2(-2f * ClearSidePadding, bodyHeight);
             body.rectTransform.anchoredPosition = new Vector2(0f, -bodyTop);
-            float height = bodyTop + bodyHeight + ClearActionsGap + ClearButtonHeight + ClearBottomPadding;
-            // Content-appropriate, never taller than the screen allows.
-            height = Mathf.Min(height, Mathf.Max(200f, _root.rect.height - 64f));
-            dialog.sizeDelta = new Vector2(width, height);
             Button cancel = _kit.Button(dialog, "Cancel", PlannerText.Get("footer.clear.cancel"), () =>
             {
                 if (_clearInput.Take(Time.frameCount)) CloseClearPlan(false);
             }, PlannerTextRole.Button, 18f);
             Button clear = _kit.Button(dialog, "Clear", PlannerText.Get("clear.title"), ConfirmClearPlan, PlannerTextRole.Button, 18f);
+            _clearCancelButton = cancel;
+            _clearConfirmButton = clear;
             ControllerControlIdentity.Set(cancel, "clear/cancel", "ClearPlan");
             ControllerControlIdentity.Set(clear, "clear/confirm", "ClearPlan");
             foreach (Button button in new[] { cancel, clear })
@@ -184,7 +184,6 @@ namespace KingmakerBuffPlanner.UI
                 RectTransform rect = RectOf(button);
                 KingmakerUiFactory.SetAnchors(rect, .5f, 0f, .5f, 0f);
                 rect.pivot = new Vector2(button == cancel ? 1f : 0f, 0f);
-                rect.sizeDelta = new Vector2(ClearButtonWidth, ClearButtonHeight);
                 rect.anchoredPosition = new Vector2(button == cancel ? -ClearButtonGap / 2f : ClearButtonGap / 2f,
                     ClearBottomPadding);
             }
@@ -194,14 +193,32 @@ namespace KingmakerBuffPlanner.UI
                 ParchmentSurfaces.FrameSheetUnitsPerTexel, true);
             _clearRule = ParchmentRule.Create("TitleRule", dialog, _clearParchment, false);
             KingmakerUiFactory.SetAnchors(_clearRule.Rect, .5f, 1f, .5f, 1f);
-            _clearRule.Rect.sizeDelta = new Vector2(Mathf.Min(320f, textWidth), ClearRuleHeight);
             _clearRule.Rect.anchoredPosition = new Vector2(0f, -(ClearTopPadding + ClearTitleHeight + ClearRuleGap +
                 ClearRuleHeight / 2f));
+            ResizeClearDialog();
             if (_nativeTheme != null)
             {
                 _nativeTheme.RegisterParchment(_clearParchment);
                 _nativeTheme.RegisterRule(_clearRule);
             }
+        }
+
+        private void ResizeClearDialog()
+        {
+            if (_clearDialog == null || !_scaling.Resolution.Available) return;
+            float width = Mathf.Min(ClearDialogMaximumWidth, Mathf.Max(360f, _root.rect.width - 96f));
+            float textWidth = width - 2f * ClearSidePadding;
+            float bodyHeight = Mathf.Ceil(_clearWarning.GetPreferredValues(_clearWarning.text, textWidth, 0f).y) + 4f;
+            float bodyTop = -_clearWarning.rectTransform.anchoredPosition.y;
+            float actionSpace = ClearActionsGap + ClearButtonHeight + ClearBottomPadding;
+            float height = Mathf.Min(bodyTop + bodyHeight + actionSpace, Mathf.Max(200f, _root.rect.height - 64f));
+            _clearDialog.sizeDelta = new Vector2(width, height);
+            _clearWarning.rectTransform.sizeDelta = new Vector2(-2f * ClearSidePadding,
+                Mathf.Max(0f, height - bodyTop - actionSpace));
+            _clearRule.Rect.sizeDelta = new Vector2(Mathf.Min(320f, textWidth), ClearRuleHeight);
+            var buttonSize = new Vector2(Mathf.Min(ClearButtonWidth, (width - ClearButtonGap) / 2f), ClearButtonHeight);
+            RectOf(_clearCancelButton).sizeDelta = buttonSize;
+            RectOf(_clearConfirmButton).sizeDelta = buttonSize;
         }
 
         internal string ClearDialogPaperEvidenceForRuntime
@@ -224,6 +241,10 @@ namespace KingmakerBuffPlanner.UI
             }
             _clearParchment = null;
             _clearRule = null;
+            _clearDialog = null;
+            _clearWarning = null;
+            _clearCancelButton = null;
+            _clearConfirmButton = null;
             _clearOverlay.gameObject.SetActive(false);
             UnityEngine.Object.Destroy(_clearOverlay.gameObject);
             _clearOverlay = null;

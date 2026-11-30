@@ -160,15 +160,16 @@ namespace KingmakerBuffPlanner.UI
         internal const float MinimumScreenScale = 0.65f;
         internal const float MaximumScreenScale = 1.35f;
 
-        private ParchmentSheetGeometry(float baseUnitsPerTexel, float screenHeight,
+        // Height is measured after canvas scaling. The historical sheet
+        // treatment still adapts to the logical height of the layout.
+        private ParchmentSheetGeometry(float baseUnitsPerTexel, float logicalHeight,
             float referencePixelsPerUnit, string failure)
         {
             CanvasReferencePixelsPerUnit = referencePixelsPerUnit;
-            ScreenHeight = screenHeight;
             Failure = failure;
             if (failure != null) return;
             ScreenScale = Math.Max(MinimumScreenScale, Math.Min(MaximumScreenScale,
-                screenHeight / ReferenceScreenHeight));
+                logicalHeight / ReferenceScreenHeight));
             UnitsPerTexel = baseUnitsPerTexel * ScreenScale;
             SpritePixelsPerUnit = referencePixelsPerUnit / UnitsPerTexel;
             Borders = new ParchmentInsets(SliceLeft * UnitsPerTexel, SliceBottom * UnitsPerTexel,
@@ -178,7 +179,7 @@ namespace KingmakerBuffPlanner.UI
                 EdgeTopPixels * UnitsPerTexel);
         }
 
-        internal static ParchmentSheetGeometry For(float baseUnitsPerTexel, float screenHeight,
+        internal static ParchmentSheetGeometry For(float baseUnitsPerTexel, float logicalHeight,
             float canvasReferencePixelsPerUnit)
         {
             string failure = null;
@@ -186,16 +187,15 @@ namespace KingmakerBuffPlanner.UI
                 canvasReferencePixelsPerUnit < 1f)
                 failure = "canvas reference pixels per unit is unusable: " +
                     canvasReferencePixelsPerUnit.ToString(CultureInfo.InvariantCulture);
-            else if (float.IsNaN(screenHeight) || float.IsInfinity(screenHeight) || screenHeight < 1f)
-                failure = "screen height is unusable: " + screenHeight.ToString(CultureInfo.InvariantCulture);
+            else if (float.IsNaN(logicalHeight) || float.IsInfinity(logicalHeight) || logicalHeight < 1f)
+                failure = "logical height is unusable: " + logicalHeight.ToString(CultureInfo.InvariantCulture);
             else if (float.IsNaN(baseUnitsPerTexel) || baseUnitsPerTexel <= 0f || baseUnitsPerTexel > 1f)
                 failure = "sheet density is unusable: " + baseUnitsPerTexel.ToString(CultureInfo.InvariantCulture);
-            return new ParchmentSheetGeometry(baseUnitsPerTexel, screenHeight,
+            return new ParchmentSheetGeometry(baseUnitsPerTexel, logicalHeight,
                 canvasReferencePixelsPerUnit, failure);
         }
 
         internal float CanvasReferencePixelsPerUnit { get; private set; }
-        internal float ScreenHeight { get; private set; }
         internal string Failure { get; private set; }
         internal bool Valid { get { return Failure == null; } }
         internal float ScreenScale { get; private set; }

@@ -157,6 +157,16 @@ namespace KingmakerBuffPlanner.UI
 
         internal void Rebuild()
         {
+            RebuildControls(true);
+        }
+
+        internal void RebuildAfterResize()
+        {
+            RebuildControls(false);
+        }
+
+        private void RebuildControls(bool reveal)
+        {
             if (_disposed || _keyboard != null || _reader != null) return;
             Transform scope = _workspace.ControllerFocusScope;
             string scopeId = _workspace.ClearPlanOpen ? "ClearPlan" : _workspace.ControllerResourcesOpen ? "Resources" : "Workspace";
@@ -223,7 +233,7 @@ namespace KingmakerBuffPlanner.UI
             }
             else if (_focus.ReadingScrollKey != null)
             { _focus.ClearReading(); _readingScroll = null; }
-            DrawFocus(true);
+            DrawFocus(reveal);
         }
 
         private static string DisplayRegion(string region)

@@ -131,7 +131,7 @@ namespace KingmakerBuffPlanner.UI
                     FailOpen("candidate-or-campaign-ui-lost-before-validation", null);
                     return;
                 }
-                if (!_readiness.ObserveFrame()) return;
+                if (!_view.TickGeometry() || !_readiness.ObserveFrame()) return;
                 try
                 {
                     LastValidation = _view.ValidatePresentation();
@@ -181,6 +181,7 @@ namespace KingmakerBuffPlanner.UI
                     Close();
                 else
                 {
+                    if (!_view.TickGeometry()) return;
                     if (++_validationTick < 30) return;
                     _validationTick = 0;
                     PlannerPresentationValidation validation = _view.ValidatePresentation();

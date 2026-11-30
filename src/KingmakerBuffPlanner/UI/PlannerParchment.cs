@@ -18,9 +18,8 @@ namespace KingmakerBuffPlanner.UI
     // reject raycasts and ignore layout; the surface's own Image stays its
     // hit surface.
     //
-    // The scroll sheet's layer scale lives on the layers' own transforms: a
-    // pass that resets localScale (KingmakerUiFactory.ForceLayoutAndSnap)
-    // must never run over a parchment surface; Apply re-asserts the scale.
+    // The scroll sheet's intentional layer transform composes with the
+    // root canvas scale. Layout updates leave the layer transform alone.
     internal sealed class ParchmentSurface
     {
         private enum Paper
@@ -128,13 +127,13 @@ namespace KingmakerBuffPlanner.UI
             ApplyWash(wash);
         }
 
-        internal void Apply(Image sheetDonor, Image scrollDonor, string unavailableReason, float screenHeight)
+        internal void Apply(Image sheetDonor, Image scrollDonor, string unavailableReason, float logicalHeight)
         {
             float reference = ReferencePixelsPerUnit(_surface);
             string sheetFailure = null;
             if (!_scrollOnly && sheetDonor != null && sheetDonor.sprite != null && sheetDonor.sprite.texture != null)
             {
-                ParchmentSheetGeometry sheet = ParchmentSheetGeometry.For(_sheetUnitsPerTexel, screenHeight,
+                ParchmentSheetGeometry sheet = ParchmentSheetGeometry.For(_sheetUnitsPerTexel, logicalHeight,
                     reference);
                 Sprite sliced = sheet.Valid ? PlannerSheetSprites.For(sheetDonor.sprite, sheet) : null;
                 if (sliced != null)
