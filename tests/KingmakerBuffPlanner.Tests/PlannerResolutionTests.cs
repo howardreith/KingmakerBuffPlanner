@@ -1,4 +1,5 @@
 using System;
+using System.Reflection;
 using KingmakerBuffPlanner.RuntimeTesting;
 using KingmakerBuffPlanner.UI;
 
@@ -6,7 +7,7 @@ namespace KingmakerBuffPlanner.Tests
 {
     internal static partial class Program
     {
-        private static void RunPlannerResolutionTests()
+        private static void RunPlannerResolutionTests(string root)
         {
             Run("ui-resolution-scaling-uses-both-dimensions-no-downscale-or-ceiling", TestPlannerScaleTable);
             Run("ui-resolution-scaling-reopens-and-recovers-without-idle-reflow-or-drift", TestPlannerResolutionChanges);
@@ -15,6 +16,7 @@ namespace KingmakerBuffPlanner.Tests
             Run("ui-resolution-scaling-scroll-offset-survives-and-clamps-to-new-extent", TestResizeScrollOffset);
             Run("ui-resolution-scaling-rendering-evidence-rejects-bad-root-and-nested-ownership", TestPlannerScalingEvidence);
             Run("ui-resolution-scaling-workspace-record-requires-observations-on-new-schema", TestScaledNativeRecord);
+            Run("ui-resolution-scaling-clipped-controller-focus-cannot-inspect", () => TestResizeClippedFocus(root));
         }
 
         private static void TestPlannerScaleTable()
@@ -150,6 +152,30 @@ namespace KingmakerBuffPlanner.Tests
             Expect(record.Violations().Count == 0, "native workspace record rejected valid scaling");
             record.PlannerScaling.NestedOwners = 1;
             Expect(record.Violations().Contains("planner-resolution-scaling"), "workspace evidence accepted nested scaling");
+        }
+
+        private static void TestResizeClippedFocus(string root)
+        {
+            var fixture = new DescriptionViewFixture(root, "resize-controller-focus");
+            Assembly product = fixture.Product;
+            Type itemType = product.GetType("KingmakerBuffPlanner.UI.ControllerFocusItem", true);
+            Type boundsType = product.GetType("KingmakerBuffPlanner.UI.ControllerFocusBounds", true);
+            Type commandType = product.GetType("KingmakerBuffPlanner.UI.ControllerWorkspaceCommand", true);
+            object bounds = Activator.CreateInstance(boundsType, ViewInputMembers, null,
+                new object[] { 0f, 0f, 100f, 40f }, null);
+            int descriptions = 0;
+            var items = Array.CreateInstance(itemType, 1);
+            items.SetValue(Activator.CreateInstance(itemType, ViewInputMembers, null,
+                new object[] { "offscreen-casting", "Graph", "Casting", true, (Action)(() => { }),
+                    null, (Action)(() => descriptions++), bounds, false, "graph-scroll" }, null), 0);
+            ViewInputCall(fixture.Focus, "Replace", new object[] { items });
+            object inspect = Enum.Parse(commandType, "Inspect");
+            ViewInputCall(fixture.Navigator, "Execute", inspect);
+            Expect(fixture.FocusKey == "offscreen-casting" && descriptions == 0,
+                "an offscreen focus opened a native description");
+            ViewInputCall(fixture.Focus, "UpdateLayout", "offscreen-casting", bounds, true, "graph-scroll");
+            ViewInputCall(fixture.Navigator, "Execute", inspect);
+            Expect(descriptions == 1, "visible focus could not open its description after reflow");
         }
     }
 }

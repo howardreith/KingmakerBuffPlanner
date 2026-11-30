@@ -106,6 +106,7 @@ namespace KingmakerBuffPlanner.UI
         internal bool ModalOpen { get { return _modal != null; } }
         internal void RestoreFocus(string key)
         {
+            _resizeFocusScroll = null;
             if (key == null)
             {
                 ControllerFocusItem fallback = _focus.Items.FirstOrDefault(i => i.Enabled && i.Region == "Footer") ??
@@ -117,6 +118,7 @@ namespace KingmakerBuffPlanner.UI
         internal void CycleKeyboardFocus(int direction)
         {
             if (_workspace.NativeDescriptionBlocksWorkspace) return;
+            _resizeFocusScroll = null;
             _keyboardFocusActive = true;
             var items = _focus.Items.ToList();
             if (items.Count == 0) return;
@@ -352,7 +354,7 @@ namespace KingmakerBuffPlanner.UI
             {
                 if (_focus.ReadingScrollKey != null) return;
                 ControllerFocusItem focused = _focus.Current;
-                if (focused != null && focused.Inspect != null) focused.Inspect();
+                if (focused != null && focused.Visible && focused.Inspect != null) focused.Inspect();
                 return;
             }
             if (command == ControllerWorkspaceCommand.ScrollUp || command == ControllerWorkspaceCommand.ScrollDown)

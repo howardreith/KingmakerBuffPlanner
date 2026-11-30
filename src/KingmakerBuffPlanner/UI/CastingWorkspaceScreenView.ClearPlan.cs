@@ -193,6 +193,7 @@ namespace KingmakerBuffPlanner.UI
                 ParchmentSurfaces.FrameSheetUnitsPerTexel, true);
             _clearRule = ParchmentRule.Create("TitleRule", dialog, _clearParchment, false);
             KingmakerUiFactory.SetAnchors(_clearRule.Rect, .5f, 1f, .5f, 1f);
+            _clearRule.Rect.sizeDelta = new Vector2(0f, ClearRuleHeight);
             _clearRule.Rect.anchoredPosition = new Vector2(0f, -(ClearTopPadding + ClearTitleHeight + ClearRuleGap +
                 ClearRuleHeight / 2f));
             ResizeClearDialog();
@@ -215,7 +216,7 @@ namespace KingmakerBuffPlanner.UI
             _clearDialog.sizeDelta = new Vector2(width, height);
             _clearWarning.rectTransform.sizeDelta = new Vector2(-2f * ClearSidePadding,
                 Mathf.Max(0f, height - bodyTop - actionSpace));
-            _clearRule.Rect.sizeDelta = new Vector2(Mathf.Min(320f, textWidth), ClearRuleHeight);
+            _clearRule.Rect.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, Mathf.Min(320f, textWidth));
             var buttonSize = new Vector2(Mathf.Min(ClearButtonWidth, (width - ClearButtonGap) / 2f), ClearButtonHeight);
             RectOf(_clearCancelButton).sizeDelta = buttonSize;
             RectOf(_clearConfirmButton).sizeDelta = buttonSize;

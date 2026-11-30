@@ -807,8 +807,8 @@ namespace KingmakerBuffPlanner.UI
                 System.Diagnostics.Stopwatch.Frequency;
         }
 
-        // Geometry-only resize handling: no additional compiler or readiness
-        // path. A size change may re-arm one reveal; ordinary ticks do not.
+        // Reflow the visible geometry using the last graph model. A pending
+        // user reveal can complete after layout recovers.
         internal void TickGeometry()
         {
             if (_disposed) return;
