@@ -1,14 +1,39 @@
 # Planner resolution scaling checkpoint
 
-**November 29, 2026.** The 0.6.22 development candidate is implemented and
-passes focused offline validation. Independent code review and rendered
-acceptance are pending. The baseline is current GitHub `main`,
-`29e6d14e7fa229be76dd2a94283f28bc4f9351ab`. The tested product commit is
-`35d7a86b6ee835efa16b099a10436d284917a0b2` on
-`codex/kingmaker-buff-planner-resolution-scaling`. Use that product commit
-for binary identity. This handoff was committed separately.
+The 0.6.22 development candidate on
+`codex/kingmaker-buff-planner-resolution-scaling` passes focused offline
+validation. Use the corrected tested product commit
+`e51cd6bc35c9f0f2a8d01a33d3ad4dcc78a2ce9a` for binary identity.
+Native visual and input acceptance remain pending. [Draft PR #31](https://github.com/howardreith/KingmakerBuffPlanner/pull/31)
 
-## Implementation and self-review
+## Controller reader review correction
+
+Independent source review of PR head
+`818a3d300ac2b11cffa682df321775c3abe3f5bc` identified one P2. A long
+controller description could rewrap after an ultrawide-to-4K transition
+while retaining its opening content height. The reader now measures the
+same text at the settled logical viewport width before scroll restoration
+clamps its offset. It stays open and keeps its return-focus key. Developer
+review of the correction is complete. Independent re-review is pending.
+
+```powershell
+.\scripts\Test-Development.ps1 -Only 'ui-resolution-scaling-controller-reader'
+.\scripts\Test-Development.ps1 -Only 'ui-resolution-scaling,controller-workspace-spatial,controller-results-scroll,clear-plan-view,footer-refinement-tooltip'
+```
+
+| Check | Result | Evidence |
+| --- | --- | --- |
+| Detached reproduction | PASS 0 / FAIL 1 on the reviewed behavior with the fixture seam, before remeasurement was connected to resize | `artifacts/resolution-reader-baseline.log`, SHA-256 `a993730bf25b71e5e5e1b4230eb36cbdab83c513937a582d7833db6ff264ebf8` |
+| Corrected focused run | PASS 32 / FAIL 0 in 8.8 s. Source validation 47/0 and Release build 1/0 | `artifacts/resolution-reader-development.log`, SHA-256 `6a23e1b9dfa12ed0d686f5294396a3d9ac991fb8ee2df2ad3fe50394b9277229` |
+| Corrected DLL | 0.6.22 from `e51cd6bc35c9f0f2a8d01a33d3ad4dcc78a2ce9a` | `artifacts/build/Release/KingmakerBuffPlanner.dll`, SHA-256 `96da08feb489fb9201b68028ae606b1f8e057bddf6b887d3e59f1e6606e20731` |
+
+The detached regression drives the production navigator resize and close
+paths with a width-dependent text measurement at the Unity boundary. It
+checks the preserved offset, paging to the last line, clamping on the
+reverse transition, and return focus. Actual TMP wrapping, rendering and
+controller input remain in the native checklist.
+
+## Initial implementation and self-review
 
 Each planner root has one constant-pixel-size Unity canvas scaler. It uses
 the rendered window size and, for a camera-backed canvas, the active camera's
@@ -36,10 +61,9 @@ blocking Inspect until the control is visible again, retaining the native
 confirmation ornament thickness on resize, and updating the unknown-schema
 fixture after assigning schema 11. Classic uses Unity's pixel alignment
 instead of rounding logical rectangles or resetting transforms. Earlier
-records retain their candidate and schema. No finding from an independent
-review is available. The installed workflow's Buff Planner enrollment is for
-the separate UMM baseline branch. This branch is a direct-development
-candidate prepared for review via a draft PR. No controller was started.
+records retain their candidate and schema. The installed workflow's Buff
+Planner enrollment is for the separate UMM baseline branch. This branch is a
+direct-development candidate reviewed through the draft PR.
 
 The old assumptions that canvas units always equal pixels and that every
 logical rectangle must be integral were rejected. The historical 720p
@@ -50,9 +74,12 @@ The reporter's original screenshot and exact presentation were unavailable.
 [Unity Canvas Scaler manual](https://docs.unity3d.com/2018.4/Documentation/Manual/script-CanvasScaler.html)
 [Unity pixel alignment API](https://docs.unity3d.com/2018.4/Documentation/ScriptReference/Canvas-pixelPerfect.html)
 
-## Focused evidence
+## Initial candidate evidence
 
-Windows PowerShell 5.1 from the isolated checkout
+The initial tested product commit was
+`35d7a86b6ee835efa16b099a10436d284917a0b2`, based on
+`29e6d14e7fa229be76dd2a94283f28bc4f9351ab`. These commands ran in Windows
+PowerShell 5.1 from the isolated checkout
 `artifacts/resolution-scaling-worktree` under the primary checkout.
 
 ```powershell
@@ -65,7 +92,7 @@ git diff origin/main..HEAD --check
 | Check | Result | Evidence |
 | --- | --- | --- |
 | Focused C# selector | PASS 67 / FAIL 0 in 8.5 s, including 8 resolution cases | `artifacts/resolution-development-candidate.log`, SHA-256 `a10100ae95c2e7dc0fe8e1142fcb7dee2750b627c8b31dd0a1974d840297c040` |
-| Source and Release build | PASS 47 / FAIL 0 and PASS 1 / FAIL 0 | Same log. DLL `artifacts/build/Release/KingmakerBuffPlanner.dll`, SHA-256 `d0b9f832a1eb4e7bb8e898d60a14a1a38ccc92c34d8825dfea7e793cda3fe993` |
+| Source and Release build | PASS 47 / FAIL 0 and PASS 1 / FAIL 0 | Same log. Initial DLL SHA-256 `d0b9f832a1eb4e7bb8e898d60a14a1a38ccc92c34d8825dfea7e793cda3fe993`. The corrected build now occupies the local DLL output path. |
 | Native UI evidence reader | PASS 25 / FAIL 0, synthetic records for schemas 8 through 11 | `artifacts/resolution-native-ui-reader.log`, SHA-256 `982fe79606d20f5c826bb6baca7b0f0273deb145b8f59620019b2f69f5faa4b1` |
 | Guarded helper dry run | PASS 6 / FAIL 0 after running with network access and a process-local trust entry for this checkout | `scripts/Test-GuardedPush.ps1` |
 
@@ -87,22 +114,21 @@ or release qualification was produced.
 
 ## Native acceptance matrix
 
-The repository's read-only admission snapshot reported 1920×1200 physical
-pixels. Steam safety refused a launch because Kingmaker was already running
-(PID 42428). Runtime admission separately refused transaction
-`zhcn19-zh-auto-01` with status `ModsRestoredPendingDisplay`. No candidate
-game launch, staging or restore operation occurred. There are zero candidate
-screenshots or physical input observations. The earlier transaction belongs
-to its original investigation. [Existing recovery instructions](LOCALIZATION.md#mods-recovery-for-zhcn19-zh-auto-01)
+The initial read-only admission snapshot reported 1920×1200 physical pixels.
+At that checkpoint Steam safety found Kingmaker running (PID 42428). The
+separate admission blocker, transaction `zhcn19-zh-auto-01`, still reported
+`ModsRestoredPendingDisplay` when checked for the reader correction. There
+are zero candidate screenshots or physical input observations. The earlier
+transaction belongs to its original investigation. [Existing recovery instructions](LOCALIZATION.md#mods-recovery-for-zhcn19-zh-auto-01)
 
 | Actual size required | Expected scale | Workspace | Classic | Reason / evidence |
 | --- | ---: | --- | --- | --- |
-| 1280×720 | 1× | NOT RUN | NOT RUN | Existing game and prior transaction block guarded launch |
-| 1920×1080 | 1× | NOT RUN | NOT RUN | Same admission refusals |
-| 1920×1200 | 1× | NOT RUN | NOT RUN | Same admission refusals |
-| 2560×1440 | 4/3× | NOT RUN | NOT RUN | Same admission refusals and beyond the observed display |
-| 3440×1440 or supported ultrawide | 4/3× at 3440×1440 | NOT RUN | NOT RUN | Same admission refusals and no ultrawide viewport available |
-| 3840×2160 | 2× | NOT RUN | NOT RUN | Same admission refusals and no 4K viewport available |
+| 1280×720 | 1× | NOT RUN | NOT RUN | Prior transaction blocks guarded launch |
+| 1920×1080 | 1× | NOT RUN | NOT RUN | Same transaction blocker |
+| 1920×1200 | 1× | NOT RUN | NOT RUN | Same transaction blocker |
+| 2560×1440 | 4/3× | NOT RUN | NOT RUN | Same transaction blocker and beyond the observed display |
+| 3440×1440 or supported ultrawide | 4/3× at 3440×1440 | NOT RUN | NOT RUN | Same transaction blocker and no ultrawide viewport observed |
+| 3840×2160 | 2× | NOT RUN | NOT RUN | Same transaction blocker and no 4K viewport observed |
 
 | Interaction or comparison | Result | Required evidence |
 | --- | --- | --- |
@@ -110,6 +136,7 @@ to its original investigation. [Existing recovery instructions](LOCALIZATION.md#
 | Baseline vs candidate at 1080p and 4K | NOT RUN | Matched viewport and representative plan in both modes |
 | Mouse and keyboard at 720p and 4K | NOT RUN | Search, scroll, catalogue and target/chip hit tests, resources, confirmation, tooltip, native spell description and nested Escape where available |
 | Controller at baseline and 4K | NOT RUN | Author one reversible edit, navigate and inspect, verify separate 1280×720 routine menu |
+| Open controller description from ultrawide to 4K and back | NOT RUN | Record the same open reader, preserved and clamped scroll position, reachable last line, and return to the original focus on Back |
 | Live same-aspect and aspect transitions | NOT RUN | Preserve selection, focused key, filters, scroll, modal, and plan, with pre/post frames and aligned hit targets |
 | Mode switch, close and reopen | NOT RUN | One owned scaler per root and input released to native UI |
 | Long labels and existing Simplified Chinese | NOT RUN | Native-size frames with readable captions, paper edges and visible actions |

@@ -1,7 +1,8 @@
-**Resolution scaling (2026-11-29):** product `35d7a86`, version 0.6.22.
-Both planner roots scale automatically from the active viewport. Focused
-offline checks passed 67/0 and the evidence reader passed 25/0. Independent
-review and native acceptance are pending. [Checkpoint](RESOLUTION-SCALING-CHECKPOINT.md)
+**Resolution scaling (2026-11-29)** Both planner roots scale automatically
+from the active viewport. PR #31's P2 controller reader correction
+(`e51cd6b`, version 0.6.22) fits open descriptions after resize before
+restoring scroll. The corrected focused run passed 32/0. Native acceptance
+is pending. [Checkpoint](RESOLUTION-SCALING-CHECKPOINT.md)
 
 **Missing beneficial buffs (2026-11-21, draft PR #25, unreleased):** the shared classifier now keys the harmful-to-allies veto on hostile reach, reads Personal range as caster-anchored, and admits point-capable spells only as unit-anchored allied bursts; the adapter keeps exact `ContextActionRemoveBuff` targets so the casting compiler refuses stacked mutually exclusive selections. The unverified native unit-centre contract of the point-capable group spells fails closed (offline-tested). After review round 1: the harmful-to-allies flag is set aside only through evidence-backed, graph-preserving `admit-despite-ally-disposition` entries in `NativeEffectOverrides.json`; removal conflicts are judged in execution order from bound expressions (casting-first and Classic); provider admission and anchor/recipient decisions live in game-free `PartyProviderAdmission` / `ProviderTargetingPlanner` called by the live builders. Offline evidence only; in-game checks are owner acceptance by owner decision ([checklist](MANUAL-ACCEPTANCE.md#missing-beneficial-buffs--owner-in-game-acceptance-pending)). [Record](../planning/MISSING-BENEFICIAL-BUFFS-AUDIT.md).
 
