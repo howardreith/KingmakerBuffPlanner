@@ -1,7 +1,9 @@
 using System;
+using System.Linq;
 using System.Reflection;
 using KingmakerBuffPlanner.RuntimeTesting;
 using KingmakerBuffPlanner.UI;
+using UnityEngine;
 
 namespace KingmakerBuffPlanner.Tests
 {
@@ -17,6 +19,7 @@ namespace KingmakerBuffPlanner.Tests
             Run("ui-resolution-scaling-rendering-evidence-rejects-bad-root-and-nested-ownership", TestPlannerScalingEvidence);
             Run("ui-resolution-scaling-workspace-record-requires-observations-on-new-schema", TestScaledNativeRecord);
             Run("ui-resolution-scaling-clipped-controller-focus-cannot-inspect", () => TestResizeClippedFocus(root));
+            Run("ui-resolution-scaling-controller-reader-rewraps-open-description", () => TestResizeOpenControllerReader(root));
         }
 
         private static void TestPlannerScaleTable()
@@ -176,6 +179,82 @@ namespace KingmakerBuffPlanner.Tests
             ViewInputCall(fixture.Focus, "UpdateLayout", "offscreen-casting", bounds, true, "graph-scroll");
             ViewInputCall(fixture.Navigator, "Execute", inspect);
             Expect(descriptions == 1, "visible focus could not open its description after reflow");
+        }
+
+        private static void TestResizeOpenControllerReader(string root)
+        {
+            var fixture = new DescriptionViewFixture(root, "resize-open-reader");
+            object navigator = fixture.Navigator;
+            Type navigatorType = navigator.GetType();
+            var resolution = new PlannerResolution();
+            Func<Vector2> viewportSize = () => new Vector2(
+                resolution.LogicalWidth * .76f - 48f, resolution.LogicalHeight * .76f - 130f);
+            string description = string.Join(" ", Enumerable.Repeat("protective enhancement", 400)) +
+                "\nThe final sentence belongs inside the scrollable area.";
+
+            // Stand in for TMP's width-dependent measurement and writes to
+            // the RectTransform. The actual navigator runs the resize and close paths.
+            Func<float, float> measureText = width =>
+            {
+                int lines = 0;
+                foreach (string paragraph in description.Split('\n'))
+                {
+                    lines++;
+                    float used = 0f;
+                    foreach (string word in paragraph.Split(' '))
+                    {
+                        float wordWidth = word.Length * 10f;
+                        if (used > 0f && used + wordWidth > width)
+                        {
+                            lines++;
+                            used = 0f;
+                        }
+                        used += wordWidth + 10f;
+                    }
+                }
+                return lines * 24f;
+            };
+            float contentHeight = 0f, scrollOffset = 200f;
+            Type layoutType = navigatorType.GetNestedType("ReaderLayout", BindingFlags.NonPublic);
+            object layout = Activator.CreateInstance(layoutType, ViewInputMembers, null,
+                new object[] { viewportSize, measureText, (Action<float>)(value => contentHeight = value) }, null);
+            SetNative(navigator, "_readerLayout", layout);
+            object modal = DetachedViewObject(typeof(RectTransform));
+            SetNative(navigator, "_modal", modal);
+            SetNative(navigator, "_reader", DetachedViewObject(navigatorType.GetField("_reader", ViewInputMembers).FieldType));
+            SetNative(navigator, "_returnKey", fixture.FocusKey);
+            SetNative(navigator, "_keys", Activator.CreateInstance(navigatorType.GetField("_keys", ViewInputMembers).FieldType));
+            object dismissed = null;
+            SetNative(navigator, "_dismissModal", (Action<RectTransform>)(value => dismissed = value));
+
+            resolution.Observe(3440, 1440);
+            ViewInputCall(layout, "Resize");
+            float wideHeight = contentHeight;
+            Action restoreScroll = () => scrollOffset = PlannerResolution.ClampScrollOffset(
+                scrollOffset, contentHeight, viewportSize().y);
+            resolution.Observe(3840, 2160);
+            ViewInputCall(navigator, "ReflowAfterResize", true, restoreScroll);
+            Expect((bool)ViewInputCall(navigator, "get_ModalOpen") && dismissed == null,
+                "resizing dismissed the reader");
+            Expect(contentHeight > wideHeight && Near(scrollOffset, 200f),
+                "the open reader did not rewrap before restoring its scroll offset");
+
+            Vector2 narrow = viewportSize();
+            float position = 1f - scrollOffset / (contentHeight - narrow.y);
+            for (int page = 0; page < 32 && position > 0f; page++)
+                position = ControllerResultScroll.Next(position, contentHeight, narrow.y, 1);
+            scrollOffset = (1f - position) * (contentHeight - narrow.y);
+            Expect(Near(position, 0f) && scrollOffset + narrow.y >= measureText(narrow.x),
+                "the controller could not scroll far enough to reach the final line");
+
+            resolution.Observe(3440, 1440);
+            ViewInputCall(navigator, "ReflowAfterResize", true, restoreScroll);
+            Expect(Near(contentHeight, wideHeight) && Near(scrollOffset, wideHeight - viewportSize().y),
+                "expanding the reader did not clamp the offset to its shorter content");
+            ViewInputCall(fixture.Focus, "Restore", "plan/run");
+            Expect((bool)ViewInputCall(navigator, "CloseOwnedModal") && ReferenceEquals(dismissed, modal) &&
+                !(bool)ViewInputCall(navigator, "get_ModalOpen") && fixture.FocusKey == "plan/undo",
+                "closing the resized reader did not restore its original focus");
         }
     }
 }

@@ -29,6 +29,7 @@ namespace KingmakerBuffPlanner.UI
         private readonly Dictionary<string, RectTransform> _rects = new Dictionary<string, RectTransform>();
         private readonly Action _refreshLayout, _rebuild;
         private readonly Action<bool> _drawFocus;
+        private readonly Action<RectTransform> _dismissModal;
         private readonly Vector3[] _corners = new Vector3[4];
         private RectTransform _outline;
         private ScrollRect _readingScroll;
@@ -37,6 +38,7 @@ namespace KingmakerBuffPlanner.UI
         private TMP_Text _hint;
         private RectTransform _modal;
         private ScrollRect _reader;
+        private ReaderLayout _readerLayout;
         private ControllerSearchKeyboard _keyboard;
         private TMP_InputField _search;
         private TMP_Text _keyboardText;
@@ -54,6 +56,7 @@ namespace KingmakerBuffPlanner.UI
         {
             _keyboardPresentation = keyboardPresentation;
             _refreshLayout = RefreshLayout; _rebuild = Rebuild; _drawFocus = DrawFocus;
+            _dismissModal = DismissModal;
             _workspace = workspace; _kit = kit; _root = workspace.RootObject.transform;
             _hint = kit.Text(_root, "ControllerHints", "", PlannerTextRole.Body, 18, TextAlignmentOptions.MidlineLeft);
             KingmakerUiFactory.SetAnchors(_hint.rectTransform, 0, 0, 1, 0, 28, 28, 0, 0);
@@ -178,10 +181,20 @@ namespace KingmakerBuffPlanner.UI
             RebuildControls(true);
         }
 
-        internal void ReflowAfterResize(bool graphRebuilt)
+        internal void ReflowAfterResize(bool graphRebuilt, Action settleAndRestoreScroll)
         {
+            // A stretched reader can rewrap the same text into more lines.
+            // Update its extent before clamping any saved scroll positions.
+            _readerLayout?.Resize();
+            settleAndRestoreScroll();
+            if (_modal != null) return;
             if (graphRebuilt) RebuildControls(false);
-            if (_modal != null || _focus.ReadingScrollKey != null) return;
+            if (_focus.ReadingScrollKey == null) PreserveClippedFocus();
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private void PreserveClippedFocus()
+        {
             RectTransform focused;
             if (_focus.Key == null || !_rects.TryGetValue(_focus.Key, out focused) ||
                 focused == null || IsVisible(focused)) return;
@@ -549,9 +562,13 @@ namespace KingmakerBuffPlanner.UI
             RectTransform content = body.rectTransform;
             content.anchorMin = new Vector2(0, 1); content.anchorMax = new Vector2(1, 1); content.pivot = new Vector2(.5f, 1);
             content.sizeDelta = Vector2.zero;
+            _reader.content = content;
+            _readerLayout = new ReaderLayout(() => viewport.rect.size,
+                width => body.GetPreferredValues(body.text, width, 0f).y,
+                height => content.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, height));
             Canvas.ForceUpdateCanvases();
-            content.sizeDelta = new Vector2(0, Math.Max(viewport.rect.height, body.GetPreferredValues(body.text, viewport.rect.width, 0).y + 16));
-            _reader.content = content; _reader.verticalNormalizedPosition = 1;
+            _readerLayout.Resize();
+            _reader.verticalNormalizedPosition = 1;
             TMP_Text footer = _kit.Text(panel, "Hints", PlannerText.Get("pad.details.keys"), PlannerTextRole.Body, 18);
             KingmakerUiFactory.SetAnchors(footer.rectTransform, 0, 0, 1, 0, 24, 24, 0, 0);
             footer.rectTransform.pivot = new Vector2(.5f, 0); footer.rectTransform.sizeDelta = new Vector2(footer.rectTransform.sizeDelta.x, 48);
@@ -602,10 +619,38 @@ namespace KingmakerBuffPlanner.UI
         internal bool CloseOwnedModal()
         {
             if (_modal == null) return false;
-            _modal.gameObject.SetActive(false); UnityEngine.Object.Destroy(_modal.gameObject);
-            _modal = null; _reader = null; _keyboard = null; _search = null; _keys.Clear();
-            Rebuild(); _focus.Restore(_returnKey); _returnKey = null; DrawFocus(true);
+            _dismissModal(_modal);
+            _modal = null; _reader = null; _readerLayout = null; _keyboard = null; _search = null; _keys.Clear();
+            _rebuild(); _focus.Restore(_returnKey); _returnKey = null; _drawFocus(true);
             return true;
+        }
+
+        private static void DismissModal(RectTransform modal)
+        {
+            modal.gameObject.SetActive(false);
+            DestroyControl(modal);
+        }
+
+        private sealed class ReaderLayout
+        {
+            private readonly Func<Vector2> _viewportSize;
+            private readonly Func<float, float> _measureText;
+            private readonly Action<float> _setContentHeight;
+
+            internal ReaderLayout(Func<Vector2> viewportSize, Func<float, float> measureText,
+                Action<float> setContentHeight)
+            {
+                _viewportSize = viewportSize;
+                _measureText = measureText;
+                _setContentHeight = setContentHeight;
+            }
+
+            internal void Resize()
+            {
+                Vector2 viewport = _viewportSize();
+                if (viewport.x <= 0f || viewport.y <= 0f) return;
+                _setContentHeight(Math.Max(viewport.y, _measureText(viewport.x) + 16f));
+            }
         }
 
         public void Dispose()
