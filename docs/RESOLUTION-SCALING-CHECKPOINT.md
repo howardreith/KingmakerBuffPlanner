@@ -6,6 +6,10 @@ validation. Use the corrected tested product commit
 `e51cd6bc35c9f0f2a8d01a33d3ad4dcc78a2ce9a` for binary identity.
 Native visual and input acceptance remain pending. [PR #31](https://github.com/howardreith/KingmakerBuffPlanner/pull/31)
 
+The owner-authorized 0.6.23 release combines this repair with Acid Maw.
+The release record names the immutable release bytes for future native
+checks. [Release 0.6.23 record](RELEASE-0.6.23-RECORD.md)
+
 ## Controller reader review correction
 
 Independent source review of PR head

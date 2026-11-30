@@ -113,6 +113,10 @@ live run.
 
 ## Gameplay status
 
+The repair shipped in 0.6.23 alongside resolution scaling. The release
+record identifies the published binary for future gameplay testing.
+[Release 0.6.23 record](RELEASE-0.6.23-RECORD.md)
+
 Live gameplay pending. The guarded cast routes require a matching run-bound
 allowance and a disposable Acid Maw fixture. The lab has no Acid Maw
 allowance for these bytes. No game launch or Mods or save staging occurred.
