@@ -31,6 +31,7 @@ namespace KingmakerBuffPlanner.UI
         private PlannerScreenViewModel _viewModel;
         private RectTransform _root;
         private Canvas _canvas;
+        private PlannerCanvasScaler _scaling;
         private CanvasGroup _canvasGroup;
         private GraphicRaycaster _raycaster;
         private Image _blocker;
@@ -104,6 +105,20 @@ namespace KingmakerBuffPlanner.UI
         internal string ActiveRoutineId { get { return _viewModel.ActiveRoutineId; } }
         internal PlannerPresentationValidation LastValidation { get; private set; }
         internal CatalogLayoutDiagnostics LastCatalogDiagnostics { get; private set; }
+
+        internal bool TickGeometry()
+        {
+            if (_scaling.ObserveViewport())
+            {
+                var offsets = KingmakerUiFactory.CaptureScrollOffsets(_root);
+                KingmakerUiFactory.ForceLayout(_root);
+                _grid.Relayout();
+                KingmakerUiFactory.RestoreScrollOffsets(offsets);
+            }
+            return _scaling.Resolution.Available;
+        }
+
+        internal PlannerScalingEvidence ScalingForRuntime() { return _scaling.Capture(); }
 
         internal PlannerPresentationValidation ValidatePresentation()
         {
@@ -237,7 +252,7 @@ namespace KingmakerBuffPlanner.UI
                     _executeReadyOnly != null;
                 _readyOnlyButton.gameObject.SetActive(_executeReadyOnly != null);
             }
-            KingmakerUiFactory.ForceLayoutAndSnap(_root);
+            if (_scaling.Resolution.Available) KingmakerUiFactory.ForceLayout(_root);
             // Rebuilt rows (target portraits, cards) never take the
             // EventSystem selection, so only the hovered one highlights.
             KingmakerUiFactory.OwnPointerHighlights(_root);
@@ -255,12 +270,15 @@ namespace KingmakerBuffPlanner.UI
             IReadOnlyList<BuffCardViewModel> cards = _viewModel.Cards(out filters);
             if (model != null && cards.Count != 0 && !cards.Any(card => card.SourceId == model.SelectedSourceId))
                 model.SelectSource(cards[0].SourceId);
-            _grid.Bind(cards, preserveScroll);
+            _grid.Bind(cards, preserveScroll, _scaling.Resolution.Available);
             _catalogSummary.text = PlannerText.Get(cards.Count == 1 ? "classic.catalog.one" : "classic.catalog.many", cards.Count, filters.DisplayFilters);
             RefreshSelected();
-            KingmakerUiFactory.ForceLayoutAndSnap(_root);
-            RecordEnhancementRenderEvidence();
-            UpdateCatalogDiagnostics(filters);
+            if (_scaling.Resolution.Available)
+            {
+                KingmakerUiFactory.ForceLayout(_root);
+                RecordEnhancementRenderEvidence();
+                UpdateCatalogDiagnostics(filters);
+            }
         }
 
         private void RefreshSelected()
@@ -365,13 +383,15 @@ namespace KingmakerBuffPlanner.UI
 
         internal LiveRowRenderDiagnostics GetLiveRowRenderDiagnostics()
         {
-            KingmakerUiFactory.ForceLayoutAndSnap(_root);
+            RectTransform[] rects = _root.GetComponentsInChildren<RectTransform>(true);
+            Vector3[] scales = rects.Select(rect => rect.localScale).ToArray();
+            Quaternion[] rotations = rects.Select(rect => rect.localRotation).ToArray();
+            float canvasScale = _canvas.scaleFactor;
+            KingmakerUiFactory.ForceLayout(_root);
             PlannerSetupModel model = _session.Model;
             List<BuffCardView> cards = _grid.Cards.Where(card =>
                 card.Rect.gameObject.activeInHierarchy).Take(5).ToList();
             Text[] allText = _root.GetComponentsInChildren<Text>(true);
-            RectTransform[] pixelSnapRects = allText.Select(text => text.rectTransform)
-                .Concat(cards.Select(card => card.Rect)).Distinct().ToArray();
             return new LiveRowRenderDiagnostics
             {
                 ExpectedNames = cards.Select(card => card.Rect.GetComponentsInChildren<Text>(true)
@@ -399,10 +419,10 @@ namespace KingmakerBuffPlanner.UI
                     (_nativeTheme == null ? string.Empty :
                         "; native[" + _nativeTheme.Summary + "]"),
                 TextRenderingEvidence = BuildTextRenderingEvidence(),
-                NestedCanvasScalerCount = _root.GetComponentsInChildren<CanvasScaler>(true).Length,
-                FractionalRectCount = pixelSnapRects.Count(HasFractionalGeometry),
-                PixelSnapEvidence = "scope=text+active-cards;rects=" + pixelSnapRects.Length +
-                    ";fractional=" + pixelSnapRects.Count(HasFractionalGeometry)
+                Scaling = ScalingForRuntime(),
+                LayoutPreservedTransforms = _canvas.scaleFactor == canvasScale &&
+                    rects.Select(rect => rect.localScale).SequenceEqual(scales) &&
+                    rects.Select(rect => rect.localRotation).SequenceEqual(rotations)
             };
         }
 
@@ -484,6 +504,10 @@ namespace KingmakerBuffPlanner.UI
             _canvas.renderMode = RenderMode.ScreenSpaceOverlay;
             _canvas.overrideSorting = true;
             _canvas.sortingOrder = 32000;
+            // Legacy uGUI graphics align at render time in screen pixels.
+            // Keep the layout and raycasts in their original logical units.
+            _canvas.pixelPerfect = true;
+            _scaling = PlannerCanvasScaler.Attach(_canvas);
             _raycaster = _root.gameObject.AddComponent<GraphicRaycaster>();
             _canvasGroup = _root.gameObject.AddComponent<CanvasGroup>();
             _canvasGroup.alpha = 1f;
@@ -656,7 +680,7 @@ namespace KingmakerBuffPlanner.UI
             // Donor lookup is native-canvas scoped (P1: resolving from the
             // planner root cannot reach ServiceWindow paths); application
             // stays owned-scope on this root.
-            _nativeTheme = PlannerNativeThemeSurface.Attach(_root, _nativeCanvas);
+            _nativeTheme = PlannerNativeThemeSurface.Attach(_root, _nativeCanvas, _scaling.Resolution);
             // Every owned paper surface — main frame, blocker, nested modal
             // frames — is registered explicitly so the book donor reaches the
             // real rendered tree, not a few top-level names.
@@ -1032,16 +1056,6 @@ namespace KingmakerBuffPlanner.UI
                 (sample == null ? "missing" : RectEvidence(sample.rectTransform));
         }
 
-        private static bool HasFractionalGeometry(RectTransform rect)
-        {
-            if (rect == null) return false;
-            const float tolerance = 0.01f;
-            return Mathf.Abs(rect.anchoredPosition.x - Mathf.Round(rect.anchoredPosition.x)) > tolerance ||
-                Mathf.Abs(rect.anchoredPosition.y - Mathf.Round(rect.anchoredPosition.y)) > tolerance ||
-                Mathf.Abs(rect.sizeDelta.x - Mathf.Round(rect.sizeDelta.x)) > tolerance ||
-                Mathf.Abs(rect.sizeDelta.y - Mathf.Round(rect.sizeDelta.y)) > tolerance;
-        }
-
         private static bool IsRetired(string value)
         {
             string[] retired = { "Configured" + " only", "Show" + " hidden", "Advanced" + " Filters",
@@ -1210,7 +1224,7 @@ namespace KingmakerBuffPlanner.UI
             _scroll.verticalNormalizedPosition = 1f;
             Root.SetAsLastSibling();
             Root.gameObject.SetActive(true);
-            KingmakerUiFactory.ForceLayoutAndSnap(Root);
+            KingmakerUiFactory.ForceLayout(Root);
         }
 
         internal void Hide()

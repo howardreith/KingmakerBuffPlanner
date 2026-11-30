@@ -405,13 +405,21 @@ namespace KingmakerBuffPlanner.UI
         internal IReadOnlyList<BuffCardView> Cards { get { return _pool.Cards; } }
         internal BuffGridMetrics Metrics { get { return _metrics; } }
 
-        internal void Bind(IReadOnlyList<BuffCardViewModel> models, bool preserveScroll)
+        internal void Bind(IReadOnlyList<BuffCardViewModel> models, bool preserveScroll, bool viewportAvailable)
         {
-            Vector2 previous = _content.anchoredPosition;
             _models = models ?? new BuffCardViewModel[0];
+            if (!preserveScroll) _content.anchoredPosition = Vector2.zero;
+            if (!viewportAvailable) return;
             Canvas.ForceUpdateCanvases();
-            float width = Mathf.Max(920f, _viewport.rect.width);
-            float height = Mathf.Max(360f, _viewport.rect.height);
+            Relayout();
+        }
+
+        internal void Relayout()
+        {
+            Vector2 viewport = _viewport.rect.size;
+            Vector2 previous = _content.anchoredPosition;
+            float width = Mathf.Max(920f, viewport.x);
+            float height = Mathf.Max(360f, viewport.y);
             _metrics = BuffGridMetrics.Calculate(width, height);
             _nameHeights = new float[_models.Count];
             var requiredHeights = new float[_models.Count];
@@ -428,9 +436,8 @@ namespace KingmakerBuffPlanner.UI
                 _metrics.CellHeight, _metrics.VerticalSpacing);
             float contentHeight = Mathf.Max(height, 12f + _layout.ContentHeight);
             _content.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, contentHeight);
-            _content.anchoredPosition = preserveScroll
-                ? new Vector2(0, Mathf.Clamp(previous.y, 0, Mathf.Max(0, contentHeight - height)))
-                : Vector2.zero;
+            _content.anchoredPosition = new Vector2(0,
+                PlannerResolution.ClampScrollOffset(previous.y, contentHeight, viewport.y));
             _firstRow = -1;
             BindVisible(true);
         }
@@ -1028,7 +1035,7 @@ namespace KingmakerBuffPlanner.UI
             if (_scrollbar != null)
                 _scrollbar.size = ChooserScrollLayoutContract.ScrollbarHandleRatio(
                     viewportHeight, contentHeight);
-            KingmakerUiFactory.ForceLayoutAndSnap(Root);
+            KingmakerUiFactory.ForceLayout(Root);
             KingmakerUiFactory.FitButtonToCaption(
                 (RectTransform)_closeButton.transform, 96f, 34f);
             if (_rowsBound != null) _rowsBound(Root);
@@ -1183,7 +1190,7 @@ namespace KingmakerBuffPlanner.UI
             if (_scrollbar != null)
                 _scrollbar.size = ChooserScrollLayoutContract.ScrollbarHandleRatio(
                     viewportHeight, contentHeight);
-            KingmakerUiFactory.ForceLayoutAndSnap(Root);
+            KingmakerUiFactory.ForceLayout(Root);
             KingmakerUiFactory.FitButtonToCaption(
                 (RectTransform)_resetButton.transform, 150f, 34f);
             if (_rowsBound != null) _rowsBound(Root);
@@ -1412,7 +1419,7 @@ namespace KingmakerBuffPlanner.UI
             if (_scrollbar != null)
                 _scrollbar.size = ChooserScrollLayoutContract.ScrollbarHandleRatio(
                     viewportHeight, contentHeight);
-            KingmakerUiFactory.ForceLayoutAndSnap(Root);
+            KingmakerUiFactory.ForceLayout(Root);
             KingmakerUiFactory.FitButtonToCaption(
                 (RectTransform)_closeButton.transform, 96f, 34f);
             if (_rowsBound != null) _rowsBound(Root);
@@ -1623,7 +1630,7 @@ namespace KingmakerBuffPlanner.UI
             BindForecast();
             Root.SetAsLastSibling();
             Root.gameObject.SetActive(true);
-            KingmakerUiFactory.ForceLayoutAndSnap(Root);
+            KingmakerUiFactory.ForceLayout(Root);
             KingmakerUiFactory.FitButtonToCaption(
                 (RectTransform)_closeButton.transform, 96f, 34f);
             if (_rowsBound != null) _rowsBound(Root);

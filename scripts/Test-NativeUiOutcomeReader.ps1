@@ -74,4 +74,28 @@ foreach ($change in @(
     if (-not $refused) { throw 'Invalid schema-10 native UI policy evidence was admitted.' }
     $passed++
 }
-Write-Host "Native UI outcome reader: PASS=$passed FAIL=0 (synthetic offline records; schema 8/9 verdicts retained, schema 10 added)."
+$current.SchemaVersion = 11
+$current | Add-Member -NotePropertyName PlannerScaling -NotePropertyValue ([pscustomobject]@{
+    schemaVersion=1; pixelWidth=3440; pixelHeight=1440; rootOwners=1; nestedOwners=0
+    automaticRootOwner=$true; canvasScale=(4.0/3.0); logicalWidth=2580; logicalHeight=1080
+    projectedWidth=3440; projectedHeight=1440; valid=$true
+})
+Write-KbpJsonAtomic $path $current
+Assert-KbpScenarioOutcome $request
+$passed++
+$schema11 = $current | ConvertTo-Json -Depth 8
+foreach ($change in @(
+    {param($r) $r.PSObject.Properties.Remove('PlannerScaling')},
+    {param($r) $r.PlannerScaling.canvasScale=1},
+    {param($r) $r.PlannerScaling.rootOwners=2},
+    {param($r) $r.PlannerScaling.nestedOwners=1},
+    {param($r) $r.PlannerScaling.projectedWidth=6880})) {
+    $bad = $schema11 | ConvertFrom-Json
+    & $change $bad
+    Write-KbpJsonAtomic $path $bad
+    $refused=$false
+    try { Assert-KbpScenarioOutcome $request } catch { $refused=$_.Exception.Message -match 'planner scaling evidence' }
+    if (-not $refused) { throw 'Invalid schema-11 scaling evidence was admitted.' }
+    $passed++
+}
+Write-Host "Native UI outcome reader: PASS=$passed FAIL=0 (synthetic records, schemas 8 through 11)."

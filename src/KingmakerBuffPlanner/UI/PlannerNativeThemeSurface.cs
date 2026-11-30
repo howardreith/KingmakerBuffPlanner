@@ -16,6 +16,8 @@ namespace KingmakerBuffPlanner.UI
     {
         private PlannerNativeTheme _theme;
         private Component _nativeLookupRoot;
+        private PlannerResolution _resolution;
+        private float _paperHeight;
         private NativeThemeBindings _bindings;
         private readonly NativeThemeRecovery _recovery = new NativeThemeRecovery();
         private readonly HashSet<Button> _sounded = new HashSet<Button>();
@@ -32,7 +34,7 @@ namespace KingmakerBuffPlanner.UI
         private string _summary = string.Empty;
 
         internal static PlannerNativeThemeSurface Attach(RectTransform root,
-            Component nativeLookupRoot)
+            Component nativeLookupRoot, PlannerResolution resolution)
         {
             if (root == null) throw new ArgumentNullException("root");
             if (nativeLookupRoot == null)
@@ -41,6 +43,7 @@ namespace KingmakerBuffPlanner.UI
                 root.gameObject.GetComponent<PlannerNativeThemeSurface>() ??
                 root.gameObject.AddComponent<PlannerNativeThemeSurface>();
             surface._nativeLookupRoot = nativeLookupRoot;
+            surface._resolution = resolution;
             surface.Initialize();
             return surface;
         }
@@ -70,7 +73,7 @@ namespace KingmakerBuffPlanner.UI
         {
             if (surface == null || _parchments.Contains(surface)) return;
             _parchments.Add(surface);
-            surface.Apply(_sheetPaperDonor, _scrollPaperDonor, PaperUnavailableReason(), Screen.height);
+            surface.Apply(_sheetPaperDonor, _scrollPaperDonor, PaperUnavailableReason(), _resolution.LogicalHeight);
         }
 
         // A transient surface (the Clear plan dialog) leaves the theme when
@@ -141,12 +144,20 @@ namespace KingmakerBuffPlanner.UI
 
         private void RefreshParchment()
         {
+            _paperHeight = _resolution.LogicalHeight;
             string reason = PaperUnavailableReason();
             foreach (ParchmentSurface surface in _parchments)
-                surface.Apply(_sheetPaperDonor, _scrollPaperDonor, reason, Screen.height);
+                surface.Apply(_sheetPaperDonor, _scrollPaperDonor, reason, _paperHeight);
             foreach (ParchmentRule rule in _rules) rule.Apply(_scrollRuleDonor);
             foreach (ParchmentBackdrop backdrop in _backdrops)
                 backdrop.Apply(_tableBackdropDonor, Failure(NativeThemeCapability.TableBackdrop));
+        }
+
+        internal void ResizeParchment()
+        {
+            if (Mathf.Abs(_resolution.LogicalHeight - _paperHeight) < 0.01f) return;
+            RefreshParchment();
+            LogParchment();
         }
 
         // Logged once per distinct outcome after a whole binding pass (never

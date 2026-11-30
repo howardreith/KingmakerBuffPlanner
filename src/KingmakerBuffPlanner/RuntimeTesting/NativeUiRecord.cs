@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using KingmakerBuffPlanner.UI;
+using Newtonsoft.Json;
 
 namespace KingmakerBuffPlanner.RuntimeTesting
 {
@@ -211,6 +212,8 @@ namespace KingmakerBuffPlanner.RuntimeTesting
         public string PlannerTitle { get; set; }
         public List<string> PlannerVisibleLabels { get; } = new List<string>();
         public string PlannerTextFonts { get; set; }
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        internal PlannerScalingEvidence PlannerScaling { get; set; }
         public string SourceTabLayoutEvidence { get; set; }
         public List<NativeUiCaptionFit> SourceTabs { get; } = new List<NativeUiCaptionFit>();
         public NativeUiCastingPopup CastingPopup { get; set; }
@@ -319,9 +322,7 @@ namespace KingmakerBuffPlanner.RuntimeTesting
         public IList<string> Violations()
         {
             var violations = new List<string>();
-            if (SchemaVersion != 1 && SchemaVersion != 2 && SchemaVersion != 3 &&
-                SchemaVersion != 4 && SchemaVersion != 5 && SchemaVersion != 6 &&
-                SchemaVersion != 7 && SchemaVersion != 8 && SchemaVersion != 9 && SchemaVersion != 10)
+            if (SchemaVersion < 1 || SchemaVersion > 11)
                 violations.Add("schema:" + SchemaVersion);
             if (Stage != FactsStage && Stage != QualifyStage) violations.Add("stage:" + (Stage ?? "null"));
             violations.AddRange(Failures.Select(value => "failure:" + value));
@@ -333,6 +334,8 @@ namespace KingmakerBuffPlanner.RuntimeTesting
             if (Spellbooks.Count == 0 || !Spellbooks.Any(view => view.Shown))
                 violations.Add("spellbook-not-shown");
             if (!PlannerOpened) violations.Add("planner-not-opened");
+            if (SchemaVersion >= 11 && (PlannerScaling == null || !PlannerScaling.Valid))
+                violations.Add("planner-resolution-scaling");
             if (RunsStarted != 0) violations.Add("runs-started:" + RunsStarted);
             if (Stage == QualifyStage) violations.AddRange(QualifyViolations());
             return violations;

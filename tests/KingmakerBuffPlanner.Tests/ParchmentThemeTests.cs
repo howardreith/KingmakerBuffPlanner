@@ -429,7 +429,6 @@ namespace KingmakerBuffPlanner.Tests
                 // 0.6.11 refinement: the footer's idle ledger line is retired.
                 paper.Contains("PlannerParchmentPalette.WellWashAlpha") && !paper.Contains("PlannerParchmentPalette.LedgerWashAlpha"),
                 "the workspace frame does not take the scroll paper");
-            Expect(!view.Contains("ForceLayoutAndSnap"), "the workspace resets localScale under its paper layers");
             string theme = UiSource("PlannerNativeTheme.cs");
             Expect(theme.Contains("RequireContract((Image)values[0], NativeSpriteContract.ScrollPaper);") &&
                 theme.Contains("RequireContract((Image)values[0], NativeSpriteContract.ScrollRule);"),

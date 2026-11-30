@@ -199,6 +199,13 @@ namespace KingmakerBuffPlanner.UI
         public const float FrameInsetBottom = 24f;
         public const float FrameInsetTopMouse = 60f;
         public const float FrameInsetTopController = 112f;
+        internal const float FrameInsetSide = 24f;
+        internal const float GraphLeftMouse = 0.172f;
+        internal const float GraphLeftController = 0.24f;
+        internal const float GraphRight = 0.742f;
+        internal const float GraphHeaderHeight = 104f;
+        internal const float GraphScrollbarWidth = 16f;
+        internal const float GraphViewportInset = 3f;
         public const float LaneTopFraction = 0.895f;
         public const float LegacyLaneBottomFraction = 0.16f;
 
@@ -212,6 +219,23 @@ namespace KingmakerBuffPlanner.UI
         public static float FrameHeight(float screenHeight, bool controller)
         {
             return screenHeight - FrameInsetBottom - (controller ? FrameInsetTopController : FrameInsetTopMouse);
+        }
+
+        internal static float GraphLeft(bool controller)
+        {
+            return controller ? GraphLeftController : GraphLeftMouse;
+        }
+
+        internal static float GraphViewportWidth(float logicalWidth, bool controller)
+        {
+            return Math.Max(1f, (logicalWidth - 2f * FrameInsetSide) * (GraphRight - GraphLeft(controller)) -
+                GraphScrollbarWidth - 2f * GraphViewportInset);
+        }
+
+        internal static float GraphViewportHeight(float logicalHeight, bool controller)
+        {
+            return Math.Max(1f, ContentHeight(FrameHeight(logicalHeight, controller)) -
+                GraphHeaderHeight - 2f * GraphViewportInset);
         }
 
         public static float RowTop { get { return RowBottom + RowHeight; } }

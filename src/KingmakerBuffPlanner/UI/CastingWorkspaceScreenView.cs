@@ -56,6 +56,7 @@ namespace KingmakerBuffPlanner.UI
         private PlannerUiTheme _theme;
         private PlannerNativeThemeSurface _nativeTheme;
         private RectTransform _root;
+        private PlannerCanvasScaler _scaling;
         private RectTransform _frame;
         // WP7: the frame's native scroll paper (exact fallback: the flat
         // tint and outline above).
@@ -118,6 +119,7 @@ namespace KingmakerBuffPlanner.UI
         private ScrollRect _inspectorScroll;
         private bool _showedProblems;
         private Vector2 _laidOutViewportSize;
+        private bool _graphLayoutPending;
         internal string ProblemRevealCastingIdForRuntime { get; private set; }
         internal bool ProblemChipVisibleBeforeRevealForRuntime { get; private set; }
         internal float ProblemGraphScrollBeforeRevealForRuntime { get; private set; }
@@ -559,8 +561,9 @@ namespace KingmakerBuffPlanner.UI
         {
             TickWorkspaceKeyboard();
             TickClearPlan();
-            TickTooltip();
             _descriptionShownLastFrame = NativeDescriptionPresenter.IsOpen;
+            if (!_scaling.Resolution.Available) return;
+            TickTooltip();
             FitSourceTabs();
             if (_controllerNavigation != null) _controllerNavigation.NoteFrameEnd();
             if (_controllerAuthoring && !_controllerTextSettled)
@@ -669,9 +672,10 @@ namespace KingmakerBuffPlanner.UI
         // frame's height is only known once the canvas has laid it out.
         private void PlaceHeaderRule()
         {
-            if (_headerRule == null || _frame == null) return;
+            if (_headerRule == null || !_scaling.Resolution.Available) return;
             float height = _frame.rect.height;
-            if (height <= 0f) height = Screen.height - 84f;
+            if (height <= 0f) height = WorkspaceFooterLayout.FrameHeight(
+                _scaling.Resolution.LogicalHeight, _controllerAuthoring);
             float? offset = ParchmentHeaderRule.OffsetBelowTop(height);
             _headerRule.Rect.gameObject.SetActive(offset.HasValue);
             if (offset.HasValue) _headerRule.Rect.anchoredPosition = new Vector2(0f, -offset.Value);
@@ -803,18 +807,43 @@ namespace KingmakerBuffPlanner.UI
                 System.Diagnostics.Stopwatch.Frequency;
         }
 
-        // Geometry-only resize handling: no additional compiler or readiness
-        // path. A size change may re-arm one reveal; ordinary ticks do not.
+        // Reflow the visible geometry using the last graph model. A pending
+        // user reveal can complete after layout recovers.
         internal void TickGeometry()
         {
-            if (_disposed || _lastView == null || _graphViewport == null) return;
-            if ((_graphViewport.rect.size - _laidOutViewportSize).sqrMagnitude > 1f)
+            if (_disposed) return;
+            bool resolutionChanged = _scaling.ObserveViewport();
+            if (!_scaling.Resolution.Available || _lastView == null) return;
+            if (resolutionChanged || _graphLayoutPending ||
+                (_graphViewport.rect.size - _laidOutViewportSize).sqrMagnitude > 1f)
             {
-                RebuildGraph(_lastView);
-                if (_session.ProblemNavigation.Active) _session.ProblemNavigation.RequestReveal();
+                var offsets = KingmakerUiFactory.CaptureScrollOffsets(_root);
+                Canvas.ForceUpdateCanvases();
+                PlaceHeaderRule();
+                FitSourceTabs();
+                FitControllerCatalogueRows();
+                ResizeClearDialog();
+                _nativeTheme.ResizeParchment();
+                bool graphChanged = _graphLayoutPending ||
+                    (_graphViewport.rect.size - _laidOutViewportSize).sqrMagnitude > 1f;
+                if (graphChanged)
+                {
+                    _controllerNavigation.BeforeRebuild();
+                    RebuildGraph(_lastView, false);
+                    _nativeTheme.ApplyTo(_graphContent);
+                    KingmakerUiFactory.OwnPointerHighlights(_graphContent);
+                    PropagateUiLayer(_graphContent);
+                }
+                _controllerNavigation.ReflowAfterResize(graphChanged, () =>
+                {
+                    Canvas.ForceUpdateCanvases();
+                    KingmakerUiFactory.RestoreScrollOffsets(offsets);
+                });
             }
             RevealPendingProblem();
         }
+
+        internal PlannerScalingEvidence ScalingForRuntime() { return _scaling.Capture(); }
 
         private void RevealPendingProblem()
         {
@@ -1181,6 +1210,7 @@ namespace KingmakerBuffPlanner.UI
             canvas.planeDistance = nativeRootCanvas == null ? 100f : nativeRootCanvas.planeDistance;
             canvas.overrideSorting = true;
             canvas.sortingOrder = 32000;
+            _scaling = PlannerCanvasScaler.Attach(canvas);
             _root.gameObject.AddComponent<GraphicRaycaster>();
             _frameEndProbe = _root.gameObject.AddComponent<ExpectedStateFrameProbe>();
             if (_controllerAuthoring) _controllerTextProbe = _root.gameObject.AddComponent<PlannerWorkspaceTextFrameProbe>();
@@ -1190,7 +1220,7 @@ namespace KingmakerBuffPlanner.UI
             group.interactable = true;
             group.blocksRaycasts = true;
             KingmakerUiFactory.Stretch(_root);
-            _nativeTheme = PlannerNativeThemeSurface.Attach(_root, nativeCanvas);
+            _nativeTheme = PlannerNativeThemeSurface.Attach(_root, nativeCanvas, _scaling.Resolution);
             _kit = _controllerAuthoring ? PlannerNativeKit.Controller(nativeCanvas) : PlannerNativeKit.Resolve(nativeCanvas);
             // The native UI camera culls by layer: every owned object carries
             // the native canvas's layer (factory objects default to 0).
@@ -1205,7 +1235,9 @@ namespace KingmakerBuffPlanner.UI
             _nativeTheme.RegisterBackdrop(_backdrop);
             _frame = KingmakerUiFactory.CreateRect("Frame", _root);
             KingmakerUiFactory.AddFramedPanel(_frame, _theme.ParchmentPanel, _theme.GoldAccent, 2f);
-            KingmakerUiFactory.Stretch(_frame, 24, 24, 24, _controllerAuthoring ? 112 : 60);
+            KingmakerUiFactory.Stretch(_frame, WorkspaceFooterLayout.FrameInsetSide,
+                WorkspaceFooterLayout.FrameInsetSide, WorkspaceFooterLayout.FrameInsetBottom,
+                _controllerAuthoring ? WorkspaceFooterLayout.FrameInsetTopController : WorkspaceFooterLayout.FrameInsetTopMouse);
             // Everyday-use v1.2: one continuous scroll. The borrowed
             // two-page book sprite (with its central binding under the
             // graph connections) stays retired. WP7: the continuous
@@ -1220,6 +1252,7 @@ namespace KingmakerBuffPlanner.UI
             BuildGraphArea(_frame);
             BuildInspector(_frame);
             BuildFooter(_frame);
+            if (_scaling.Resolution.Available) Canvas.ForceUpdateCanvases();
             ApplyScrollPaper();
             foreach (ScrollRect lane in new[] { CatalogueScroll(), _graphScroll, _inspectorScroll })
                 NativeScrollbar(lane);
@@ -1446,8 +1479,12 @@ namespace KingmakerBuffPlanner.UI
 
         private void PropagateUiLayer()
         {
-            if (_root == null) return;
-            foreach (Transform node in _root.GetComponentsInChildren<Transform>(true))
+            if (_root != null) PropagateUiLayer(_root);
+        }
+
+        private void PropagateUiLayer(RectTransform scope)
+        {
+            foreach (Transform node in scope.GetComponentsInChildren<Transform>(true))
                 node.gameObject.layer = _uiLayer;
         }
 
@@ -1593,7 +1630,8 @@ namespace KingmakerBuffPlanner.UI
         private void BuildGraphArea(RectTransform frame)
         {
             RectTransform area = KingmakerUiFactory.CreateRect("Graph", frame);
-            KingmakerUiFactory.SetAnchors(area, _controllerAuthoring ? .24f : .172f, 0f, .742f,
+            KingmakerUiFactory.SetAnchors(area, WorkspaceFooterLayout.GraphLeft(_controllerAuthoring),
+                0f, WorkspaceFooterLayout.GraphRight,
                 WorkspaceFooterLayout.LaneTopFraction, 0f, 0f, WorkspaceFooterLayout.LaneBottom, 0f);
             // Banner: the selected buff, prominently, and the next step.
             RectTransform banner = KingmakerUiFactory.CreateRect("Banner", area);
@@ -1644,8 +1682,10 @@ namespace KingmakerBuffPlanner.UI
             AddLaneCaption(captions, "CasterCaption", PlannerText.Get("workspace.casterSource"), 0f, 0.36f);
             AddLaneCaption(captions, "CastingCaption", PlannerText.Get("workspace.castings"), 0.36f, 0.76f);
             AddLaneCaption(captions, "TargetCaption", PlannerText.Get("workspace.recipients"), 0.76f, 1f);
-            _graphScroll = KingmakerUiFactory.CreateScrollView("Scroll", area, _theme, out _graphContent, 16f);
-            KingmakerUiFactory.SetAnchors(RectOf(_graphScroll), 0f, 0f, 1f, 1f, 0f, 0f, 0f, 104f);
+            _graphScroll = KingmakerUiFactory.CreateScrollView("Scroll", area, _theme, out _graphContent,
+                WorkspaceFooterLayout.GraphScrollbarWidth);
+            KingmakerUiFactory.SetAnchors(RectOf(_graphScroll), 0f, 0f, 1f, 1f, 0f, 0f, 0f,
+                WorkspaceFooterLayout.GraphHeaderHeight);
             _graphViewport = _graphScroll.viewport;
             // Absolute placement: the graph lays itself out (no layout group),
             // so anchors and lines use the same computed geometry.
@@ -2230,8 +2270,6 @@ namespace KingmakerBuffPlanner.UI
                 {
                     name.enableAutoSizing = false; name.fontSize = 18;
                     name.enableWordWrapping = true;
-                    float width = Math.Max(100, _catalogueContent.rect.width - 64);
-                    rect.GetComponent<LayoutElement>().preferredHeight = Math.Max(64, name.GetPreferredValues(entry.Label, width, 0).y + (count.Length == 0 ? 16 : 32));
                 }
                 KingmakerUiFactory.Stretch(name.rectTransform, 54f, 8f, count.Length == 0 ? 5f : 20f, 6f);
                 if (count.Length != 0)
@@ -2249,6 +2287,22 @@ namespace KingmakerBuffPlanner.UI
                     _buffQuery.Length == 0 ? PlannerText.Get("catalog.empty") : PlannerText.Get("workspace.search.missing", _buffQuery),
                     PlannerTextRole.Secondary, 15f, TextAlignmentOptions.MidlineLeft);
                 KingmakerUiFactory.AddLayout(none.rectTransform, 30f);
+            }
+            FitControllerCatalogueRows();
+        }
+
+        private void FitControllerCatalogueRows()
+        {
+            if (!_controllerAuthoring || !_scaling.Resolution.Available) return;
+            float width = Math.Max(100, _catalogueContent.rect.width - 64);
+            foreach (Transform tile in _catalogueContent)
+            {
+                if (!tile.gameObject.activeSelf) continue;
+                Transform child = tile.Find("Name");
+                if (child == null) continue;
+                TMP_Text name = child.GetComponent<TMP_Text>();
+                tile.GetComponent<LayoutElement>().preferredHeight = Math.Max(64,
+                    name.GetPreferredValues(name.text, width, 0).y + (tile.Find("Count") == null ? 16 : 32));
             }
         }
 
@@ -2288,25 +2342,26 @@ namespace KingmakerBuffPlanner.UI
         }
 
         // The graph viewport's size. A just-created root canvas may not have
-        // taken the screen's size yet; the frame's anchors then give it
-        // (the canvas has no scaler, so canvas units are screen pixels).
+        // taken its final size yet. Predict the viewport using the same
+        // logical insets and anchors as the settled layout.
         private Vector2 GraphViewportSize()
         {
-            Canvas.ForceUpdateCanvases();
             Rect rect = _graphViewport.rect;
             if (rect.width > 300f && rect.height > 200f) return rect.size;
-            float frameWidth = Mathf.Max(800f, Screen.width - 48f);
-            float frameHeight = Mathf.Max(600f, WorkspaceFooterLayout.FrameHeight(Screen.height, _controllerAuthoring));
-            return new Vector2(frameWidth * (0.742f - 0.172f) - 16f,
-                WorkspaceFooterLayout.ContentHeight(frameHeight) - 104f);
+            return new Vector2(
+                WorkspaceFooterLayout.GraphViewportWidth(_scaling.Resolution.LogicalWidth, _controllerAuthoring),
+                WorkspaceFooterLayout.GraphViewportHeight(_scaling.Resolution.LogicalHeight, _controllerAuthoring));
         }
 
-        private void RebuildGraph(CastingGraphView view)
+        private void RebuildGraph(CastingGraphView view, bool preserveNormalizedScroll = true)
         {
-            float scroll = _graphScroll == null ? 1f : _graphScroll.verticalNormalizedPosition;
+            _graphLayoutPending = !_scaling.Resolution.Available;
+            if (_graphLayoutPending) return;
+            float scroll = preserveNormalizedScroll ? _graphScroll.verticalNormalizedPosition : 1f;
             KingmakerUiFactory.DestroyChildren(_graphContent);
+            Canvas.ForceUpdateCanvases();
             Vector2 viewport = GraphViewportSize();
-            _laidOutViewportSize = _graphViewport == null ? viewport : _graphViewport.rect.size;
+            _laidOutViewportSize = _graphViewport.rect.size;
             GraphLayoutMetrics m = MetricsFor(viewport.x);
             GraphLayoutResult layout = CastingGraphLayout.Compute(view, m);
             _lastLayout = layout;
@@ -2351,7 +2406,7 @@ namespace KingmakerBuffPlanner.UI
                 CastingGraphCasting casting = view.CastingById(placement.CastingId);
                 if (casting != null) BuildChip(chips, casting, placement, m);
             }
-            if (_graphScroll != null)
+            if (preserveNormalizedScroll)
             {
                 Canvas.ForceUpdateCanvases();
                 _graphScroll.verticalNormalizedPosition = Mathf.Clamp01(scroll);

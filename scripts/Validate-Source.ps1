@@ -531,12 +531,12 @@ if (-not $routineMembershipSource.Contains('RoutineMembershipChipViewModel') -or
 $assertions++
 
 $factorySource = Get-Content -LiteralPath (Join-Path $root 'src\KingmakerBuffPlanner\UI\KingmakerUiFactory.cs') -Raw
-if ($screenSource.Contains('AddComponent<CanvasScaler>') -or
-    -not $screenSource.Contains('ForceLayoutAndSnap(_root)') -or
-    -not $factorySource.Contains('resizeTextForBestFit = false') -or
+if (-not $factorySource.Contains('resizeTextForBestFit = false') -or
     -not $factorySource.Contains('LayoutRebuilder.ForceRebuildLayoutImmediate(root)')) {
-    throw 'Planner text must use fixed native-font rendering without a nested CanvasScaler and must pixel-snap after forced layout.'
+    throw 'Planner text must retain fixed native-font rendering and explicit layout settlement.'
 }
+# Scale ownership, the applied factor and pixel alignment are checked on the
+# rendered roots. Fractional logical rectangles are valid at fractional scale.
 if (-not $factorySource.Contains('viewportImage.color = Color.white') -or
     -not $factorySource.Contains('showMaskGraphic = false') -or
     -not $factorySource.Contains('layout.childControlHeight = true') -or

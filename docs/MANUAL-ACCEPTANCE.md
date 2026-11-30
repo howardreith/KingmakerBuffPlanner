@@ -1,3 +1,10 @@
+## Resolution scaling
+
+Both planner modes need rendered and input acceptance. Start with the
+720p guarded run after the lab clears the prior display transaction. Record
+the actual rendered size and scale from the candidate log or native UI
+evidence. [Matrix and owner checklist](RESOLUTION-SCALING-CHECKPOINT.md#native-acceptance-matrix)
+
 ## Greater Magic Fang — owner in-game acceptance (pending)
 
 Draft PR from branch `codex/kingmaker-buff-planner-greater-magic-fang`,

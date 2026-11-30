@@ -566,6 +566,12 @@ function Assert-KbpRuntimeResult {
         return
     }
     if ($Request.scenario -ceq 'live-ui-bootstrap') {
+        if ($Result.PSObject.Properties.Name -contains 'uiPlannerScaling' -and
+            (-not (Test-KbpPlannerScaling $Result.uiPlannerScaling) -or
+                -not [bool]$Result.uiPlannerScaling.pixelPerfect -or
+                -not [bool]$Result.uiLayoutPreservedTransforms)) {
+            throw 'Classic planner scaling, pixel alignment or layout transform evidence is invalid.'
+        }
         $screenshotPath = Join-Path $Request.evidenceDirectory 'planner-render.png'
         if (-not (Test-Path -LiteralPath $screenshotPath -PathType Leaf) -or
             [string]$Result.uiRenderScreenshotSha256 -cne (Get-KbpSha256 $screenshotPath) -or
@@ -1681,6 +1687,11 @@ function Assert-KbpScenarioOutcome {
             -not [bool]$record.NativePopupOpened -or -not [bool]$record.PlannerOpened) {
             throw "The native UI scenario run is inconsistent with a PASS: $path"
         }
+        if ([int]$record.SchemaVersion -ge 11 -and
+            ($record.PSObject.Properties.Name -notcontains 'PlannerScaling' -or
+                -not (Test-KbpPlannerScaling $record.PlannerScaling))) {
+            throw 'Native UI planner scaling evidence is missing or invalid.'
+        }
         $requiredCaptures = @('nui-hud.png', 'nui-native-popup.png', 'nui-planner-casting.png',
             'nui-planner-popup.png', 'nui-gamelog.png')
         if ([int]$record.SchemaVersion -ge 5) {
@@ -2078,6 +2089,25 @@ function Get-KbpSessionDisplaySize {
 }
 
 # Whether a <width>x<height> window fits the display.
+function Test-KbpPlannerScaling($Scaling) {
+    if ($null -eq $Scaling) { return $false }
+    foreach ($name in @('schemaVersion','pixelWidth','pixelHeight','rootOwners','nestedOwners',
+            'automaticRootOwner','canvasScale','logicalWidth','logicalHeight','projectedWidth','projectedHeight','valid')) {
+        if ($Scaling.PSObject.Properties.Name -notcontains $name) { return $false }
+    }
+    $width = [double]$Scaling.pixelWidth
+    $height = [double]$Scaling.pixelHeight
+    $factor = [Math]::Max(1.0, [Math]::Min($width / 1920.0, $height / 1080.0))
+    return $Scaling.schemaVersion -eq 1 -and $width -gt 0 -and $height -gt 0 -and
+        $Scaling.rootOwners -eq 1 -and $Scaling.nestedOwners -eq 0 -and
+        $Scaling.valid -eq $true -and $Scaling.automaticRootOwner -eq $true -and
+        [Math]::Abs($Scaling.canvasScale - $factor) -lt 0.001 -and
+        [Math]::Abs($Scaling.logicalWidth * $factor - $width) -le 2 -and
+        [Math]::Abs($Scaling.logicalHeight * $factor - $height) -le 2 -and
+        [Math]::Abs($Scaling.projectedWidth - $width) -le 2 -and
+        [Math]::Abs($Scaling.projectedHeight - $height) -le 2
+}
+
 function Test-KbpDisplayModeSupported {
     param([Parameter(Mandatory = $true)][string]$Size, [Parameter(Mandatory = $true)][string]$DisplaySize)
     if ($Size -notmatch '^([0-9]+)x([0-9]+)$') { return $false }

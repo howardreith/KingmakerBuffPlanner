@@ -47,7 +47,7 @@ namespace KingmakerBuffPlanner.RuntimeTesting
             "inventory", "character", "spellbook",
             "key:OpenInventory", "key:OpenChracterScreen", "key:OpenSpells", "key:OpenJournal"
         };
-        private readonly NativeUiRecord _nativeUi = new NativeUiRecord();
+        private readonly NativeUiRecord _nativeUi = new NativeUiRecord { SchemaVersion = 11 };
         private int _nativeUiStep;
         private Stopwatch _nativeUiClock = new Stopwatch();
         private bool _nativeUiWritten;
@@ -591,6 +591,7 @@ namespace KingmakerBuffPlanner.RuntimeTesting
                         _nativeUi.PlannerVisibleLabels.AddRange(view.VisibleLabelsForRuntime().Distinct().Take(400));
                         _nativeUi.PlannerTextFonts = TextFontSummary(view.RootObject);
                         Canvas.ForceUpdateCanvases();
+                        _nativeUi.PlannerScaling = view.ScalingForRuntime();
                         if (_request.Parameters.ContainsKey("acceptanceGameLocale"))
                             ObserveLocalizedWorkspace(view, session);
                         _nativeUi.SourceTabLayoutEvidence = view.SourceTabFitForRuntime;

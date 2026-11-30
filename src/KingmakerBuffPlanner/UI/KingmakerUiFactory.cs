@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Events;
 using UnityEngine.UI;
@@ -489,28 +490,38 @@ namespace KingmakerBuffPlanner.UI
                 rect.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, requiredHeight);
         }
 
-        internal static void ForceLayoutAndSnap(RectTransform root)
+        internal static void ForceLayout(RectTransform root)
         {
             if (root == null) return;
             Canvas.ForceUpdateCanvases();
             LayoutRebuilder.ForceRebuildLayoutImmediate(root);
             Canvas.ForceUpdateCanvases();
-            foreach (RectTransform rect in root.GetComponentsInChildren<RectTransform>(true))
+        }
+
+        // All owned vertical scroll contents are top-anchored. Keep their
+        // logical offset through reflow, clamping only to the new extent.
+        internal static Dictionary<ScrollRect, float> CaptureScrollOffsets(RectTransform scope)
+        {
+            var offsets = new Dictionary<ScrollRect, float>();
+            foreach (ScrollRect scroll in scope.GetComponentsInChildren<ScrollRect>(false))
+                if (scroll.vertical && scroll.content != null && scroll.viewport != null)
+                    offsets.Add(scroll, scroll.content.anchoredPosition.y);
+            return offsets;
+        }
+
+        internal static void RestoreScrollOffsets(Dictionary<ScrollRect, float> offsets)
+        {
+            foreach (KeyValuePair<ScrollRect, float> entry in offsets)
             {
-                rect.localScale = Vector3.one;
-                Vector2 anchored = rect.anchoredPosition;
-                Vector2 size = rect.sizeDelta;
-                rect.anchoredPosition = new Vector2(Mathf.Round(anchored.x), Mathf.Round(anchored.y));
-                rect.sizeDelta = new Vector2(Mathf.Round(size.x), Mathf.Round(size.y));
-                if (rect.anchorMin.x != rect.anchorMax.x || rect.anchorMin.y != rect.anchorMax.y)
-                {
-                    Vector2 min = rect.offsetMin;
-                    Vector2 max = rect.offsetMax;
-                    rect.offsetMin = new Vector2(Mathf.Round(min.x), Mathf.Round(min.y));
-                    rect.offsetMax = new Vector2(Mathf.Round(max.x), Mathf.Round(max.y));
-                }
+                ScrollRect scroll = entry.Key;
+                if (scroll == null || scroll.content == null || scroll.viewport == null) continue;
+                Vector2 position = scroll.content.anchoredPosition;
+                float offset = PlannerResolution.ClampScrollOffset(entry.Value, scroll.content.rect.height,
+                    scroll.viewport.rect.height);
+                if (position.y == offset) continue;
+                scroll.content.anchoredPosition = new Vector2(position.x, offset);
+                if (offset != entry.Value) scroll.StopMovement();
             }
-            Canvas.ForceUpdateCanvases();
         }
     }
 }
