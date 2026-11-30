@@ -1,3 +1,4 @@
+using System.Globalization;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -31,6 +32,8 @@ namespace KingmakerBuffPlanner.UI
             // Apply now through CanvasScaler, independent of the order of
             // the planner tick and Unity's CanvasScaler.Update.
             Handle();
+            Debug.Log("[KBP-UI-SCALE] " + name + ";pixels=" + _resolution.Width + "x" +
+                _resolution.Height + ";canvasScale=" + _canvas.scaleFactor.ToString("0.####", CultureInfo.InvariantCulture));
             return true;
         }
 

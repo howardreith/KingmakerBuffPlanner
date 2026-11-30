@@ -32,6 +32,8 @@ namespace KingmakerBuffPlanner.UI
         private readonly Vector3[] _corners = new Vector3[4];
         private RectTransform _outline;
         private ScrollRect _readingScroll;
+        private ScrollRect _resizeFocusScroll;
+        private float _resizeFocusOffset;
         private TMP_Text _hint;
         private RectTransform _modal;
         private ScrollRect _reader;
@@ -131,6 +133,19 @@ namespace KingmakerBuffPlanner.UI
         internal void NoteFrameEnd()
         {
             if (_disposed || _modal != null || (_keyboardPresentation && !_keyboardFocusActive)) return;
+            if (_resizeFocusScroll != null)
+            {
+                RectTransform focused;
+                if (_resizeFocusScroll.content != null &&
+                    Mathf.Abs(_resizeFocusOffset - _resizeFocusScroll.content.anchoredPosition.y) < 0.01f &&
+                    _focus.Key != null && _rects.TryGetValue(_focus.Key, out focused) &&
+                    focused != null && !IsVisible(focused))
+                {
+                    DrawPaneFocus(_resizeFocusScroll);
+                    return;
+                }
+                _resizeFocusScroll = null;
+            }
             // Layout and scroll inertia can move a control without a new input.
             if (_focus.ReadingScrollKey != null)
             {
@@ -157,12 +172,23 @@ namespace KingmakerBuffPlanner.UI
 
         internal void Rebuild()
         {
+            _resizeFocusScroll = null;
             RebuildControls(true);
         }
 
-        internal void RebuildAfterResize()
+        internal void ReflowAfterResize(bool graphRebuilt)
         {
-            RebuildControls(false);
+            if (graphRebuilt) RebuildControls(false);
+            if (_modal != null || _focus.ReadingScrollKey != null) return;
+            RectTransform focused;
+            if (_focus.Key == null || !_rects.TryGetValue(_focus.Key, out focused) ||
+                focused == null || IsVisible(focused)) return;
+            ScrollRect scroll = focused.GetComponentInParent<ScrollRect>();
+            if (scroll == null || scroll.content == null) return;
+            // Preserve the exact focus key and the scroll offset if reflow
+            // clips the control. A pane outline stays visible until input.
+            _resizeFocusScroll = scroll;
+            _resizeFocusOffset = scroll.content.anchoredPosition.y;
         }
 
         private void RebuildControls(bool reveal)
@@ -223,7 +249,7 @@ namespace KingmakerBuffPlanner.UI
             }
             if (scopeId == "Workspace" && _resourcesOrigin != null)
             { _focus.Restore(_resourcesOrigin); _resourcesOrigin = null; }
-            if (_focus.ReadingScrollKey != null && _readingScroll != null &&
+            if (reveal && _focus.ReadingScrollKey != null && _readingScroll != null &&
                 Path(_readingScroll.transform, _root) == _focus.ReadingScrollKey)
             {
                 RefreshLayout();
@@ -231,7 +257,7 @@ namespace KingmakerBuffPlanner.UI
                 { DrawPaneFocus(_readingScroll); return; }
                 _readingScroll = null;
             }
-            else if (_focus.ReadingScrollKey != null)
+            else if (reveal && _focus.ReadingScrollKey != null)
             { _focus.ClearReading(); _readingScroll = null; }
             DrawFocus(reveal);
         }
@@ -286,6 +312,7 @@ namespace KingmakerBuffPlanner.UI
         {
             if (_disposed || _workspace.NativeDescriptionBlocksWorkspace) return;
             if (!_workspace.ClearPlanAllowsCommand(command)) return;
+            _resizeFocusScroll = null;
             if (_keyboardPresentation) _keyboardFocusActive = true;
             if (_keyboard != null)
             {

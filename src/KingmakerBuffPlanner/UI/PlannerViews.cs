@@ -370,8 +370,6 @@ namespace KingmakerBuffPlanner.UI
         private BuffGridLayout _layout;
         private float[] _nameHeights = new float[0];
         private int _firstRow = -1;
-        private Vector2 _laidOutViewport;
-        private bool _layoutPending;
 
         internal BuffGridView(RectTransform parent, PlannerUiTheme theme,
             Func<string, Sprite> icon, Action<string> select,
@@ -410,7 +408,6 @@ namespace KingmakerBuffPlanner.UI
         internal void Bind(IReadOnlyList<BuffCardViewModel> models, bool preserveScroll, bool viewportAvailable)
         {
             _models = models ?? new BuffCardViewModel[0];
-            _layoutPending = true;
             if (!preserveScroll) _content.anchoredPosition = Vector2.zero;
             if (!viewportAvailable) return;
             Canvas.ForceUpdateCanvases();
@@ -420,9 +417,6 @@ namespace KingmakerBuffPlanner.UI
         internal void Relayout()
         {
             Vector2 viewport = _viewport.rect.size;
-            if (!_layoutPending && (viewport - _laidOutViewport).sqrMagnitude < 0.25f) return;
-            _layoutPending = false;
-            _laidOutViewport = viewport;
             Vector2 previous = _content.anchoredPosition;
             float width = Mathf.Max(920f, viewport.x);
             float height = Mathf.Max(360f, viewport.y);

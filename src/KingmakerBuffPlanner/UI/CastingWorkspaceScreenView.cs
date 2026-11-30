@@ -836,7 +836,7 @@ namespace KingmakerBuffPlanner.UI
                 }
                 Canvas.ForceUpdateCanvases();
                 KingmakerUiFactory.RestoreScrollOffsets(offsets);
-                if (graphChanged) _controllerNavigation.RebuildAfterResize();
+                _controllerNavigation.ReflowAfterResize(graphChanged);
             }
             RevealPendingProblem();
         }
