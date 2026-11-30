@@ -146,6 +146,56 @@ elseif (-not [string]::IsNullOrWhiteSpace($NativeUiStage)) {
 
 $requestedWhatIf = [bool]$WhatIfPreference
 $WhatIfPreference = $false
+# Kingmaker native-test reservation (docs/NATIVE-RESERVATION.md): a real run
+# reserves before any mutable read (session display, installed loader, saves,
+# Steam safety, run-ID availability) and holds it for the whole process; the
+# in-process deployment and restoration borrow it for exactly this run. It is
+# released last, after the final process observation and only when the run's
+# restoration is verified; a refusal before any shared change releases it;
+# anything else keeps it for the owner. WhatIf never reserves.
+# An allowance-bound scenario needs the explicit run ID its allowance names
+# (an argument check, before anything is reserved or read).
+if (@('live-cast-probe', 'live-cast-qual', 'live-classic-cast', 'live-workspace-physical') -contains $Scenario -and [string]::IsNullOrWhiteSpace($RunId)) {
+    throw "$($Scenario.ToLowerInvariant()) requires an explicit -RunId matching the allowance."
+}
+$launchRunId = if ([string]::IsNullOrWhiteSpace($RunId)) {
+    [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssfffffffZ') + '-' + $Scenario
+} else { $RunId }
+$launchLease = $null
+$launchLeaseSettled = $false
+# What the transaction this run enters creates; nothing shared changes
+# before it, so it decides whether a stop leaves work of this run.
+$launchProvenance = @{ created = $false }
+# Configuration only (GamePath.props), never an installation probe, before the reservation.
+$launchTargets = @($script:KbpRuntimeStateRoot, $script:KbpRuntimeStagingRoot, $script:KbpRuntimeBackupRoot,
+    $script:KbpRuntimeEvidenceRoot, (Get-KbpConfiguredGamePath))
+if (-not $requestedWhatIf) {
+    $launchLease = Enter-KbpNativeReservation -RunId $launchRunId -Purpose 'runtime-launch' -StateRoot $script:KbpRuntimeStateRoot -Targets $launchTargets -Installation ([string]$launchTargets[-1])
+}
+$launchLeaseLost = $null
+$launchLatch = $null
+# A fresh ownership check (never cached) before each shared action, through
+# one latch: the first loss - this process's, or one a borrowed helper (the
+# deployment, the restoration) recorded as the run's incident - is terminal
+# for every later shared action of this run.
+function Test-KbpLaunchLease([string]$Progress = 'launcher') {
+    if ($null -eq $launchLease) { return $true }
+    $owned = Test-KbpLeaseLatch $launchLatch $Progress
+    if (-not $owned -and $null -eq $script:launchLeaseLost) { $script:launchLeaseLost = $launchLatch.Lost }
+    return $owned
+}
+try {
+# The latch begins inside the cleanup protection of the reservation.
+if ($null -ne $launchLease) { Invoke-KbpTestPause 'launch-initialization' }
+if ($null -ne $launchLease) { $launchLatch = New-KbpLeaseLatch $launchRunId ([string]$launchLease.token) $script:KbpRuntimeStateRoot $launchTargets }
+if ($null -ne $launchLease) { Invoke-KbpTestPause 'launch-reserved' }
+# Offline tests only: a launcher under private test lab roots stops here,
+# before any installation, save, display, registry or Steam access.
+if ($null -ne $script:KbpTestGamePath) { throw 'Stopped at the private test boundary (no installation, save, display, registry or Steam access).' }
+# The installation the run accesses is the one it reserved.
+if ($null -ne $launchLease -and [IO.Path]::GetFullPath((Get-KbpGamePath)).TrimEnd('\') -ine [string]$launchTargets[-1]) {
+    throw "The configured Kingmaker folder resolves elsewhere than the reserved one ($($launchTargets[-1])); nothing was read."
+}
 # Review of f7726c9..1332ed8, P3-J: ValidateSet binds case-insensitively,
 # but every later comparison is case-sensitive; continue with the
 # canonical spelling of each value (for example -Scenario LIVE-CAST-QUAL).
@@ -330,7 +380,7 @@ if (($FixtureFamily -ceq 'Advanced') -ne ($CompatibilityProfileId -ceq 'advanced
 $compatibilityProfile = Get-KbpCompatibilityProfile $CompatibilityProfileId
 # Preflight, before anything is deployed: the profile's optional-mod fixtures and the selected loader row.
 $loaderIdentity = Get-KbpLoaderIdentity $LoaderId
-$installedLoader = Assert-KbpInstallationPreflight -Profile $compatibilityProfile -Loader $loaderIdentity
+$installedLoader = Assert-KbpInstallationPreflight -Profile $compatibilityProfile -Loader $loaderIdentity -KingmakerInstallDir ([string]$launchTargets[-1])
 $expectedOptionalMods = @($compatibilityProfile.mods | ForEach-Object {
     [ordered]@{
         ummId = $_.ummId
@@ -388,7 +438,7 @@ if ($null -ne $cfAllowanceJson) {
 $steamSafety = Assert-KbpSteamSafety -SteamPath $SteamPath
 & (Join-Path $PSScriptRoot 'Deploy-Local.ps1') -PackagePath $package -ExpectedPackageSha256 $buildManifest.packageSha256 `
     -RunId 'runtime-whatif-preflight' -CompatibilityProfileId $CompatibilityProfileId -LoaderId $LoaderId `
-    -WhatIf -Confirm:$false
+    -KingmakerInstallDir ([string]$launchTargets[-1]) -WhatIf -Confirm:$false
 $WhatIfPreference = $requestedWhatIf
 $shouldProceed = $false
 $decisionFailure = $null
@@ -428,9 +478,7 @@ if ($Scenario -ceq 'live-workspace-manual' -and
 }
 $ConfirmPreference = 'None'
 $WhatIfPreference = $false
-$runId = if ([string]::IsNullOrWhiteSpace($RunId)) {
-    [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssfffffffZ') + '-' + $Scenario
-} else { $RunId }
+$runId = $launchRunId
 $evidence = Join-Path $script:KbpRuntimeEvidenceRoot $runId
 $transactionRecord = Join-Path $script:KbpRuntimeStateRoot "transactions\$runId"
 if ((Test-Path -LiteralPath $evidence) -or (Test-Path -LiteralPath $transactionRecord)) {
@@ -464,65 +512,134 @@ $screenEvidence = $null
 $screenEvidenceFailure = $null
 $displayFailure = $null
 $restoreFailure = $null
+$reservationFailure = $null
 $runFailure = $null
 $runSucceeded = $false
 $result = $null
 try {
-    $statePath = & (Join-Path $PSScriptRoot 'Deploy-Local.ps1') -PackagePath $package -ExpectedPackageSha256 $buildManifest.packageSha256 `
-        -RunId $runId -CompatibilityProfileId $CompatibilityProfileId -LoaderId $LoaderId `
-        -Confirm:$false | Select-Object -Last 1
-    $transactionEntered = $true
-    # Final review C2 and its re-review: the saves are read only once this
-    # run holds its lock (the other lab checks it), the baseline is kept
-    # beside the transaction before anything runs, and the WORKING save bound
-    # above (and by any allowance) must still be the same bytes.
-    if ($null -ne $savePair) {
-        $protectedBefore = Get-KbpSaveFolderSnapshot -SaveRoot $protectedSaveRoot
-        $protectedBaselinePath = Save-KbpProtectedSaveBaseline -TransactionDirectory (Split-Path -Parent $statePath) `
-            -RunId $runId -Scenario $Scenario -FixtureFamily $FixtureFamily `
-            -WorkingFileName ([string]$savePair.working.fileName) -SaveRoot $protectedSaveRoot -Snapshot $protectedBefore
-        $workingBefore = $protectedBefore[[string]$savePair.working.fileName]
-        if ($null -eq $workingBefore -or [string]$workingBefore.sha256 -cne [string]$savePair.working.sha256) {
-            throw "The WORKING save changed after it was bound: $($savePair.working.fileName)"
+    # Pure checks under the reservation, before any shared change (a refusal
+    # here releases it): the WORKING save still has its bound bytes and the
+    # display mode still fits the session.
+    if ($null -ne $savePair -and (Get-KbpSha256 ([string]$savePair.working.path)) -cne [string]$savePair.working.sha256) {
+        throw "The WORKING save no longer has its bound bytes: $($savePair.working.fileName)"
+    }
+    if ($null -ne $displaySize -and -not (Test-KbpDisplayModeSupported -Size $displaySize -DisplaySize ([string](Get-KbpSessionDisplaySnapshot).primarySize))) {
+        throw "DisplayMode $DisplayMode no longer fits the session display; nothing was launched."
+    }
+    # The run's restoration obligations, journaled with the transaction's
+    # first state (before any is incurred), so release requires their typed
+    # completion evidence.
+    $runObligations = [ordered]@{}
+    if ($null -ne $savePair) { $runObligations.protectedSaves = Join-Path $transactionRecord 'protected-saves-before.json' }
+    if ($Scenario -ceq 'live-heroism-fixture-prepare' -and $null -ne $savePair) { $runObligations.heroismPreparation = Join-Path $evidence 'heroism-preparation-transaction.json' }
+    if ($null -ne $displaySize) {
+        $runObligations.displayPhysical = Join-Path $transactionRecord 'display-physical.json'
+        $runObligations.displayRegistry = Join-Path $transactionRecord 'display-registry.json'
+    }
+    # Final review C2 and its re-reviews: every restoration baseline is taken
+    # by the transaction once this run holds its deployment lock (the other
+    # lab checks it) and before anything is staged, and is durable before it
+    # returns: the saves (the WORKING save, bound above and by any allowance,
+    # re-read as bytes), the Heroism preimage, the session display and the
+    # game registry key, each observed there.
+    $launchCapture = @{}
+    $launchRegistryKey = $script:KbpGameRegistryKey
+    $launchBaselines = {
+        param([string]$TransactionDirectory)
+        if ($null -ne $displaySize) {
+            $displayLocked = Get-KbpSessionDisplaySnapshot
+            if (-not (Test-KbpDisplayModeSupported -Size $displaySize -DisplaySize ([string]$displayLocked.primarySize))) {
+                throw "DisplayMode $DisplayMode no longer fits the session display $($displayLocked.primarySize); nothing was launched."
+            }
+            $registryLocked = Get-KbpRegistryValueSnapshot -KeyPath $launchRegistryKey
         }
-        if ($Scenario -ceq 'live-heroism-fixture-prepare') {
-            Save-KbpHeroismWorkingBackup -WorkingPath $savePair.working.path -EvidenceDirectory $evidence `
-                -ExpectedSha256 $savePair.working.sha256 -RunId $runId
+        if ($null -ne $savePair) {
+            $savesLocked = Get-KbpSaveFolderSnapshot -SaveRoot $protectedSaveRoot
+            $workingLocked = $savesLocked[[string]$savePair.working.fileName]
+            if ($null -eq $workingLocked -or [string]$workingLocked.sha256 -cne [string]$savePair.working.sha256) {
+                throw "The WORKING save changed after it was bound: $($savePair.working.fileName)"
+            }
+            $launchCapture.protectedBaselinePath = Save-KbpProtectedSaveBaseline -TransactionDirectory $TransactionDirectory `
+                -RunId $runId -Scenario $Scenario -FixtureFamily $FixtureFamily `
+                -WorkingFileName ([string]$savePair.working.fileName) -SaveRoot $protectedSaveRoot -Snapshot $savesLocked
+            $launchCapture.protectedBaselineSha256 = $script:KbpLastWrittenJsonSha256
+            $launchCapture.protectedBefore = $savesLocked
+            if ($Scenario -ceq 'live-heroism-fixture-prepare') {
+                Save-KbpHeroismWorkingBackup -WorkingPath $savePair.working.path -EvidenceDirectory $evidence `
+                    -ExpectedSha256 $savePair.working.sha256 -RunId $runId
+            }
+        }
+        if ($null -ne $displaySize) {
+            # The physical state the run owns for verification, observed under
+            # the lock; a pre-lock user change is not misattributed to the run.
+            Save-KbpPhysicalDisplaySnapshotFile -Path (Join-Path $TransactionDirectory 'display-physical.json') `
+                -Snapshot $displayLocked -RunId $runId -ExpectedWindowSize $displaySize
+            $launchCapture.displayPhysicalBefore = $displayLocked
+            $launchCapture.displayPhysicalPath = Join-Path $TransactionDirectory 'display-physical.json'
+            $launchCapture.displayPhysicalSha256 = $script:KbpLastWrittenJsonSha256
+            Save-KbpRegistrySnapshotFile -Path (Join-Path $TransactionDirectory 'display-registry.json') -KeyPath $launchRegistryKey `
+                -Snapshot $registryLocked -RunId $runId
+            $launchCapture.displayRegistryPath = Join-Path $TransactionDirectory 'display-registry.json'
+            $launchCapture.displayRegistrySha256 = $script:KbpLastWrittenJsonSha256
+        }
+    }
+    try {
+        $statePath = & (Join-Path $PSScriptRoot 'Deploy-Local.ps1') -PackagePath $package -ExpectedPackageSha256 $buildManifest.packageSha256 `
+            -RunId $runId -CompatibilityProfileId $CompatibilityProfileId -LoaderId $LoaderId -ReservationToken $launchLease.token `
+            -Obligations $runObligations -BeforeStaging $launchBaselines -Provenance $launchProvenance -KingmakerInstallDir ([string]$launchTargets[-1]) `
+            -Confirm:$false | Select-Object -Last 1
+        $transactionEntered = $true
+    }
+    finally {
+        # The baselines the transaction took are this run's. A transaction
+        # that failed after its baseline step keeps this run's lock (it does
+        # not roll back): the cleanup below settles it under that lock.
+        $protectedBaselinePath = $launchCapture['protectedBaselinePath']
+        $protectedBefore = $launchCapture['protectedBefore']
+        $displayPhysicalBefore = $launchCapture['displayPhysicalBefore']
+        $displayPhysicalPath = $launchCapture['displayPhysicalPath']
+        $displayRegistryPath = $launchCapture['displayRegistryPath']
+        if (-not $transactionEntered -and $launchProvenance.created -and
+            (Test-Path -LiteralPath (Join-Path $transactionRecord 'transaction.json') -PathType Leaf)) {
+            try { $transactionEntered = Test-KbpRunLockHeld -State (Read-KbpJson (Join-Path $transactionRecord 'transaction.json')) -RunId $runId } catch { }
         }
     }
     if ($null -ne $displaySize) {
-        # Re-read only after the runtime lock is held. This is the physical
-        # state the run owns for verification; a pre-lock user change is not
-        # misattributed to the run.
-        $displayPhysicalBefore = Get-KbpSessionDisplaySnapshot
-        if (-not (Test-KbpDisplayModeSupported -Size $displaySize `
-                -DisplaySize ([string]$displayPhysicalBefore.primarySize))) {
-            throw "DisplayMode $DisplayMode no longer fits the session display $($displayPhysicalBefore.primarySize); nothing was launched."
-        }
-        $displayPhysicalPath = Join-Path $script:KbpRuntimeStateRoot "transactions\$runId\display-physical.json"
-        Save-KbpPhysicalDisplaySnapshotFile -Path $displayPhysicalPath `
-            -Snapshot $displayPhysicalBefore -RunId $runId -ExpectedWindowSize $displaySize
-        $displayRegistryPath = Join-Path $script:KbpRuntimeStateRoot "transactions\$runId\display-registry.json"
-        Save-KbpRegistrySnapshotFile -Path $displayRegistryPath -KeyPath $script:KbpGameRegistryKey `
-            -Snapshot (Get-KbpRegistryValueSnapshot -KeyPath $script:KbpGameRegistryKey) -RunId $runId
-        # The snapshot above is the owner's exact state; the windowed values
+        # The baselines above are the owner's exact state; the windowed values
         # apply to this run only and are restored by it (the game's saved
         # options otherwise override Unity's command-line screen flags).
-        Set-KbpWindowedScreenValues -KeyPath $script:KbpGameRegistryKey -Size $displaySize
+        if (-not (Test-KbpLaunchLease 'before the windowed game settings')) { throw $launchLeaseLost }
+        # Exactly the values written before the game starts are journaled
+        # first (cleanup restores only those, while they still hold them).
+        $plannedWrites = Get-KbpWindowedScreenWrites $displaySize
+        $localeBytes = $null
         if ($AcceptanceGameLocale) {
             # The complete registry preimage is already durable under the transaction lock.
             $localeBytes = if ($AcceptanceGameLocale -ieq 'zhCN') { [Text.Encoding]::ASCII.GetBytes("zhCN`0") }
                 else { [Text.Encoding]::ASCII.GetBytes("enGB`0") }
-            Set-ItemProperty -LiteralPath $script:KbpGameRegistryKey -Name 'LocalePref_h3990592140' -Type Binary -Value $localeBytes -ErrorAction Stop
+            $plannedWrites['LocalePref_h3990592140'] = Get-KbpRegistryCanonical 'Binary' ([byte[]]$localeBytes)
         }
+        # The write-ahead intent, then the writes, then their completion.
+        # Each value is journaled as attempted before and completed after its
+        # write: cleanup restores only values the run wrote (or was writing).
+        Set-KbpRunProgress $statePath 'registryWrite' -Values $plannedWrites
+        $recordValue = New-KbpValueRecorder $statePath { param([string]$Name) if (-not (Test-KbpLaunchLease "before the game setting $Name")) { throw $script:launchLeaseLost } }
+        Set-KbpWindowedScreenValues -KeyPath $script:KbpGameRegistryKey -Size $displaySize -OnValue $recordValue
+        if ($AcceptanceGameLocale) {
+            & $recordValue 'LocalePref_h3990592140' 'attempted'
+            Set-ItemProperty -LiteralPath $script:KbpGameRegistryKey -Name 'LocalePref_h3990592140' -Type Binary -Value $localeBytes -ErrorAction Stop
+            & $recordValue 'LocalePref_h3990592140' 'completed'
+        }
+        Set-KbpRunProgress $statePath 'registryWriteCompleted'
     }
     if ($AcceptancePlannerLanguage) {
         # Seed the same UMM preference a player saves. Only the freshly staged candidate may receive it.
-        $mods = Join-Path (Get-KbpGamePath) 'Mods'
+        $mods = Join-Path ([string]$launchTargets[-1]) 'Mods'
         $sentinel = Get-Content -LiteralPath (Join-Path $mods '.kbp-runtime-sentinel.json') -Raw | ConvertFrom-Json
         if ($sentinel.runId -cne $runId -or $sentinel.statePath -cne $statePath) { throw 'Locale fixture requires the active candidate transaction.' }
         $settings = Join-Path $mods 'KingmakerBuffPlanner/Settings.xml'
         $preference = if ($AcceptancePlannerLanguage -ieq 'zhCN') { 'zhCN' } else { 'enGB' }
+        if (-not (Test-KbpLaunchLease 'before the planner language setting')) { throw $launchLeaseLost }
         $file = [IO.File]::Open($settings, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
         try {
             $bytes = [Text.Encoding]::UTF8.GetBytes("<PlannerLanguageSettings><Language>$preference</Language></PlannerLanguageSettings>")
@@ -604,11 +721,19 @@ try {
         transactionStatePath = $statePath; startedAtUtc = [DateTime]::UtcNow.ToString('o')
     }
     Write-KbpJsonAtomic (Join-Path $evidence 'orchestration.json') $orchestration
-    $preexisting = @(Get-Process -Name Kingmaker -ErrorAction SilentlyContinue | ForEach-Object Id)
+    $preexisting = @(Get-Process -Name $script:KbpGameProcessNames -ErrorAction SilentlyContinue | ForEach-Object Id)
     $arguments = @('-applaunch', '640820') + @(Get-KbpDisplayModeArguments -Size $displaySize) +
         @('-kbpRuntimeTestRequest', ('"' + $requestPath + '"'))
-    [void](Start-Process -FilePath $SteamPath -ArgumentList $arguments -PassThru)
+    if (-not (Test-KbpLaunchLease)) { throw $launchLeaseLost }
+    # The launch intent; a dispatch that definitely failed, or a game process
+    # observed, is journaled as such; anything else stays indeterminate (the
+    # game may still start) and keeps the launch receipts pending.
+    Set-KbpRunProgress $statePath 'gameLaunch'
+    if (-not (Test-KbpLaunchLease 'at the game launch dispatch')) { throw $launchLeaseLost }
+    try { [void](Start-Process -FilePath $SteamPath -ArgumentList $arguments -PassThru) }
+    catch { Set-KbpRunProgress $statePath 'gameLaunchFailed'; throw }
     $process = Wait-KbpNewKingmakerProcess -PreexistingIds $preexisting -TimeoutSeconds $LaunchTimeoutSeconds
+    Set-KbpRunProgress $statePath 'gameLaunchObserved'
     $orchestration.stage = 'waiting-for-result'
     $orchestration.kingmakerProcessId = $process.Id
     $orchestration.kingmakerStartedAtUtc = $process.StartTime.ToUniversalTime().ToString('o')
@@ -923,6 +1048,7 @@ public static class KbpPhysicalInput {
             (Test-Path -LiteralPath $ummMarker -PathType Leaf) -and
             -not (Test-Path -LiteralPath (Join-Path $evidence 'programmatic-umm-closed.json') -PathType Leaf)) {
             $process.Refresh()
+            if (-not (Test-KbpLaunchLease)) { throw $launchLeaseLost }
             try {
                 [KbpPhysicalInput]::KeyDown($process.MainWindowHandle, [byte]0x1B)
                 Start-Sleep -Milliseconds 100
@@ -952,6 +1078,7 @@ public static class KbpPhysicalInput {
             # open Kingmaker's Escape menu. One bounded follow-up closes that native veil;
             # production HUD ownership and input suppression remain unchanged.
             $process.Refresh()
+            if (-not (Test-KbpLaunchLease)) { throw $launchLeaseLost }
             try {
                 [KbpPhysicalInput]::KeyDown($process.MainWindowHandle, [byte]0x1B)
                 Start-Sleep -Milliseconds 100
@@ -970,6 +1097,7 @@ public static class KbpPhysicalInput {
             (Test-Path -LiteralPath $hotkeyMarker -PathType Leaf) -and
             -not (Test-Path -LiteralPath (Join-Path $evidence 'programmatic-open.json') -PathType Leaf)) {
             $process.Refresh()
+            if (-not (Test-KbpLaunchLease)) { throw $launchLeaseLost }
             try {
                 [KbpPhysicalInput]::KeyDown($process.MainWindowHandle, [byte]0x11)
                 [KbpPhysicalInput]::KeyDown($process.MainWindowHandle, [byte]0x10)
@@ -1010,6 +1138,7 @@ public static class KbpPhysicalInput {
                 $singleShot = @('type', 'focus-cycle', 'hotkey', 'key') -ccontains [string]$physical.action
                 $maxAttempts = if ($singleShot) { 1 } else { 3 }
                 for ($attempt = 1; $attempt -le $maxAttempts -and -not $delivered; $attempt++) {
+                    if (-not (Test-KbpLaunchLease)) { throw $launchLeaseLost }
                     try {
                         if ([string]$physical.action -eq 'hotkey') {
                             [KbpPhysicalInput]::KeyDown($process.MainWindowHandle, [byte]0x11)
@@ -1042,6 +1171,9 @@ public static class KbpPhysicalInput {
                                 [double]$physical.x, [double]$physical.y,
                                 [int]$physical.unityScreenWidth, [int]$physical.unityScreenHeight)
                             Start-Sleep -Milliseconds 250
+                            if ([string]$physical.action -ne 'hover' -and -not (Test-KbpLaunchLease 'physical input; after the hover, before the dispatch')) {
+                                throw $launchLeaseLost
+                            }
                             if ([string]$physical.action -eq 'click') {
                                 $deliveryDetail = [KbpPhysicalInput]::ClickAt($process.MainWindowHandle,
                                     [double]$physical.x, [double]$physical.y,
@@ -1060,6 +1192,8 @@ public static class KbpPhysicalInput {
                     }
                     catch {
                         [KbpPhysicalInput]::ReleaseTrackedKeys()
+                        # A lost reservation ends all input, never a retry.
+                        if ($null -ne $launchLeaseLost) { throw $launchLeaseLost }
                         $deliveryError = $_.Exception.Message
                         $physicalDeliveryAttempts[$actionId]++
                         Start-Sleep -Milliseconds 250
@@ -1173,6 +1307,11 @@ finally {
         }
     }
     catch { }
+    # A lost reservation stops every shared cleanup step below (the owner resolves the run).
+    if ($transactionEntered -and -not (Test-KbpLaunchLease)) {
+        $transactionEntered = $false
+        $restoreFailure = "Kingmaker native-test reservation lost; shared cleanup was not attempted: $launchLeaseLost"
+    }
     if ($transactionEntered) {
         if ($null -ne $process) {
             try { [void]$process.WaitForExit(30000) }
@@ -1184,30 +1323,53 @@ finally {
         # Restore-Local.ps1 -RunId and prevents a later runtime operation.
         if (($null -ne $displayRegistryPath -and (Test-Path -LiteralPath $displayRegistryPath)) -or
             ($null -ne $displayPhysicalPath -and (Test-Path -LiteralPath $displayPhysicalPath))) {
-            if (@(Get-Process -Name Kingmaker -ErrorAction SilentlyContinue).Count -eq 0) {
-                try {
-                    $displayDifferences = if ($null -ne $displayRegistryPath -and
-                        (Test-Path -LiteralPath $displayRegistryPath)) {
-                        @(Restore-KbpRegistrySnapshotFile -Path $displayRegistryPath)
-                    } else { @() }
-                    $physicalDisplay = if ($null -ne $displayPhysicalPath -and
-                        (Test-Path -LiteralPath $displayPhysicalPath)) {
-                        Confirm-KbpPhysicalDisplaySnapshotFile -Path $displayPhysicalPath `
-                            -CurrentSnapshot (Get-KbpSessionDisplaySnapshot)
-                    } else { $null }
-                    Write-KbpJsonAtomic (Join-Path $evidence 'display-mode.json') ([ordered]@{
-                        schemaVersion = 1; runId = $runId; displayMode = $DisplayMode; size = $displaySize
-                        modeKind = 'windowed'; restoredValues = @($displayDifferences)
-                        gameSettingsRestorationVerified = $true
-                        physicalDisplayBefore = if ($null -eq $physicalDisplay) { $null } else { $physicalDisplay.original }
-                        physicalDisplayAfter = if ($null -eq $physicalDisplay) { $null } else { $physicalDisplay.observedAfter }
-                        physicalDisplayRestorationVerified = $null -ne $physicalDisplay -and [bool]$physicalDisplay.restored
-                        renderedContent = $screenEvidence
-                        restorationVerified = $true
-                    })
+            # One latched cleanup step: a loss stops it and every later step.
+            $displayStep = Invoke-KbpCleanupStep $launchLatch 'after the game exit wait; before the game registry restoration' {
+                if (@(Get-Process -Name $script:KbpGameProcessNames -ErrorAction SilentlyContinue).Count -ne 0) { return 'running' }
+                # Only a mutation this run started is restored or verified (its
+                # journaled progress; before the launch only the values it wrote);
+                # a receipt whose mutation never started is closed without
+                # replay; a journal without valid progress leaves them pending.
+                $cleanupProgress = Get-KbpRunProgress (Read-KbpJson (Join-Path $transactionRecord 'transaction.json'))
+                if ($null -eq $cleanupProgress) { throw "the run's journal has no valid progress record; the receipts are kept for Restore-Local.ps1" }
+                if ($cleanupProgress.Launch -ceq 'indeterminate') { throw "the game launch has no known outcome; the receipts are kept for Restore-Local.ps1" }
+                # The registry receipt is replayed only as the declared obligation at its own place (no map, no replay).
+                $cleanupJournal = Read-KbpJson (Join-Path $transactionRecord 'transaction.json')
+                if ($null -ne $displayRegistryPath -and -not (Test-KbpDeclaredReceipt $cleanupJournal 'displayRegistry' $displayRegistryPath)) {
+                    throw "the game registry receipt is not the run's declared obligation; it is kept for the owner"
                 }
-                catch { $displayFailure = 'Display/game-settings restoration verification failed after the windowed run (Restore-Local.ps1 -RunId ' + $runId + ' retries or preserves it for review): ' + $_.Exception.Message }
-            } else { $displayFailure = 'Kingmaker remains running; display/game-settings restoration is blocked (Restore-Local.ps1 -RunId ' + $runId + ' finishes it).' }
+                # Only the receipts this run captured, with their exact bytes.
+                $displayDifferences = if ($null -ne $displayRegistryPath -and $null -ne $launchCapture['displayRegistrySha256']) {
+                    if ($cleanupProgress.RegistryWrite -or $cleanupProgress.Launch -ceq 'observed') {
+                        @(Restore-KbpRunRegistryReceipt -Path $displayRegistryPath -RunId $runId -KeyPath $script:KbpGameRegistryKey -ExpectedSha256 $launchCapture['displayRegistrySha256'] `
+                            -Progress $cleanupProgress -OwnershipCheck { if (-not (Test-KbpLaunchLease 'at the game registry write')) { throw $launchLeaseLost } })
+                    } else { Close-KbpUnincurredReceipt $displayRegistryPath -ExpectedSha256 $launchCapture['displayRegistrySha256']; @() }
+                    $launchCapture['displayRegistrySha256'] = $script:KbpLastWrittenReceiptSha256
+                } else { @() }
+                $physicalDisplay = if ($null -ne $displayPhysicalPath -and $null -ne $launchCapture['displayPhysicalSha256'] -and $cleanupProgress.Launch -ceq 'observed') {
+                    Confirm-KbpPhysicalDisplaySnapshotFile -Path $displayPhysicalPath -CurrentSnapshot (Get-KbpSessionDisplaySnapshot) -ExpectedSha256 $launchCapture['displayPhysicalSha256']
+                } else { if ($null -ne $displayPhysicalPath -and $null -ne $launchCapture['displayPhysicalSha256']) { Close-KbpUnincurredReceipt $displayPhysicalPath -ExpectedSha256 $launchCapture['displayPhysicalSha256'] }; $null }
+                if ($null -ne $displayPhysicalPath -and $null -ne $launchCapture['displayPhysicalSha256']) { $launchCapture['displayPhysicalSha256'] = $script:KbpLastWrittenReceiptSha256 }
+                Write-KbpJsonAtomic (Join-Path $evidence 'display-mode.json') ([ordered]@{
+                    schemaVersion = 1; runId = $runId; displayMode = $DisplayMode; size = $displaySize
+                    modeKind = 'windowed'; restoredValues = @($displayDifferences)
+                    gameSettingsRestorationVerified = $true
+                    physicalDisplayBefore = if ($null -eq $physicalDisplay) { $null } else { $physicalDisplay.original }
+                    physicalDisplayAfter = if ($null -eq $physicalDisplay) { $null } else { $physicalDisplay.observedAfter }
+                    physicalDisplayRestorationVerified = $null -ne $physicalDisplay -and [bool]$physicalDisplay.restored
+                    renderedContent = $screenEvidence
+                    restorationVerified = $true
+                })
+                return 'done'
+            }
+            if ($null -ne $displayStep.Lost) {
+                $displayFailure = "Kingmaker native-test reservation lost; the game settings were not restored: $($displayStep.Lost)"
+                # The loss stops every later cleanup step (saves, Mods).
+                $transactionEntered = $false
+                $restoreFailure = "Kingmaker native-test reservation lost; shared cleanup was not attempted: $($displayStep.Lost)"
+            }
+            elseif ($null -ne $displayStep.Error) { $displayFailure = 'Display/game-settings restoration verification failed after the windowed run (Restore-Local.ps1 -RunId ' + $runId + ' retries or preserves it for review): ' + $displayStep.Error }
+            elseif ($displayStep.Output -ceq 'running') { $displayFailure = 'Kingmaker remains running; display/game-settings restoration is blocked (Restore-Local.ps1 -RunId ' + $runId + ' finishes it).' }
         }
     }
     # Final review C2: the protected saves are compared before the Mods
@@ -1216,25 +1378,42 @@ finally {
     # is a failure, not a silence (review C10): it stays pending beside the
     # transaction for Restore-Local.ps1 -RunId and blocks later runs.
     if ($transactionEntered -and $null -ne $protectedBefore) {
-        if (@(Get-Process -Name Kingmaker -ErrorAction SilentlyContinue).Count -ne 0) {
+        if (@(Get-Process -Name $script:KbpGameProcessNames -ErrorAction SilentlyContinue).Count -ne 0) {
             $protectedSaveFailure = 'Protected-save comparison skipped: Kingmaker is still running (Restore-Local.ps1 -RunId ' +
                 $runId + ' finishes it once the game has exited).'
         }
+        elseif ($null -ne ($comparisonHold = Get-KbpComparisonHold $(try { Read-KbpJson (Join-Path $transactionRecord 'transaction.json') } catch { $null }))) {
+            # The comparison stays pending (nothing is published as clean).
+            $protectedSaveFailure = "Protected-save comparison withheld for ${runId}: $comparisonHold (the owner resolves it)."
+        }
+        elseif (-not (Test-KbpLaunchLease 'before the protected-save comparison')) {
+            # A loss stops the comparison and every later step.
+            $transactionEntered = $false
+            $restoreFailure = "Kingmaker native-test reservation lost; shared cleanup was not attempted: $launchLeaseLost"
+        }
         else {
             try {
-                if ($Scenario -ceq 'live-heroism-fixture-prepare' -and -not $runSucceeded -and
+                $comparisonJournal = $null
+                try { $comparisonJournal = Read-KbpJson (Join-Path $transactionRecord 'transaction.json') } catch { }
+                # The WORKING save is rolled back only after this run launched the game (which may change it).
+                if ($Scenario -ceq 'live-heroism-fixture-prepare' -and -not $runSucceeded -and $null -ne (Get-KbpRunProgress $comparisonJournal) -and (Get-KbpRunProgress $comparisonJournal).Launch -ceq 'observed' -and
                     (Test-Path -LiteralPath (Join-Path $evidence 'heroism-preparation-transaction.json'))) {
+                    if (-not (Test-KbpLaunchLease 'before the WORKING save rollback')) { throw $launchLeaseLost }
                     Restore-KbpHeroismWorkingBackup -WorkingPath $savePair.working.path -EvidenceDirectory $evidence `
                         -ExpectedSha256 $savePair.working.sha256 -RunId $runId -BeforeSnapshot $protectedBefore
                 }
                 $comparison = if ($null -ne $protectedBaselinePath) {
-                    Complete-KbpProtectedSaveComparison -BaselinePath $protectedBaselinePath -EvidenceDirectory $evidence
+                    # Only the baseline this run captured (its exact bytes) is compared.
+                    if ((Get-KbpSha256 $protectedBaselinePath) -cne $launchCapture['protectedBaselineSha256']) { throw "the protected-save baseline changed after it was captured; it is preserved for Restore-Local.ps1" }
+                    $script:KbpBaselineWrittenSha256 = $launchCapture['protectedBaselineSha256']
+                    Complete-KbpProtectedSaveComparison -BaselinePath $protectedBaselinePath -ExpectedSha256 $launchCapture['protectedBaselineSha256'] -EvidenceDirectory $evidence
                 } else {
                     Invoke-KbpProtectedSaveComparison -Before $protectedBefore -RunId $runId -Scenario $Scenario `
                         -FixtureFamily $FixtureFamily -WorkingFileName ([string]$savePair.working.fileName) `
                         -SaveRoot $protectedSaveRoot -EvidenceDirectory $evidence
                 }
                 $protectedSavesCompared = $true
+                if ($null -ne $protectedBaselinePath) { $launchCapture['protectedBaselineSha256'] = $script:KbpBaselineWrittenSha256 }
                 if (@($comparison.blocking).Count -ne 0) {
                     $protectedSaveFailure = 'Protected saves changed during the run: ' + (@($comparison.blocking) -join ', ')
                 }
@@ -1244,7 +1423,7 @@ finally {
         if ($null -ne $protectedSaveFailure) { Write-Warning $protectedSaveFailure }
     }
     if ($transactionEntered) {
-        $running = @(Get-Process -Name Kingmaker -ErrorAction SilentlyContinue)
+        $running = @(Get-Process -Name $script:KbpGameProcessNames -ErrorAction SilentlyContinue)
         # Review of e7c5207..f7726c9, P3-3: a failed or blocked restoration
         # must not skip the protected-save comparison or the completion
         # record; it is reported after both are written.
@@ -1259,11 +1438,22 @@ finally {
         elseif ($restoreDecision -ceq 'withheld-pending') {
             $restoreFailure = "Mods restoration withheld until the protected saves of $runId are compared (Restore-Local.ps1 -RunId $runId compares, then restores)."
         }
+        elseif ($null -ne ($heldProgress = $(try { Get-KbpRunProgress (Read-KbpJson (Join-Path $transactionRecord 'transaction.json')) } catch { $null })) -and $heldProgress.Launch -ceq 'indeterminate') {
+            # The game may still start: the staged tree, lock and reservation stay for the owner.
+            $restoreFailure = "The game launch of $runId has no known outcome; the Mods restoration is withheld and its lock and reservation are kept for the owner."
+        }
         else {
-            try { & (Join-Path $PSScriptRoot 'Restore-Local.ps1') -RunId $runId -SkipProtectedSaveComparison -Confirm:$false }
-            catch {
-                $restoreFailure = "Mods restoration failed for $runId (Restore-Local.ps1 -RunId $runId recovers it once the cause is fixed): " +
-                    $_.Exception.Message
+            # The borrowed recovery admits each sidecar only with the bytes this run holds for it.
+            $callerReceipts = @{}
+            foreach ($receipt in @(@('display-registry.json', 'displayRegistrySha256'), @('display-physical.json', 'displayPhysicalSha256'), @('protected-saves-before.json', 'protectedBaselineSha256'))) {
+                $callerReceipts[$receipt[0]] = if ($null -ne $launchCapture -and $null -ne $launchCapture[$receipt[1]]) { [string]$launchCapture[$receipt[1]] } else { '' }
+            }
+            $modsStep = Invoke-KbpCleanupStep $launchLatch 'before the Mods restoration' {
+                & (Join-Path $PSScriptRoot 'Restore-Local.ps1') -RunId $runId -SkipProtectedSaveComparison -ReservationToken $launchLease.token -CallerReceipts $callerReceipts -Confirm:$false | Out-Null
+            }
+            if ($null -ne $modsStep.Lost) { $restoreFailure = "Kingmaker native-test reservation lost; shared cleanup was not attempted: $($modsStep.Lost)" }
+            elseif ($null -ne $modsStep.Error) {
+                $restoreFailure = "Mods restoration failed for $runId (Restore-Local.ps1 -RunId $runId recovers it once the cause is fixed): " + $modsStep.Error
             }
         }
         if ($null -ne $restoreFailure) {
@@ -1288,6 +1478,39 @@ finally {
         try { [IO.File]::WriteAllText((Join-Path $evidence 'display-restoration-failure.txt'), $displayFailure + [Environment]::NewLine) }
         catch { Write-Warning "Display restoration failure not recorded: $($_.Exception.Message)" }
     }
+    # The final shared-state observation, under the reservation, then its
+    # release - before the completion record, so that record reflects it.
+    $finalKingmakerExited = @(Get-Process -Name $script:KbpGameProcessNames -ErrorAction SilentlyContinue).Count -eq 0
+    if ($null -ne $launchLease) {
+        # The disposition is kept in its own field (the completion record's
+        # reservationFailure), apart from the restoration diagnoses.
+        try {
+            $unsettled = New-Object System.Collections.Generic.List[string]
+            # Only an entered transaction (its provenance) leaves work of this
+            # run; a refused deployment's process observation is not its own.
+            if ($launchProvenance.created) {
+                foreach ($reason in (Get-KbpRunUnsettledReasons $script:KbpRuntimeStateRoot $launchRunId $script:KbpRuntimeStagingRoot $script:KbpRuntimeBackupRoot $launchProvenance -AdmittedEvidenceRoot $script:KbpRuntimeEvidenceRoot)) { $unsettled.Add($reason) }
+                if (-not $finalKingmakerExited) { $unsettled.Add('a Kingmaker process is running at the final observation') }
+                foreach ($failure in @($restoreFailure, $displayFailure, $protectedSaveFailure)) { if ($null -ne $failure) { $unsettled.Add($failure) } }
+            }
+            if (-not $launchProvenance.created) {
+                # Nothing of this run was created: the claim is released directly.
+                Exit-KbpNativeReservation -RunId $launchRunId -Token $launchLease.token -StateRoot $script:KbpRuntimeStateRoot -Targets $launchTargets
+            }
+            elseif ($unsettled.Count -eq 0) {
+                $script:KbpRetirementJournalFailure = $null
+                Complete-KbpRunReservation -StateRoot $script:KbpRuntimeStateRoot -RunId $launchRunId -Token $launchLease.token -Targets $launchTargets
+                # Retired, but not journaled: reported as such (the next recovery journals it).
+                if ($null -ne $script:KbpRetirementJournalFailure) { $reservationFailure = $script:KbpRetirementJournalFailure }
+            }
+            else {
+                $reservationFailure = "Kingmaker native-test reservation kept for the owner (run $launchRunId is not verified restored: " + ($unsettled -join '; ') + ')'
+            }
+        }
+        catch { $reservationFailure = 'Kingmaker native-test reservation kept for the owner (its settlement or release failed): ' + $_.Exception.Message }
+        $launchLeaseSettled = $true
+        Write-Warning $(if ($null -eq $reservationFailure) { "Kingmaker native-test reservation released: $launchRunId" } else { $reservationFailure })
+    }
     # Review RC3: the whole-run terminal record, written last. Game-level
     # success (runtime-result.json) is kept separate: a run is complete
     # only when the harness itself succeeded, Kingmaker exited, the Mods
@@ -1295,55 +1518,26 @@ finally {
     # compared clean. Later gates (advanced casting) read only this record.
     if ($null -ne (Get-Variable -Name evidence -ErrorAction SilentlyContinue) -and
         -not [string]::IsNullOrWhiteSpace([string]$evidence) -and (Test-Path -LiteralPath $evidence)) {
-        try {
-            $completionTransaction = if ($transactionEntered) {
-                Join-Path $script:KbpRuntimeStateRoot "transactions\$runId\transaction.json" } else { $null }
-            $completionIdentity = if ($null -ne $compatibilityProfile) {
-                Get-KbpCompatibilityIdentityDigest $compatibilityProfile -Loader $loaderIdentity } else { $null }
-            $completionBinding = if ($null -eq $advancedBinding) { $null } else { [string]$advancedBinding.manifestPath }
-            $completionGame = if ($null -ne $result) { [string]$result.status } else { $null }
-            $completionExited = @(Get-Process -Name Kingmaker -ErrorAction SilentlyContinue).Count -eq 0
-            $completionRecord = New-KbpRunCompletionRecord `
-                -RunId $runId -Scenario $Scenario -FixtureFamily $FixtureFamily -ProfileId $CompatibilityProfileId `
-                -CompatibilityIdentity $completionIdentity -AdvancedBindingManifest $completionBinding `
-                -SavePair $savePair -GameResultStatus $completionGame -HarnessSucceeded $runSucceeded `
-                -KingmakerExited $completionExited -TransactionStatePath $completionTransaction `
-                -RestoreFailure $restoreFailure `
-                -ProtectedSavesCompared $protectedSavesCompared -ProtectedSaveFailure $protectedSaveFailure `
-                -ManualRehearsal ([bool]$ManualRehearseDone) -ProtectedSavesApplicable ($null -ne $savePair)
-            Write-KbpJsonAtomic (Join-Path $evidence 'run-completion.json') $completionRecord
-            # Re-review: the orchestration record ends with the run's final
-            # verdict, never the game's earlier PASS alone.
-            if ($null -ne (Get-Variable -Name orchestration -ErrorAction SilentlyContinue) -and $null -ne $orchestration) {
-                $orchestration.finalComplete = [bool]$completionRecord.complete
-                $orchestration.finalStatus = if ([bool]$completionRecord.complete) { 'PASS' } else { 'FAIL' }
-                # Final review C7: the record's status is the run's final
-                # verdict; the game's own status is kept beside it.
-                $orchestration.gameStatus = if ($null -ne $result) { [string]$result.status } else { 'none' }
-                $orchestration.status = $orchestration.finalStatus
-                $orchestration.stage = if ([bool]$completionRecord.complete) { 'completed' } else { 'incomplete' }
-                Write-KbpJsonAtomic (Join-Path $evidence 'orchestration.json') $orchestration
-            }
-            Write-Host ("Run completion: complete=" + [bool]$completionRecord.complete)
-        }
-        catch {
-            # Final review C8: a run without its completion record never
-            # exits as a success.
-            $completionFailure = 'Run completion record not written: ' + $_.Exception.Message
-            Write-Warning $completionFailure
-            # Re-review (harness): nor does its orchestration record keep the
-            # game's earlier PASS.
-            try {
-                if ($null -ne (Get-Variable -Name orchestration -ErrorAction SilentlyContinue) -and $null -ne $orchestration) {
-                    $orchestration.finalComplete = $false
-                    $orchestration.finalStatus = 'FAIL'
-                    $orchestration.status = 'FAIL'
-                    $orchestration.stage = 'incomplete'
-                    Write-KbpJsonAtomic (Join-Path $evidence 'orchestration.json') $orchestration
-                }
-            }
-            catch { Write-Warning "Orchestration record not updated: $($_.Exception.Message)" }
-        }
+        # A compatibility identity that cannot be computed is recorded and
+        # prevents completion (both records are still written).
+        $completionIdentity = $null; $identityError = $null
+        try { if ($null -ne $compatibilityProfile) { $completionIdentity = Get-KbpCompatibilityIdentityDigest $compatibilityProfile -Loader $loaderIdentity } }
+        catch { $identityError = $_.Exception.Message }
+        $createdJournal = Join-Path $script:KbpRuntimeStateRoot "transactions\$runId\transaction.json"
+        $completionArguments = @{
+            RunId = $runId; Scenario = $Scenario; FixtureFamily = $FixtureFamily; ProfileId = $CompatibilityProfileId
+            CompatibilityIdentity = $completionIdentity; CompatibilityIdentityError = $identityError
+            AdvancedBindingManifest = $(if ($null -eq $advancedBinding) { $null } else { [string]$advancedBinding.manifestPath })
+            SavePair = $savePair; GameResultStatus = $(if ($null -ne $result) { [string]$result.status } else { $null }); HarnessSucceeded = $runSucceeded
+            KingmakerExited = $finalKingmakerExited
+            TransactionStatePath = $(if ($transactionEntered -or ($launchProvenance.created -and (Test-Path -LiteralPath $createdJournal -PathType Leaf))) { $createdJournal } else { $null })
+            RestoreFailure = $restoreFailure; ProtectedSavesCompared = $protectedSavesCompared; ProtectedSaveFailure = $protectedSaveFailure
+            ManualRehearsal = [bool]$ManualRehearseDone; ProtectedSavesApplicable = ($null -ne $savePair); ReservationFailure = $reservationFailure }
+        $terminal = Write-KbpRunTerminalRecords -EvidenceDirectory $evidence -CompletionArguments $completionArguments `
+            -Orchestration $(if ($null -ne (Get-Variable -Name orchestration -ErrorAction SilentlyContinue)) { $orchestration } else { $null }) `
+            -GameStatus $(if ($null -ne $result) { [string]$result.status } else { 'none' })
+        $completionRecord = $terminal.Record
+        $completionFailure = $terminal.Failure
     }
 }
 # Final review C1: every failure is reported together - the run's own, the
@@ -1353,6 +1547,7 @@ $failureParts = New-Object System.Collections.Generic.List[string]
 if ($null -ne $runFailure) { $failureParts.Add($runFailure.Exception.Message) }
 if ($null -ne $restoreFailure) { $failureParts.Add('Restoration: ' + $restoreFailure) }
 if ($null -ne $protectedSaveFailure) { $failureParts.Add('Protected saves: ' + $protectedSaveFailure) }
+if ($null -ne $reservationFailure) { $failureParts.Add('Reservation: ' + $reservationFailure) }
 if ($null -ne $completionFailure) { $failureParts.Add($completionFailure) }
 if ($failureParts.Count -eq 1 -and $null -ne $runFailure) { throw $runFailure }
 if ($failureParts.Count -ne 0) { throw ($failureParts -join ' | ') }
@@ -1362,4 +1557,16 @@ if ($null -ne $completionRecord -and -not [bool]$completionRecord.complete) {
     throw ("Run $runId is not complete: game=$($completionRecord.gameResultStatus) harness=$($completionRecord.harnessSucceeded) " +
         "kingmakerExited=$($completionRecord.kingmakerExited) restored=$($completionRecord.restorationVerified) " +
         "protectedSavesClean=$($completionRecord.protectedSavesClean)")
+}
+}
+finally {
+    # An early refusal or failure before any shared change releases the
+    # reservation; after a shared change it was settled above (or stays for
+    # the owner).
+    if ($null -ne $launchLease -and -not $launchLeaseSettled) {
+        if (-not $launchProvenance.created) {
+            Exit-KbpNativeReservation -RunId $launchRunId -Token $launchLease.token -StateRoot $script:KbpRuntimeStateRoot -Targets $launchTargets
+        }
+        else { Write-Warning "Kingmaker native-test reservation kept for the owner: run $launchRunId stopped after a shared change." }
+    }
 }

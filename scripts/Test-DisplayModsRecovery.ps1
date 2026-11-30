@@ -28,8 +28,12 @@ function Assert-Refuses([scriptblock]$Action,[string]$Pattern) {
 function Recover { Invoke-KbpDisplayRecovery $id $script:KbpRuntimeStateRoot $script:KbpRuntimeEvidenceRoot -ModsOnly }
 function Finish { Invoke-KbpDisplayRecovery $id $script:KbpRuntimeStateRoot $script:KbpRuntimeEvidenceRoot }
 
-$temp = [IO.Path]::GetTempPath()
+# A disposable boundary inside this checkout's harness test root, with a
+# private Kingmaker native-test reservation per case (restored in finally).
+$temp = Join-Path (Get-KbpRepositoryRoot) 'artifacts\runtime-harness-tests'
+New-Item -ItemType Directory -Path $temp -Force | Out-Null
 $boundary = Join-Path $temp ('kbp-mods-recovery-' + [Guid]::NewGuid().ToString('N'))
+$priorReservationRoot = $env:KBP_TEST_RESERVATION_ROOT
 $original = [pscustomobject]@{ primarySize='1920x1080'; primaryWidth=1920; primaryHeight=1080
     virtualLeft=0; virtualTop=0; virtualWidth=1920; virtualHeight=1080; monitorCount=1 }
 $mismatch = $original.PSObject.Copy()
@@ -37,12 +41,13 @@ $mismatch.virtualLeft = -20  # Same primary size; the whole snapshot matters.
 $passed = 0
 try {
     foreach ($case in @('partial','before-first','after-first','after-second','owner','sentinel','missing',
-        'modified','running','foreign','pending','save-drift','registry','additional-failure','ordinary','whatif')) {
+        'modified','running','foreign','pending','save-drift','registry','additional-failure','early-restore','early-capture','ordinary','whatif')) {
         $script:KbpLabRoot = Join-Path $boundary $case
         $script:KbpRuntimeStateRoot = Join-Path $script:KbpLabRoot 'state'
         $script:KbpRuntimeEvidenceRoot = Join-Path $script:KbpLabRoot 'evidence'
         $script:KbpRuntimeBackupRoot = Join-Path $script:KbpLabRoot 'backups'
         $script:KbpRuntimeStagingRoot = Join-Path $script:KbpLabRoot 'staging'
+        $env:KBP_TEST_RESERVATION_ROOT = Join-Path $boundary ($case + '-reservation')
         $foreign = Join-Path $script:KbpLabRoot 'foreign.lock'
         $script:KbpForeignRuntimeLeases = @($foreign)
         $id = 'display-test'
@@ -65,6 +70,8 @@ try {
         $saveRoot = Join-Path $script:KbpLabRoot 'saves'
         foreach ($path in @($dir,$ev,$backup,$live,$stage,$saveRoot)) { [void][IO.Directory]::CreateDirectory($path) }
         New-KbpOwnedLock $lock $id $token
+        # The staging folder the run created carries its mark.
+        [IO.File]::WriteAllText((Join-Path $stage '.kbp-staging-owner'), $token)
         $lockHash = Get-KbpSha256 $lock
         $now = [DateTime]::UtcNow.ToString('o')
         [IO.File]::WriteAllText((Join-Path $backup 'original.dll'),'original')
@@ -81,7 +88,15 @@ try {
         Save-KbpPhysicalDisplaySnapshotFile $physical $original $id '1280x720'
         $physicalHash = Get-KbpSha256 $physical
         $now = [DateTime]::UtcNow.ToString('o')
-        Write-KbpJsonAtomic $reg @{schemaVersion=1; runId=$id; keyPath='HKCU:\fixture'; values=@{}; restored=$true; savedAtUtc=$now; restoredAtUtc=$now}
+        # The launcher's chronology: both baselines are captured under the lock
+        # before staging; the activation follows them, and the registry is
+        # restored only after the activation.
+        $captured = $now
+        Start-Sleep -Milliseconds 20
+        $activatedState = Read-KbpJson $statePath; $activatedState.activatedAtUtc = [DateTime]::UtcNow.ToString('o'); Write-KbpJsonAtomic $statePath $activatedState
+        Start-Sleep -Milliseconds 20
+        $now = [DateTime]::UtcNow.ToString('o')
+        Write-KbpJsonAtomic $reg @{schemaVersion=1; runId=$id; keyPath='HKCU:\fixture'; values=@{}; restored=$true; savedAtUtc=$captured; restoredAtUtc=$now}
         Write-KbpJsonAtomic $base @{runId=$id; scenario='live-workspace-native-ui'; fixtureFamily='Automation'; workingFileName='working'
             saveRoot=$saveRoot; files=@(); compared=$true; blocking=@(); comparedAtUtc=$now}
         Write-KbpJsonAtomic (Join-Path $ev 'protected-saves.json') @{runId=$id; fixtureFamily='Automation'; violations=@(); blocking=@()}
@@ -106,6 +121,9 @@ try {
             'registry' { $v=Read-KbpJson $reg; $v.restored=$false; Write-KbpJsonAtomic $reg $v; $rejection='*registry*' }
             'save-drift' { [IO.File]::WriteAllText((Join-Path $saveRoot 'new.zks'),'unexpected'); $rejection='*saves differ*' }
             'additional-failure' { $v=Read-KbpJson $completion; $v.restorationFailure+=' | missing dependency'; Write-KbpJsonAtomic $completion $v; $rejection='*isolated display*' }
+            # A registry restoration dated before the activation, and a capture before the held transaction began.
+            'early-restore' { $v=Read-KbpJson $reg; $v.restoredAtUtc=$captured; Write-KbpJsonAtomic $reg $v; $rejection='*fall outside*' }
+            'early-capture' { $v=Read-KbpJson $reg; $v.savedAtUtc=([DateTime]::Parse([string](Read-KbpJson $statePath).createdAtUtc).ToUniversalTime().AddSeconds(-5).ToString('o')); Write-KbpJsonAtomic $reg $v; $rejection='*fall outside*' }
         }
         if ($rejection) {
             $before = @(Get-KbpDirectoryManifest $script:KbpLabRoot)
@@ -159,6 +177,7 @@ try {
     }
     Write-Host "Display Mods recovery: PASS=$passed FAIL=0"
 } finally {
+    $env:KBP_TEST_RESERVATION_ROOT = $priorReservationRoot
     if ([IO.Path]::GetFullPath($boundary) -ine $boundary -or
         (Split-Path -Parent $boundary) -ine $temp.TrimEnd('\') -or
         (Split-Path -Leaf $boundary) -notmatch '^kbp-mods-recovery-[0-9a-f]{32}$') { throw 'Unsafe fixture cleanup path.' }

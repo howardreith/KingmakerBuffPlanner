@@ -430,13 +430,16 @@ if ((Get-KbpClassicAllowanceBuildRefusal -AllowanceJson (New-ClassicFixtureJson 
     throw 'Binding format case: an unknown profile passed.'
 }
 # Re-review (harness): the WORKING save is re-checked with the protected
-# snapshot, once the run holds its deployment lock (after Deploy-Local).
+# snapshot once the run holds its deployment lock: in the baseline step the
+# real Deploy-Local's transaction runs under that lock before staging.
 $probeBindingAt = $launcherText.IndexOf('Get-KbpAllowanceFixtureBindingRefusal -AllowanceJson $probeAllowanceJson')
+$baselineStepAt = $launcherText.IndexOf('$launchBaselines = {')
 $workingRecheckAt = $launcherText.IndexOf('throw "The WORKING save changed after it was bound: $($savePair.working.fileName)"')
 $realDeployAt = $launcherText.IndexOf('$statePath = & (Join-Path $PSScriptRoot ''Deploy-Local.ps1'')')
-$finalStatusAt = $launcherText.IndexOf('$orchestration.finalStatus = if ([bool]$completionRecord.complete)')
-if ($probeBindingAt -lt 0 -or $workingRecheckAt -lt 0 -or $realDeployAt -lt 0 -or $finalStatusAt -lt 0 -or
-    $workingRecheckAt -lt $realDeployAt -or $finalStatusAt -lt $realDeployAt) {
+$baselineStepPassedAt = $launcherText.IndexOf('-BeforeStaging $launchBaselines')
+$finalStatusAt = $launcherText.IndexOf('$terminal = Write-KbpRunTerminalRecords')
+if ($probeBindingAt -lt 0 -or $baselineStepAt -lt 0 -or $workingRecheckAt -lt $baselineStepAt -or $realDeployAt -lt $workingRecheckAt -or
+    $baselineStepPassedAt -lt $realDeployAt -or $finalStatusAt -lt $realDeployAt) {
     throw 'The launcher does not bind the probe allowance, re-check the WORKING save under its lock, or record the final status.'
 }
 $bindingAt = $launcherText.IndexOf('Get-KbpAllowanceFixtureBindingRefusal -AllowanceJson $classicAllowanceJson')

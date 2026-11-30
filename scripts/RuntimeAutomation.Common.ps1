@@ -393,7 +393,12 @@ function Complete-KbpProtectedSaveComparison {
         [Parameter(Mandatory = $true)][string]$BaselinePath,
         [Parameter(Mandatory = $true)][string]$EvidenceDirectory,
         [string]$StateRoot = $script:KbpRuntimeStateRoot,
-        [int[]]$KnownProcessIds)
+        [int[]]$KnownProcessIds,
+        [string]$ExpectedSha256)
+    # Only the baseline bytes the caller admitted (when it names them) are consumed.
+    if ($ExpectedSha256 -and (-not (Test-Path -LiteralPath $BaselinePath -PathType Leaf) -or (Get-KbpSha256 $BaselinePath) -cne $ExpectedSha256)) {
+        throw "The protected-save baseline changed after admission; it is preserved and nothing was compared, closed or resolved: $BaselinePath"
+    }
     $baseline = Read-KbpJson $BaselinePath
     if ([bool]$baseline.compared) {
         return [pscustomobject]@{ violations = @(); blocking = @($baseline.blocking) }
@@ -413,7 +418,48 @@ function Complete-KbpProtectedSaveComparison {
     $baseline.blocking = @($comparison.blocking)
     $baseline | Add-Member -NotePropertyName comparedAtUtc -NotePropertyValue ([DateTime]::UtcNow.ToString('o')) -Force
     Write-KbpJsonAtomic $BaselinePath $baseline
+    $script:KbpBaselineWrittenSha256 = $script:KbpLastWrittenJsonSha256
     return $comparison
+}
+
+# The owner's resolution of a run's blocking protected-save change, decided
+# once its comparison is complete (the first comparison is kept as it was):
+# the violation record must carry the owner's exact acknowledgement, and the
+# save folder must again match the run's baseline under the run's policy (the
+# owner restored the bytes). Recorded in the baseline as resolution; returns
+# $null when recorded (or nothing is blocking), else why it is not resolved.
+function Resolve-KbpProtectedSaveViolation {
+    param([Parameter(Mandatory = $true)][string]$BaselinePath, [string]$StateRoot = $script:KbpRuntimeStateRoot, [string]$ExpectedSha256)
+    # Only the baseline bytes the caller admitted (when it names them) are consumed.
+    if ($ExpectedSha256 -and (-not (Test-Path -LiteralPath $BaselinePath -PathType Leaf) -or (Get-KbpSha256 $BaselinePath) -cne $ExpectedSha256)) {
+        throw "The protected-save baseline changed after admission; it is preserved and nothing was compared, closed or resolved: $BaselinePath"
+    }
+    $baseline = Read-KbpJson $BaselinePath
+    if (-not (Test-KbpTrue $baseline.compared)) { return 'the comparison is not complete' }
+    $runId = [string]$baseline.runId
+    $recorded = Test-Path -LiteralPath (Join-Path $StateRoot "protected-save-violations\$runId.json")
+    if (@($baseline.blocking).Count -eq 0 -and -not $recorded) { return $null }
+    if ($null -ne $baseline.PSObject.Properties['resolution']) { return $null }
+    $acknowledged = Get-KbpViolationAcknowledgement $StateRoot $runId
+    if ($null -eq $acknowledged) { return 'the violation record has no exact owner acknowledgement' }
+    if (@($baseline.files).Count -eq 0) { return 'the baseline has no file inventory to compare with' }
+    Assert-KbpNotRunning
+    $before = [ordered]@{}
+    foreach ($file in @($baseline.files)) {
+        $before[[string]$file.name] = [pscustomobject]@{ length = [long]$file.length; sha256 = [string]$file.sha256 }
+    }
+    $savePolicy = Get-KbpProtectedSavePolicy -Scenario ([string]$baseline.scenario) -FixtureFamily ([string]$baseline.fixtureFamily) `
+        -WorkingFileName ([string]$baseline.workingFileName)
+    $violations = Compare-KbpSaveFolderSnapshot -Before $before -After (Get-KbpSaveFolderSnapshot -SaveRoot ([string]$baseline.saveRoot)) `
+        -AllowedChangedFileNames @($savePolicy.allowedChanged)
+    $remaining = @($violations | Where-Object { $_ -notlike 'new:*' -or $savePolicy.newFilesBlocking })
+    if ($remaining.Count -ne 0) { return 'the save folder still differs from the baseline: ' + ($remaining -join ', ') }
+    $baseline | Add-Member -NotePropertyName resolution -NotePropertyValue ([ordered]@{
+        violationRecordSha256 = $acknowledged.violationRecordSha256; acknowledgementSha256 = $acknowledged.acknowledgementSha256
+        savesMatchBaselineAtUtc = [DateTime]::UtcNow.ToString('o') }) -Force
+    Write-KbpJsonAtomic $BaselinePath $baseline
+    $script:KbpBaselineWrittenSha256 = $script:KbpLastWrittenJsonSha256
+    return $null
 }
 
 # Focused re-review: what the launcher does with the Mods folder at the end
@@ -452,7 +498,12 @@ function Close-KbpUnverifiableProtectedSaveComparison {
         # Focused re-review: the run, for a baseline that cannot be read,
         # and why the comparison could not be made.
         [string]$RunId,
-        [string]$Detail)
+        [string]$Detail,
+        [string]$ExpectedSha256)
+    # Only the baseline bytes the caller admitted (when it names them) are consumed.
+    if ($ExpectedSha256 -and (-not (Test-Path -LiteralPath $BaselinePath -PathType Leaf) -or (Get-KbpSha256 $BaselinePath) -cne $ExpectedSha256)) {
+        throw "The protected-save baseline changed after admission; it is preserved and nothing was compared, closed or resolved: $BaselinePath"
+    }
     try { $baseline = Read-KbpJson $BaselinePath }
     catch {
         if ([string]::IsNullOrWhiteSpace($RunId)) { throw }
@@ -485,6 +536,7 @@ function Close-KbpUnverifiableProtectedSaveComparison {
     $baseline.blocking = $blocking
     $baseline | Add-Member -NotePropertyName comparedAtUtc -NotePropertyValue ([DateTime]::UtcNow.ToString('o')) -Force
     Write-KbpJsonAtomic $BaselinePath $baseline
+    $script:KbpBaselineWrittenSha256 = $script:KbpLastWrittenJsonSha256
     return $blocking
 }
 
@@ -492,7 +544,7 @@ function Wait-KbpNewKingmakerProcess {
     param([int[]]$PreexistingIds, [int]$TimeoutSeconds)
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
     while ([DateTime]::UtcNow -lt $deadline) {
-        $candidates = @(Get-Process -Name Kingmaker -ErrorAction SilentlyContinue |
+        $candidates = @(Get-Process -Name $script:KbpGameProcessNames -ErrorAction SilentlyContinue |
             Where-Object { $PreexistingIds -notcontains $_.Id } | Sort-Object StartTime)
         if ($candidates.Count -eq 1) { return $candidates[0] }
         if ($candidates.Count -gt 1) { throw 'More than one new Kingmaker process appeared.' }
@@ -2436,6 +2488,52 @@ function Get-KbpProtectedSavePolicy {
 # succeeded, Kingmaker exited, the Mods transaction was restored and
 # verified (read from the transaction's own state) and the protected saves
 # were compared clean. Later gates (advanced casting) read only this record.
+# Review RC3 and final review C8: the run's terminal records - the
+# completion record, then the orchestration record carrying its final
+# verdict (never the game's earlier PASS alone). A record that cannot be
+# built or written leaves the orchestration record FAIL and is reported as
+# Failure (the run never exits as a success).
+function Write-KbpRunTerminalRecords {
+    param([Parameter(Mandatory = $true)][string]$EvidenceDirectory, [Parameter(Mandatory = $true)][hashtable]$CompletionArguments,
+        $Orchestration, [string]$GameStatus = 'none')
+    # An early failure has no orchestration record yet: a minimal one is written.
+    if ($null -eq $Orchestration) {
+        $Orchestration = [ordered]@{ schemaVersion = 1; runId = [string]$CompletionArguments.RunId; scenario = [string]$CompletionArguments.Scenario
+            status = 'IN PROGRESS'; stage = 'before-request'; transactionStatePath = $CompletionArguments.TransactionStatePath }
+    }
+    try {
+        $record = New-KbpRunCompletionRecord @CompletionArguments
+        Write-KbpJsonAtomic (Join-Path $EvidenceDirectory 'run-completion.json') $record
+        if ($null -ne $Orchestration) {
+            $Orchestration.finalComplete = [bool]$record.complete
+            $Orchestration.finalStatus = if ([bool]$record.complete) { 'PASS' } else { 'FAIL' }
+            # Final review C7: the record's status is the run's final verdict;
+            # the game's own status is kept beside it.
+            $Orchestration.gameStatus = $GameStatus
+            $Orchestration.status = $Orchestration.finalStatus
+            $Orchestration.stage = if ([bool]$record.complete) { 'completed' } else { 'incomplete' }
+            Write-KbpJsonAtomic (Join-Path $EvidenceDirectory 'orchestration.json') $Orchestration
+        }
+        Write-Host ("Run completion: complete=" + [bool]$record.complete)
+        return [pscustomobject]@{ Record = $record; Failure = $null }
+    }
+    catch {
+        $failure = 'Run completion record not written: ' + $_.Exception.Message
+        Write-Warning $failure
+        try {
+            if ($null -ne $Orchestration) {
+                $Orchestration.finalComplete = $false
+                $Orchestration.finalStatus = 'FAIL'
+                $Orchestration.status = 'FAIL'
+                $Orchestration.stage = 'incomplete'
+                Write-KbpJsonAtomic (Join-Path $EvidenceDirectory 'orchestration.json') $Orchestration
+            }
+        }
+        catch { Write-Warning "Orchestration record not updated: $($_.Exception.Message)" }
+        return [pscustomobject]@{ Record = $null; Failure = $failure }
+    }
+}
+
 function New-KbpRunCompletionRecord {
     param(
         [Parameter(Mandatory = $true)][string]$RunId,
@@ -2459,13 +2557,25 @@ function New-KbpRunCompletionRecord {
         # Re-review (harness): a scenario without a fixture save compares
         # no saves; focused re-review: its saves are then recorded as not
         # known (null), never as clean, and a reported failure still counts.
-        [bool]$ProtectedSavesApplicable = $true)
+        [bool]$ProtectedSavesApplicable = $true,
+        # The Kingmaker native-test reservation's disposition when it was not
+        # released (kept for the owner, or a failed release): recorded in its
+        # own field, apart from restorationFailure, and never complete.
+        [string]$ReservationFailure,
+        # A compatibility identity that could not be computed (never complete).
+        [string]$CompatibilityIdentityError)
     $restored = $false
+    # An unreadable journal is recorded as unverified (its error kept), never
+    # a reason to omit the record.
+    $transactionStateError = $null
     if (-not [string]::IsNullOrWhiteSpace($TransactionStatePath) -and
         (Test-Path -LiteralPath $TransactionStatePath -PathType Leaf)) {
-        $state = Read-KbpJson $TransactionStatePath
-        $restored = @($state.PSObject.Properties | ForEach-Object Name) -ccontains 'restorationVerified' -and
-            [bool]$state.restorationVerified
+        try {
+            $state = Read-KbpJson $TransactionStatePath
+            $restored = @($state.PSObject.Properties | ForEach-Object Name) -ccontains 'restorationVerified' -and
+                [bool]$state.restorationVerified
+        }
+        catch { $restored = $false; $transactionStateError = $_.Exception.Message }
     }
     if (-not [string]::IsNullOrWhiteSpace($RestoreFailure)) { $restored = $false }
     $game = if ([string]::IsNullOrWhiteSpace($GameResultStatus)) { 'none' } else { $GameResultStatus }
@@ -2486,11 +2596,15 @@ function New-KbpRunCompletionRecord {
         kingmakerExited = $KingmakerExited
         restorationVerified = $restored
         restorationFailure = if ([string]::IsNullOrWhiteSpace($RestoreFailure)) { $null } else { $RestoreFailure }
+        transactionStateError = $transactionStateError
         protectedSavesApplicable = $ProtectedSavesApplicable
         protectedSavesCompared = $ProtectedSavesCompared
         protectedSavesClean = $clean
         manualRehearsal = $ManualRehearsal
-        complete = ($game -ceq 'PASS') -and $HarnessSucceeded -and $KingmakerExited -and $restored -and $savesSettled
+        reservationFailure = if ([string]::IsNullOrWhiteSpace($ReservationFailure)) { $null } else { $ReservationFailure }
+        compatibilityIdentityError = if ([string]::IsNullOrWhiteSpace($CompatibilityIdentityError)) { $null } else { $CompatibilityIdentityError }
+        complete = ($game -ceq 'PASS') -and $HarnessSucceeded -and $KingmakerExited -and $restored -and $savesSettled -and
+            [string]::IsNullOrWhiteSpace($ReservationFailure) -and [string]::IsNullOrWhiteSpace($CompatibilityIdentityError)
         completedAtUtc = [DateTime]::UtcNow.ToString('o')
     }
 }
