@@ -1,5 +1,11 @@
 # Mr. Bard's Kingmaker Buff Planner
 
+## [0.6.24 release](https://github.com/howardreith/KingmakerBuffPlanner/releases/tag/v0.6.24)
+
+Item-granted buffs carry their spell's name, and Cast available no longer
+stops at a recast the game kept from an earlier source.
+[Release notes](docs/RELEASE-NOTES-0.6.24.md)
+
 ## [0.6.23 release](https://github.com/howardreith/KingmakerBuffPlanner/releases/tag/v0.6.23)
 
 The Casting workspace and Classic scale automatically on high-resolution

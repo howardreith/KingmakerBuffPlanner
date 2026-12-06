@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.24 - 2026-12-06 - Item spell names and Cast available
+
+- Buffs granted by equipment are named after the spell they cast, so Communal Stoneskin from a ring no longer appears as "Ring of Power". When item spells share a name, the granting equipment is shown so each choice can be told apart.
+- Cast available keeps going after a cast whose effect the game did not confirm but whose spend settled exactly (for example a recast of an active Reduce Person or Wind Walk). Later independent spells still run; a spell that may depend on the unconfirmed one is not attempted, and the log names the cast it may depend on. An unsettled cast, an extra or missing spend, cleanup uncertainty or a prerequisite still stops the run. Require full plan and cancellation are unchanged.
+- Owner-authorized pre-runtime release. [Release notes](docs/RELEASE-NOTES-0.6.24.md)
+
 ## 0.6.23 - 2026-11-29 - Resolution scaling and Acid Maw
 
 - The Casting workspace and Classic scale automatically with the rendered window. UI scale stays at 1× at 1080p, 1920×1200 and smaller sizes, rises to 4/3× at 2560×1440 and 3440×1440, and reaches 2× at 4K.
