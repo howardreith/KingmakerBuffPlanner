@@ -3,8 +3,9 @@
 Local development checkpoint, 2026-12-06. Branch
 `codex/kingmaker-buff-planner-casting-interruptions` from `origin/main`
 `f0eb85d` (0.6.23, version unchanged). Product and tests
-`1e5980878788db37c173e65702d5aa3831b8b485`. Release publication is a
-separate task.
+`1e5980878788db37c173e65702d5aa3831b8b485`, review corrections
+`916eacb` ([PR #33](https://github.com/howardreith/KingmakerBuffPlanner/pull/33)).
+Release publication is a separate task.
 
 ## Player report
 
@@ -43,14 +44,24 @@ a repeated buff according to `BlueprintBuff.Stacking`:
 | Ignore | keeps the instance unchanged |
 | Summ | adds the new duration to the end |
 
-Reduce Person (`ReducePersonBuff`) and Call of the Wild's Wind Walk
-(`WindWalkBuff`, personal, hours per level) use Replace. A cast over either
-gives a fresh instance that the planner can confirm. The game has 55
-Prolong buffs (Haste among them) and 33 Ignore buffs. Mods may add more.
-A recast of one of those over a longer existing instance spends its slot
-or charge, but the effect is never confirmed. The coordinator treated that
-as a stop for the rest of the run. A genuine already-active skip spends
+In the base game, Reduce Person (`ReducePersonBuff`) and Call of the Wild's
+Wind Walk (`WindWalkBuff`, personal, hours per level) use Replace. A cast
+over either gives a fresh instance that the planner can confirm. The game
+has 55 Prolong buffs (Haste among them) and 33 Ignore buffs. Mods may add
+more. A recast of one of those over a longer existing instance spends its
+slot or charge, but the effect is never confirmed. The coordinator treated
+that as a stop for the rest of the run. A genuine already-active skip spends
 nothing and never stopped anything.
+
+Call of the Wild changes Reduce Person (`CleanUp.fixPolymorphSizeChangesStacking`).
+Every buff with a `Polymorph` or `ChangeUnitSize` component gains a
+specific immunity to each size buff (Enlarge and Reduce Person among them).
+`ReducePersonBuff` has `ChangeUnitSize`. While a wand's Reduce Person is
+active, a spell-slot Reduce Person on the same target therefore spends its
+slot and leaves the old buff unchanged: the settled case below. This is a
+plausible cause of the player's report; their installed versions and actual
+outcome remain unknown.
+[Call of the Wild source](https://github.com/Holic75/KingmakerRebalance/blob/1332fb0db844b7863f484ca978bea2349fe49769/CallOfTheWild/CleanUp.cs)
 
 **Cast available** now continues past a failure only when it is settled
 and confined to its own entry:
@@ -60,15 +71,21 @@ and confined to its own entry:
   Only the expected application is unproven;
 - no refusal, submission or execution failure, count violation, unexpected
   spend, residual state or uncertain cleanup was recorded;
-- the observed spend matches the reservation exactly.
+- the native available count, read before submission and at the terminal,
+  fell by exactly one (or stayed unlimited for a free source).
 
 The entry stays a failure and keeps its actual spend. Its prepared copy is
 accounted for like a confirmed casting's, so later castings from the same
-preparation resolve correctly. A later entry is withheld (not attempted,
-nothing spent) if its expected effects apply, remove or test the same effect
-on the same unit as a failed or withheld entry. The same applies if its
-reach cannot be resolved. A withheld entry taints later entries the same
-way. Timed-out or pending commands, refusals before submission (late
+preparation resolve correctly.
+
+A later entry is withheld (not attempted, nothing spent) if it applies,
+removes or tests an effect that a failed or withheld entry was expected to
+apply or remove on the same unit. A failed entry's reach includes the
+planner's own reach for removal analysis: a group burst's units that only
+lose an effect, and units it possibly reaches. What an entry merely tests,
+such as a creature-type condition, never withholds anything. An entry whose
+reach cannot be resolved is withheld. A withheld entry's expected changes
+withhold later entries the same way. Timed-out or pending commands, refusals before submission (late
 shortages), **Require full plan** and cancellation keep the existing stop.
 The Classic runner (`HaltingPlanRunner`) is unchanged; routine runs do not
 reach it.
@@ -78,6 +95,28 @@ have kept an existing effect; resource use observed". A withheld entry is
 reported as "not attempted: it may depend on an earlier cast whose effect
 was not confirmed". The `[KBP-CF-RUN] casting` record adds `settledFailure`
 and `withheld`.
+
+An Animated touch spell whose carrier and delivery both finished
+successfully, with no held charge, now completes as a successful command
+whose effect is unconfirmed (`sticky-touch-delivery-settled:`). Before, it
+reported a timeout after the 12-frame confirmation window. A command still
+running at the frame limit remains a timeout.
+
+## Review of `9795235`
+
+The PR #33 review reproduced four problems, all fixed in `916eacb`:
+
+| Finding | Correction | Case that fails with the correction reverted |
+| --- | --- | --- |
+| P1: a one-use cast that took 3 → 1 still continued | exact single-cast count required | `cast-available-extra-spend-halts-*` |
+| P1: Good Hope's cleared ally missing from the dependency check | projection carries the planner's reach | `cast-continuation-area-removal-withholds-dependent-*` |
+| P2: a shared creature-type check withheld an independent spell | changes and tests tracked separately | `cast-continuation-shared-type-check-does-not-withhold-*` |
+| P2: a finished Animated touch reported a timeout | settled delivery is a completed command | `cast-continuation-settled-touch-delivery-is-not-a-timeout` |
+
+The reach is dependency metadata beside the projection, outside its
+identity: it is never executed. The two Good Hope and Mass cases use native
+2.1.7b blueprints with the production compiler, gate, converter, executors
+and coordinator.
 
 ## Validation
 
@@ -91,6 +130,9 @@ launched, staged or installed anything.
 | new tests, fix | same | 8 passed, 0 failed |
 | `1e59808`, clean tree | every registered prefix plus `-Check PhysicalSearchEvidence` | 900 passed, 0 failed; evidence 20 passed, 0 failed; 45 s |
 | `1e59808`, clean tree | `cast-available-`, `heroism-repeat-`, `item-source-`, `duplicate-items-`, `workspace-source-label-disambiguation`, `playtest-area-wording` | 75 passed, 0 failed |
+| `916eacb` with one review correction reverted at a time | `cast-continuation-`, `cast-available-extra-spend-halts-` | spend: 2 failed; reach: 2 failed (`cast-continuation-area-`); tests vs changes: 2 failed; touch: 1 failed |
+| `916eacb`, clean tree | every registered prefix plus `-Check PhysicalSearchEvidence` | 907 passed, 0 failed; evidence 20 passed, 0 failed |
+| `916eacb`, clean tree | the focused selection above plus `cast-continuation-` | 82 passed, 0 failed |
 
 On the old execution code, `settled-unconfirmed-continues` and
 `dependent-cast-withheld` failed in both modes (`fired=cast-1`, halted on
@@ -98,7 +140,9 @@ the retained recast). `unsettled-failure-halts` and
 `require-full-plan-still-halts` passed there and still pass. Source
 validation passed 47 checks with 0 failures. Release DLL at clean
 `1e59808`:
-`309c48fdb05afa95e4d8bd6acedac1c07bcbfc67c9bd7fd26f54f5f91851c30b`.
+`309c48fdb05afa95e4d8bd6acedac1c07bcbfc67c9bd7fd26f54f5f91851c30b`; at
+clean `916eacb`:
+`12b54d9c775b5a519eb5abc222670a892a166f6df96b203f58415d877b367882`.
 
 The tests use the real session, compiler, gate, converter, executors,
 coordinator, host and report text with simulated native observations. They
@@ -119,7 +163,13 @@ These two Unity Mod Manager lines from that run would resolve it:
 The first word of the detail (`TimedOutUnconfirmed`, `FailedValidation`
 and so on) gives the stop class. The `effect-evidence` before/after
 identity, end time and `stacking=` field show whether the game kept the old
-buff. A failure other than the settled kind still stops by design. Native
-check: in Instant and Animated, run a routine that ends with an unrelated
-funded buff, after a recast over a longer Prolong buff (for example Haste)
-on one target. The final buff must still be cast.
+buff. A failure other than the settled kind still stops by design.
+
+Native check, in Instant and Animated: a group spell such as Haste is
+confirmed by any one newly affected ally, so it can pass on the old code.
+Isolate the target, or first give every eligible ally in range a longer
+Haste. Enable **Recast if active**, recast the shorter Haste, and end the
+routine with an unrelated funded buff. Verify that Haste spends one use and
+is reported unconfirmed, then that the final buff lands. With Call of the
+Wild, a wand Reduce Person followed by a spell-slot Reduce Person on the
+same target is the direct check of the player's case.
