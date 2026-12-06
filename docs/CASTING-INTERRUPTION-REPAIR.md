@@ -4,7 +4,7 @@ Local development checkpoint, 2026-12-06. Branch
 `codex/kingmaker-buff-planner-casting-interruptions` from `origin/main`
 `f0eb85d` (0.6.23, version unchanged). Product and tests
 `1e5980878788db37c173e65702d5aa3831b8b485`, review corrections
-`916eacb`, `3190e5e` and `b366318`
+`916eacb`, `3190e5e`, `b366318` and `8063a75`
 ([PR #33](https://github.com/howardreith/KingmakerBuffPlanner/pull/33)).
 Release publication is a separate task.
 
@@ -73,13 +73,15 @@ and confined to its own entry:
 - no refusal, submission or execution failure, count violation, unexpected
   spend, residual state or uncertain cleanup was recorded;
 - the native available count, read before submission and at the terminal,
-  fell by exactly one (or stayed unlimited for a free source). A
-  reservation of more than one unit needs proof in its own currency: a
-  prepared spell (such as a specialist's opposition-school preparation,
-  a main slot and its linked slot) must have consumed exactly one valid
-  preparation of the cast spell and nothing else; an ability costing
-  several resource points must show its raw balance fallen by exactly the
-  reserved units. Missing, partial or extra evidence stops the run.
+  fell by exactly one (or stayed unlimited for a free source). The cast
+  count sees only the cast spell, so a spend also needs proof in its own
+  currency: a prepared spell, even from a single slot, must have consumed
+  exactly one valid preparation of the cast spell and nothing else (for a
+  specialist's opposition-school preparation, a main slot and its linked
+  slot); an ability costing several resource points must show its raw
+  balance fallen by exactly the reserved units. Only a slotless one-unit
+  cost rests on the count alone. Missing, partial or extra evidence stops
+  the run.
 
 The entry stays a failure and keeps its actual spend. Its prepared copy is
 accounted for like a confirmed casting's, so later castings from the same
@@ -153,7 +155,26 @@ fixed in `b366318`:
 
 `cast-continuation-single-preparation-evidence` covers the slot judgement:
 the exact pair passes; a partial, extra, restored, foreign, mismatched or
-unread change does not. The shared-type case now relies on the same binding: both
+unread change does not.
+
+## Review of `d8154c8`
+
+The fourth review reproduced one gap, fixed in `8063a75`: a one-slot
+recast that kept the old buff while the game also consumed another
+spell's prepared slot still continued. The slot check returned false, but
+the spend rule accepted any one-unit reservation from the cast count,
+which fell by exactly one because the lost slot belongs to another spell.
+Every reservation of prepared-slot tokens now needs the slot proof.
+
+| Case | With the correction | With it reverted |
+| --- | --- | --- |
+| `cast-available-foreign-slot-loss-halts-*` (count 3 to 2, foreign slot gone) | stops; the next spell is not attempted | fails in both modes (`fired=cast-1,cast-2`) |
+| `cast-available-settled-unconfirmed-continues-*` (exact one-slot spend) | continues | continues |
+| `cast-continuation-single-preparation-evidence` (spend rule for one slot) | passes | fails |
+
+The repeat-world fixture now reports slot evidence through the production
+`PreparedSpendEvidence.SinglePreparationSpent`, so the exact one-slot
+spend continues on proof rather than on the count. The shared-type case now relies on the same binding: both
 unbound expressions still test the ally's creature type, and the binding
 resolves that fixed fact. The two Good Hope and Mass cases use native
 2.1.7b blueprints with the production compiler, gate, converter, executors
@@ -180,6 +201,9 @@ launched, staged or installed anything.
 | `b366318` with one third-review correction reverted at a time | `cast-continuation-` | slot evidence: 2 failed; withheld cause: 2 failed |
 | `b366318`, clean tree | every registered prefix plus `-Check PhysicalSearchEvidence` | 917 passed, 0 failed; evidence 20 passed, 0 failed |
 | `b366318`, clean tree | the focused selection plus `cast-continuation-` | 92 passed, 0 failed |
+| `8063a75` with the fourth-review correction reverted | `cast-available-`, `cast-continuation-` | 40 passed, 3 failed (the foreign-slot case in both modes, the spend rule) |
+| `8063a75` | the focused selection plus `cast-continuation-` | 94 passed, 0 failed |
+| `8063a75`, clean tree | every registered prefix plus `-Check PhysicalSearchEvidence` | 919 passed, 0 failed; evidence 20 passed, 0 failed |
 
 On the old execution code, `settled-unconfirmed-continues` and
 `dependent-cast-withheld` failed in both modes (`fired=cast-1`, halted on
@@ -193,7 +217,9 @@ clean `916eacb`:
 clean `3190e5e`:
 `25c2d0dd09914dc20c90f9332ff7b488a5d99a741a2aa9b0c36961823a48cddc`; at
 clean `b366318`:
-`a4434657e075afbf40ee5f60da36339955be260ebd2e6f97f85507356915049c`.
+`a4434657e075afbf40ee5f60da36339955be260ebd2e6f97f85507356915049c`; at
+clean `8063a75`:
+`82e320513718f1405f38933cb4308921226d9ecba4f0c0d12cc8fd20c5aa41bb`.
 
 The tests use the real session, compiler, gate, converter, executors,
 coordinator, host and report text with simulated native observations. They
