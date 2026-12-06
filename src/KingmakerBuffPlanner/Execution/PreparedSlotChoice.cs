@@ -38,10 +38,48 @@ namespace KingmakerBuffPlanner.Execution
     }
 
     // Read-only native spend evidence: which memorized slots of the step's
-    // book went from available to unavailable around a cast. A diagnostic
-    // only; it never changes a verdict.
+    // book went from available to unavailable around a cast. Describe is a
+    // diagnostic only. SinglePreparationSpent decides only whether a run may
+    // continue past a settled, unconfirmed casting; it never confirms one.
     public static class PreparedSpendEvidence
     {
+        // PR #33 review: proof that a prepared cast consumed exactly one
+        // valid preparation of the cast spell and nothing else. The slots
+        // that went from available to unavailable are one main slot whose
+        // spell matches the provider plus exactly that slot's linked slots
+        // (a specialist's opposition-school preparation takes two), their
+        // number equals the reservation, every one was available before,
+        // and no slot became available. Missing, partial or extra evidence
+        // is no proof.
+        public static bool SinglePreparationSpent(IReadOnlyList<PreparedSlotCandidate> before,
+            IList<KeyValuePair<string, bool>> after, int reservedUnits)
+        {
+            if (before == null || after == null || reservedUnits < 1) return false;
+            var was = new Dictionary<string, PreparedSlotCandidate>(StringComparer.Ordinal);
+            foreach (PreparedSlotCandidate slot in before.Where(value => value != null))
+            {
+                if (was.ContainsKey(slot.SlotId)) return false;
+                was[slot.SlotId] = slot;
+            }
+            var now = new Dictionary<string, bool>(StringComparer.Ordinal);
+            foreach (KeyValuePair<string, bool> slot in after)
+            {
+                if (string.IsNullOrWhiteSpace(slot.Key) || now.ContainsKey(slot.Key)) return false;
+                now[slot.Key] = slot.Value;
+            }
+            // Every slot read before is read after; no slot appeared or became available.
+            if (was.Count != now.Count || was.Keys.Any(id => !now.ContainsKey(id)) ||
+                now.Any(slot => slot.Value && !was[slot.Key].Available))
+                return false;
+            List<PreparedSlotCandidate> consumed = was.Values
+                .Where(slot => slot.Available && !now[slot.SlotId]).ToList();
+            if (consumed.Count != reservedUnits) return false;
+            List<PreparedSlotCandidate> mains = consumed.Where(slot => slot.IsMain).ToList();
+            if (mains.Count != 1 || !mains[0].MatchesProvider) return false;
+            var expected = new HashSet<string>(mains[0].LinkedSlotIds, StringComparer.Ordinal) { mains[0].SlotId };
+            return expected.SetEquals(consumed.Select(slot => slot.SlotId));
+        }
+
         public static string Describe(IList<KeyValuePair<string, bool>> before,
             IList<KeyValuePair<string, bool>> after)
         {

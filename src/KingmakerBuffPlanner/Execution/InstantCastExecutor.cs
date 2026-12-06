@@ -220,7 +220,8 @@ namespace KingmakerBuffPlanner.Execution
                                                 : completion.Complete && cleanup.Complete &&
                                                   AvailableCountJudgement.SingleCastSpend(step.Reservation,
                                                       result.AvailableBefore, result.AvailableAfter,
-                                                      result.ResourceBefore, result.ResourceAfter)
+                                                      result.ResourceBefore, result.ResourceAfter,
+                                                      result.SinglePreparationSpent)
                                                     ? CastSettlement.InstantSettled
                                                     : "expected-application-unconfirmed-after-confirmation-window;") +
                                             terminalDetail);

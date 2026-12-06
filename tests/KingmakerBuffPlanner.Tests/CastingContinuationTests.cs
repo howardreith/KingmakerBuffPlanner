@@ -28,7 +28,12 @@ namespace KingmakerBuffPlanner.Tests
                     () => TestContinuationUnaffectedOverlap(mode));
                 Run("cast-continuation-multi-point-spend-needs-raw-balance-" + mode,
                     () => TestContinuationMultiPointSpend(mode));
+                Run("cast-continuation-linked-prepared-slots-settle-" + mode,
+                    () => TestContinuationLinkedPreparedSlots(mode));
+                Run("cast-continuation-withheld-cause-names-its-failure-" + mode,
+                    () => TestContinuationWithheldCause(mode));
             }
+            Run("cast-continuation-single-preparation-evidence", TestContinuationSinglePreparationEvidence);
             Run("cast-continuation-settled-touch-delivery-is-not-a-timeout", TestContinuationStickySettled);
             Run("cast-continuation-touch-delivered-at-the-limit-completes-its-window", TestContinuationStickyAtLimit);
         }
@@ -83,6 +88,26 @@ namespace KingmakerBuffPlanner.Tests
         // Mass on the same living ally both test its creature type; neither
         // changes it. An unconfirmed Reduce Person, Mass leaves the Blessing
         // independent: it runs.
+        private static ExplicitStepConversion TypeCheckConversion()
+        {
+            string blessing = MbbPointGroupSpells[0][1], reduce = MbbPointGroupSpells[5][1];
+            var dump = new NativeBlueprintDump(MbbPointGroupSpells[0][1], MbbPointGroupSpells[0][2],
+                MbbPointGroupSpells[5][1], MbbPointGroupSpells[5][2]);
+            float radius = 15f * 0.3048f;
+            var positions = new Dictionary<string, float>(StringComparer.Ordinal) { { "a", 0f }, { "x", radius * 0.25f } };
+            MbbParty party = MbbMassParty(dump, new Dictionary<string, int> { { "a", 3 } },
+                new Dictionary<string, string[]> { { "a", new[] { reduce, blessing } } }, positions,
+                unitHasFact: (unit, fact) => false);
+            AbilityKey reduceKey = MbbSpellKey(reduce), blessingKey = MbbSpellKey(blessing);
+            ExplicitCastingPlan plan = new ExplicitCastingCompiler().Compile(CastingDocument(
+                    GroupCasting("reduce", "long", "a", reduceKey.Canonical, reduceKey, new[] { "x" }, null,
+                        CastingTargetMode.AnchoredOrigin, "x"),
+                    GroupCasting("blessing", "long", "a", blessingKey.Canonical, blessingKey, new[] { "x" }, null,
+                        CastingTargetMode.AnchoredOrigin, "x")),
+                party.Snapshot, party.Options, party.Effects, new CastEnhancementSnapshot[0]);
+            return ContinuationConversion(plan, party);
+        }
+
         private static void TestContinuationSharedTypeCheck(string mode)
         {
             string blessing = MbbPointGroupSpells[0][1], reduce = MbbPointGroupSpells[5][1];
@@ -212,6 +237,96 @@ namespace KingmakerBuffPlanner.Tests
             }
         }
 
+        // Third review P2: a specialist's opposition-school preparation takes a
+        // main slot and its linked slot. Exactly that pair consumed is one
+        // preparation; a partial, extra, foreign or restored slot is not.
+        private static void TestContinuationSinglePreparationEvidence()
+        {
+            Func<string, bool, bool, bool, string[], PreparedSlotCandidate> slot = (id, available, main, matches, links) =>
+                new PreparedSlotCandidate(id, available, main, matches, "preparation-0", links);
+            var before = new List<PreparedSlotCandidate>
+            {
+                slot("1-0-0", true, true, true, new[] { "1-0-1" }),
+                slot("1-0-1", true, false, true, new[] { "1-0-0" }),
+                slot("1-0-2", true, true, true, new string[0]),
+                slot("1-0-3", false, true, true, new string[0])
+            };
+            Func<bool[], IList<KeyValuePair<string, bool>>> after = states => before.Select((value, index) =>
+                new KeyValuePair<string, bool>(value.SlotId, states[index])).ToList();
+            Expect(PreparedSpendEvidence.SinglePreparationSpent(before, after(new[] { false, false, true, false }), 2),
+                "the exact linked pair was not one preparation");
+            Expect(!PreparedSpendEvidence.SinglePreparationSpent(before, after(new[] { false, true, true, false }), 2) &&
+                !PreparedSpendEvidence.SinglePreparationSpent(before, after(new[] { false, false, false, false }), 2) &&
+                !PreparedSpendEvidence.SinglePreparationSpent(before, after(new[] { false, false, true, true }), 2) &&
+                !PreparedSpendEvidence.SinglePreparationSpent(before, after(new[] { true, true, false, false }), 2) &&
+                !PreparedSpendEvidence.SinglePreparationSpent(before,
+                    after(new[] { false, false, true, false }).Take(3).ToList(), 2) &&
+                !PreparedSpendEvidence.SinglePreparationSpent(before, null, 2) &&
+                !PreparedSpendEvidence.SinglePreparationSpent(before, after(new[] { false, false, true, false }), 3),
+                "a partial, extra, restored, mismatched or unread slot change passed as one preparation");
+            var foreign = new List<PreparedSlotCandidate>(before);
+            foreign[0] = slot("1-0-0", true, true, false, new[] { "1-0-1" });
+            Expect(!PreparedSpendEvidence.SinglePreparationSpent(foreign, after(new[] { false, false, true, false }), 2),
+                "another spell's linked preparation passed as this cast's");
+        }
+
+        // Third review P2: a recast from an opposition-school preparation
+        // consumed exactly its two linked slots and kept the existing buff;
+        // the unrelated, funded buff next in the routine still runs. Without
+        // slot evidence, or with a partial or extra spend, the run stops.
+        private static void TestContinuationLinkedPreparedSlots(string mode)
+        {
+            ExplicitStepConversion pair = TypeCheckConversion();
+            CastStep linked = pair.Plan.Steps[0].WithReservation(new ResourceReservation(
+                pair.Plan.Steps[0].Reservation.PoolKey, 2, new[] { "1-0-0", "1-0-1" }, false));
+            var steps = new[] { linked, pair.Plan.Steps[1] };
+            ExplicitStepConversion conversion = ExplicitStepConversion.Success(
+                new CastPlan(steps, new TargetPlanOutcome[0], new[] { "linked-prepared" }),
+                pair.CastingIds.ToList(), ExplicitProjectionScope.Standard, "linked-prepared", "linked-prepared",
+                pair.ReachUnitIds.ToList(), pair.Footprints.ToList());
+            foreach (bool? exact in new bool?[] { true, false, null })
+            {
+                var runtime = new ContinuationRuntime(id => id != "reduce") { PreparedExact = exact };
+                ExplicitCastingRunOutcome outcome = RunContinuation(conversion, runtime, mode);
+                bool continued = exact == true;
+                Expect(runtime.Fired.SequenceEqual(continued ? new[] { "reduce", "blessing" } : new[] { "reduce" }) &&
+                    outcome.Entries[0].SettledFailure == continued && outcome.Halted == !continued,
+                    "linked-slot evidence " + (exact.HasValue ? exact.Value.ToString() : "unread") + ": fired=" +
+                    string.Join(",", runtime.Fired) + " halted=" + outcome.Halted);
+            }
+        }
+
+        // Third review (diagnostic): casts 1 and 3 fail independently and cast
+        // 4 depends only on cast 3. Cast 4 is withheld, naming cast 3.
+        private static void TestContinuationWithheldCause(string mode)
+        {
+            string blessing = MbbPointGroupSpells[0][1];
+            var dump = new NativeBlueprintDump(blessing, MbbPointGroupSpells[0][2]);
+            var positions = new Dictionary<string, float>(StringComparer.Ordinal)
+            {
+                { "a", 60f }, { "p", 0f }, { "q", 20f }, { "r", 40f }
+            };
+            MbbParty party = MbbMassParty(dump, new Dictionary<string, int> { { "a", 4 } },
+                new Dictionary<string, string[]> { { "a", new[] { blessing } } }, positions);
+            AbilityKey key = MbbSpellKey(blessing);
+            Func<string, string, PlannedCasting> cast = (id, ally) => GroupCasting(id, "long", "a", key.Canonical, key,
+                new[] { ally }, null, CastingTargetMode.AnchoredOrigin, ally);
+            ExplicitCastingPlan plan = new ExplicitCastingCompiler().Compile(CastingDocument(
+                    cast("cast-1", "p"), cast("cast-2", "q"), cast("cast-3", "r"), cast("cast-4", "r")),
+                party.Snapshot, party.Options, party.Effects, new CastEnhancementSnapshot[0]);
+            Expect(plan.Castings.All(casting => casting.Readiness == ResolvedCastingReadiness.Ready),
+                "fixture castings not ready: " + string.Join(" ", plan.Castings.Select(casting =>
+                    casting.CastingId + "=" + casting.Readiness + ":" + string.Join(",", casting.ReadinessReasons))));
+            ExplicitStepConversion conversion = ContinuationConversion(plan, party);
+            var runtime = new ContinuationRuntime(id => id == "cast-2");
+            ExplicitCastingRunOutcome outcome = RunContinuation(conversion, runtime, mode);
+            Expect(runtime.Fired.SequenceEqual(new[] { "cast-1", "cast-2", "cast-3" }) &&
+                outcome.Entries[0].SettledFailure && outcome.Entries[1].Confirmed && outcome.Entries[2].SettledFailure &&
+                outcome.Entries[3].Detail == ExplicitCastingRunCoordinator.WithheldPrefix + "cast-3",
+                "withheld cause: fired=" + string.Join(",", runtime.Fired) + " " +
+                string.Join(" | ", outcome.Entries.Select(entry => entry.CastingId + "=" + entry.Detail)));
+        }
+
         // Second review P3: delivery finished on the poll before the frame
         // limit, with no held charge. The observation window still runs in
         // full and ends settled, not timed out.
@@ -293,6 +408,8 @@ namespace KingmakerBuffPlanner.Tests
             // The raw ability-resource balance this fixture reports (null: none).
             internal int? RawBefore;
             internal int? RawAfter;
+            // Whether exactly one valid preparation was consumed (null: unread).
+            internal bool? PreparedExact;
 
             internal ContinuationRuntime(Func<string, bool> confirmed) { _confirmed = confirmed; }
 
@@ -309,7 +426,7 @@ namespace KingmakerBuffPlanner.Tests
                 if (after < before) Spent++;
                 return new InstantCastResult(true, true, _confirmed(step.AssignmentId), after < before, true,
                     "continuation-fixture", null, step.Reservation.Unlimited ? -1 : before,
-                    step.Reservation.Unlimited ? -1 : after, RawBefore, RawAfter);
+                    step.Reservation.Unlimited ? -1 : after, RawBefore, RawAfter, PreparedExact);
             }
 
             public bool EffectsObserved(CastStep step) { return _confirmed(step.AssignmentId); }
@@ -334,6 +451,7 @@ namespace KingmakerBuffPlanner.Tests
                 public int? AvailableAfter { get { return _result.AvailableAfter; } }
                 public int? ResourceBefore { get { return _result.ResourceBefore; } }
                 public int? ResourceAfter { get { return _result.ResourceAfter; } }
+                public bool? SinglePreparationSpent { get { return _result.SinglePreparationSpent; } }
                 public void Dispose() { }
             }
         }

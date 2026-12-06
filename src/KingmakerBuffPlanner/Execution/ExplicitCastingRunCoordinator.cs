@@ -190,10 +190,12 @@ namespace KingmakerBuffPlanner.Execution
             // confirmed one, or a settled failure (whose spend is proven).
             var spentSteps = new List<CastStep>();
             // "<unit>\u001f<effect>" pairs a failed or withheld casting was
-            // expected to apply or remove; null: nothing is tainted yet.
-            HashSet<string> tainted = null;
-            bool taintedEverything = false;
-            string taintOrigin = null;
+            // expected to apply or remove, each with the settled failures it
+            // traces back to; null: nothing is tainted yet. An unknown reach
+            // taints everything (everythingOrigins non-empty).
+            Dictionary<string, HashSet<string>> tainted = null;
+            var everythingOrigins = new HashSet<string>(StringComparer.Ordinal);
+            var settledFailures = new HashSet<string>(StringComparer.Ordinal);
             try
             {
                 for (int index = 0; index < projection.Plan.Steps.Count; index++)
@@ -214,15 +216,24 @@ namespace KingmakerBuffPlanner.Execution
                     if (tainted != null)
                     {
                         CastingDependencyFootprint footprint = DependencyOf(projection, index);
-                        if (taintedEverything || footprint == null || footprint.Changes.Any(tainted.Contains) ||
-                            footprint.Reads.Any(tainted.Contains))
+                        // The settled failures this casting may rest on (second
+                        // review: the cause names them, not the first failure).
+                        var causes = new HashSet<string>(everythingOrigins, StringComparer.Ordinal);
+                        if (footprint == null) causes.UnionWith(settledFailures);
+                        else
+                            foreach (string pair in footprint.Changes.Concat(footprint.Reads))
+                            {
+                                HashSet<string> origins;
+                                if (tainted.TryGetValue(pair, out origins)) causes.UnionWith(origins);
+                            }
+                        if (causes.Count != 0)
                         {
                             // Never attempted: its admission may rest on what
-                            // the failed casting was expected to do.
-                            if (footprint == null) taintedEverything = true;
-                            else tainted.UnionWith(footprint.Changes);
+                            // those failed castings were expected to do.
+                            Taint(tainted, everythingOrigins, footprint, causes);
                             entries.Add(new ExplicitCastingRunEntry(castingId, false, false, false,
-                                "NotProcessed", WithheldPrefix + taintOrigin));
+                                "NotProcessed", WithheldPrefix + string.Join(",", projection.CastingIds
+                                    .Where(causes.Contains).ToArray())));
                             continue;
                         }
                     }
@@ -296,14 +307,11 @@ namespace KingmakerBuffPlanner.Execution
                     {
                         if (settled)
                         {
-                            CastingDependencyFootprint footprint = DependencyOf(projection, index);
                             if (tainted == null)
-                            {
-                                tainted = new HashSet<string>(StringComparer.Ordinal);
-                                taintOrigin = castingId;
-                            }
-                            if (footprint == null) taintedEverything = true;
-                            else tainted.UnionWith(footprint.Changes);
+                                tainted = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+                            settledFailures.Add(castingId);
+                            Taint(tainted, everythingOrigins, DependencyOf(projection, index),
+                                new HashSet<string>(new[] { castingId }, StringComparer.Ordinal));
                         }
                         // A settled failure spent exactly its reservation (or
                         // nothing for an unlimited source): like a confirmed
@@ -430,6 +438,26 @@ namespace KingmakerBuffPlanner.Execution
                 return false;
             bool spent = report.Records.Any(record => record.Status == CastExecutionStatus.ResourceSpent);
             return spent == !step.Reservation.Unlimited;
+        }
+
+        // Records what a failed or withheld casting was expected to change,
+        // traced to the settled failures behind it; an unknown reach taints
+        // every later casting.
+        private static void Taint(Dictionary<string, HashSet<string>> tainted, HashSet<string> everythingOrigins,
+            CastingDependencyFootprint footprint, HashSet<string> origins)
+        {
+            if (footprint == null)
+            {
+                everythingOrigins.UnionWith(origins);
+                return;
+            }
+            foreach (string pair in footprint.Changes)
+            {
+                HashSet<string> existing;
+                if (!tainted.TryGetValue(pair, out existing))
+                    tainted[pair] = existing = new HashSet<string>(StringComparer.Ordinal);
+                existing.UnionWith(origins);
+            }
         }
 
         // The converter's per-recipient footprint for a step; for a

@@ -148,6 +148,7 @@ namespace KingmakerBuffPlanner.GameAdapters
             UnitCommand previousCommand = resolved.Caster.Commands.PreviousCommand;
             IList<KeyValuePair<string, bool>> preparedBefore =
                 ReadPreparedAvailability(resolved.Caster, step.Provider);
+            List<PreparedSlotCandidate> preparedCandidates = ReadPreparedCandidates(resolved.Caster, step.Provider);
             if (!KingmakerOwnerPetCast.TrySubmit(step, resolved.Ability, resolved.Caster, resolved.Target,
                     () =>
                     {
@@ -157,7 +158,7 @@ namespace KingmakerBuffPlanner.GameAdapters
             return new KingmakerAnimatedOperation(command, step,
                 resolved.Caster, resolved.Target, resolved.Ability,
                 delivery, previousCommand, availableBefore, resolved.Resolution, baseline,
-                preparedBefore, resourceBefore);
+                preparedBefore, resourceBefore, preparedCandidates);
         }
 
         internal static bool TryResolve(CastStep step, out ResolvedCast resolved, out string reason)
@@ -480,6 +481,36 @@ namespace KingmakerBuffPlanner.GameAdapters
 
         // Read-only native spend evidence: every memorized slot of the
         // step's book and whether it is available, in the game's order.
+        // Every memorized slot with a spell, with its links and whether it
+        // matches the provider, as the slot resolver reads them; null for a
+        // spontaneous book or when unread. Read before and after a cast to
+        // judge PreparedSpendEvidence.SinglePreparationSpent.
+        internal static List<PreparedSlotCandidate> ReadPreparedCandidates(
+            UnitEntityData caster, ProviderKey provider)
+        {
+            try
+            {
+                if (caster == null || provider == null ||
+                    provider.Ability.SourceKind != SourceKind.Spellbook) return null;
+                Spellbook book = caster.Descriptor.Spellbooks.FirstOrDefault(b => b != null &&
+                    b.Blueprint != null && b.Blueprint.AssetGuid == provider.SpellbookGuid);
+                if (book == null || book.Blueprint.Spontaneous) return null;
+                Dictionary<string, AbilityData> matches;
+                return PreparedCandidates(book, provider, out matches);
+            }
+            catch (Exception) { return null; }
+        }
+
+        internal static bool? SinglePreparationSpent(List<PreparedSlotCandidate> before,
+            UnitEntityData caster, CastStep step)
+        {
+            if (before == null) return null;
+            List<PreparedSlotCandidate> after = ReadPreparedCandidates(caster, step.Provider);
+            return after != null && PreparedSpendEvidence.SinglePreparationSpent(before,
+                after.Select(slot => new KeyValuePair<string, bool>(slot.SlotId, slot.Available)).ToList(),
+                step.Reservation.Units);
+        }
+
         internal static IList<KeyValuePair<string, bool>> ReadPreparedAvailability(
             UnitEntityData caster, ProviderKey provider)
         {
@@ -577,6 +608,7 @@ namespace KingmakerBuffPlanner.GameAdapters
             private readonly UnitCommand _previousCommandAtStart;
             private readonly int? _availableBefore;
             private readonly int? _resourceBefore;
+            private readonly List<PreparedSlotCandidate> _preparedCandidates;
             private readonly string _resolution;
             private readonly EffectBaseline _baseline;
             private readonly AnimatedStickyTouchLifecycle _stickyLifecycle;
@@ -595,9 +627,10 @@ namespace KingmakerBuffPlanner.GameAdapters
                 BlueprintAbility deliveryBlueprint,
                 UnitCommand previousCommandAtStart, int? availableBefore, string resolution,
                 EffectBaseline baseline, IList<KeyValuePair<string, bool>> preparedBefore,
-                int? resourceBefore = null)
+                int? resourceBefore = null, List<PreparedSlotCandidate> preparedCandidates = null)
             {
                 _resourceBefore = resourceBefore;
+                _preparedCandidates = preparedCandidates;
                 _preparedBefore = preparedBefore;
                 _resolution = resolution ?? "unrecorded";
                 _baseline = baseline;
@@ -664,6 +697,10 @@ namespace KingmakerBuffPlanner.GameAdapters
             public int? AvailableAfter { get { return SafeAvailableCount(_sourceAbility); } }
             public int? ResourceBefore { get { return _resourceBefore; } }
             public int? ResourceAfter { get { return KingmakerFactResources.RawResourceAmount(_sourceAbility); } }
+            public bool? SinglePreparationSpent
+            {
+                get { return KingmakerAnimatedCastAdapter.SinglePreparationSpent(_preparedCandidates, _caster, _step); }
+            }
             // Review A7: a free casting must read unlimited and unchanged; a
             // finite one must read both of its counts (re-review).
             public string ResourceCountViolation

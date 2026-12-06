@@ -61,16 +61,19 @@ namespace KingmakerBuffPlanner.Execution
         // decrease is not one cast's spend, even when it is a spend).
         // PR #33 review: a cast count hides the points of a multi-point cost
         // (cost 2 from 5 points reads 2 -> 1 whether 2 or 3 points went), so a
-        // reservation of more than one unit also needs the raw balance read on
-        // both sides, fallen by exactly the reserved units. Without that raw
-        // read (a prepared spell's linked slots) there is no proof.
+        // reservation of more than one unit also needs proof in its own
+        // currency: a prepared spell's slots (singlePreparationSpent: exactly
+        // one valid preparation consumed, linked slots included), or an
+        // ability's raw resource balance read on both sides and fallen by
+        // exactly the reserved units. Without either there is no proof.
         public static bool SingleCastSpend(ResourceReservation reservation, int? before, int? after,
-            int? rawBefore = null, int? rawAfter = null)
+            int? rawBefore = null, int? rawAfter = null, bool? singlePreparationSpent = null)
         {
             if (reservation == null || !before.HasValue || !after.HasValue) return false;
             if (reservation.Unlimited) return FreeViolation(before, after) == null;
             if (before.Value <= 0 || after.Value < 0 || before.Value - after.Value != 1) return false;
             if (reservation.Units == 1) return true;
+            if (singlePreparationSpent.HasValue) return singlePreparationSpent.Value;
             return rawBefore.HasValue && rawAfter.HasValue && rawAfter.Value >= 0 &&
                 rawBefore.Value - rawAfter.Value == reservation.Units;
         }

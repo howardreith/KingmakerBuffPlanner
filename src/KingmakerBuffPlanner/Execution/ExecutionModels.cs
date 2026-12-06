@@ -166,14 +166,16 @@ namespace KingmakerBuffPlanner.Execution
     // Optional: the game's available cast count for the source ability, read
     // before submission and at the terminal, and the raw balance of the
     // native ability resource it spends (null when unread or not an ability
-    // resource). Without it a settled, unconfirmed casting never lets a run
-    // continue.
+    // resource), and for a prepared spell whether exactly one valid
+    // preparation was consumed (null when not a prepared spell or unread).
+    // Without it a settled, unconfirmed casting never lets a run continue.
     public interface IAvailableCountEvidence
     {
         int? AvailableBefore { get; }
         int? AvailableAfter { get; }
         int? ResourceBefore { get; }
         int? ResourceAfter { get; }
+        bool? SinglePreparationSpent { get; }
     }
 
     public interface ICastRuntimeAdapter
@@ -279,8 +281,10 @@ namespace KingmakerBuffPlanner.Execution
             bool effectsObserved, bool resourceSpent, bool spendInvoked,
             string detail, string resourceCountViolation = null,
             int? availableBefore = null, int? availableAfter = null,
-            int? resourceBefore = null, int? resourceAfter = null)
+            int? resourceBefore = null, int? resourceAfter = null,
+            bool? singlePreparationSpent = null)
         {
+            SinglePreparationSpent = singlePreparationSpent;
             AvailableBefore = availableBefore;
             AvailableAfter = availableAfter;
             ResourceBefore = resourceBefore;
@@ -306,6 +310,7 @@ namespace KingmakerBuffPlanner.Execution
         public int? AvailableAfter { get; private set; }
         public int? ResourceBefore { get; private set; }
         public int? ResourceAfter { get; private set; }
+        public bool? SinglePreparationSpent { get; private set; }
     }
 
     public sealed class InstantCastCompletion
