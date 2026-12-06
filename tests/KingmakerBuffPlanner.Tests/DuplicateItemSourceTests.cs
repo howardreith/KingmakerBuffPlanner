@@ -139,6 +139,14 @@ namespace KingmakerBuffPlanner.Tests
                 string detail = provider.Key.Ability.SourceKind == SourceKind.Spellbook
                     ? "spell · Linzi" : provider.SourceDisplayName;
                 Expect(row.Source.Detail == detail, "Catalogue source should show " + detail + ": " + row.Label);
+                // Choosing the row selects that equipment's (or the spellbook's) exact provider;
+                // the selection banner repeats the row's spell title and distinguishing detail.
+                session.SelectGraphBuff(source, party.Inputs);
+                session.SelectGraphCaster("Linzi", party.Inputs);
+                UI.CastingGraphView chosen = session.BuildGraph(party.Inputs);
+                Expect(chosen.SelectedProviderKey == provider.Key.Canonical &&
+                    chosen.SelectedSourceCaption == row.Label && row.Label.StartsWith("Bless", StringComparison.Ordinal),
+                    "Selecting " + detail + " chose " + chosen.SelectedProviderKey + " / " + chosen.SelectedSourceCaption);
             }
 
             var secondWand = new AbilityKey("other-bless-wand", "", 0, SourceKind.Item,
