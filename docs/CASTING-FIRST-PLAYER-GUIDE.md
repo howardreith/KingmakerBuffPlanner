@@ -284,6 +284,12 @@ earlier look for that part.
   entry in the normal game log. Your exact caster, source, targets, enhancements
   and assignments stay saved for later. Nothing substitutes another source or
   weakens an enhancement. Already-active and disabled entries keep their meaning.
+  If the game keeps an existing effect when a cast completes (for example a
+  recast over a longer-lasting buff), that entry is reported as not confirmed,
+  with its spent slot or charge. Later independent castings still run. A later
+  casting of the same effect on the same character is not attempted. Refusals,
+  unfinished casts and uncertain cleanup still stop the routine
+  ([details](CASTING-INTERRUPTION-REPAIR.md)).
 - **Require full plan** is an unchecked checkbox beside Resources and Mode in
   the execution footer. Check it to prevent starting when a needed casting is
   unavailable; otherwise-ready castings are then withheld without spending.
