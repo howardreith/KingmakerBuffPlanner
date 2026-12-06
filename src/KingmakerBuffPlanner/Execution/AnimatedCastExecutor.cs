@@ -180,11 +180,14 @@ namespace KingmakerBuffPlanner.Execution
                                         "expected-effects-observed;" +
                                         terminalDetail);
                                 else
-                                    // The command completed and succeeded:
-                                    // only the application is unproven.
+                                    // The command completed and succeeded,
+                                    // using exactly one cast: only the
+                                    // application is unproven.
                                     report.Add(index, step,
                                         CastExecutionStatus.TimedOutUnconfirmed,
-                                        CastSettlement.AnimatedSettled +
+                                        (SingleCastSpend(operation, step)
+                                            ? CastSettlement.AnimatedSettled
+                                            : "expected-application-unconfirmed;") +
                                         terminalDetail);
                             }
                             finally
@@ -313,6 +316,13 @@ namespace KingmakerBuffPlanner.Execution
                 }
                 yield return null;
             }
+        }
+
+        private static bool SingleCastSpend(IAnimatedCastOperation operation, CastStep step)
+        {
+            var counts = operation as IAvailableCountEvidence;
+            return counts != null && AvailableCountJudgement.SingleCastSpend(step.Reservation,
+                counts.AvailableBefore, counts.AvailableAfter);
         }
 
         private static string SafeDetail(IAnimatedCastOperation operation)

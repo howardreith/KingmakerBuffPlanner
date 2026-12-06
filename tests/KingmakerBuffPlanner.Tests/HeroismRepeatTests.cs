@@ -73,6 +73,9 @@ namespace KingmakerBuffPlanner.Tests
             // transaction still pending after its window, or an Animated
             // command that timed out.
             internal readonly HashSet<string> UnsettledTargets = new HashSet<string>(StringComparer.Ordinal);
+            // A cast on these targets also consumes one more available use
+            // than one cast needs (PR #33 review: 3 -> 1 for a one-use cast).
+            internal readonly HashSet<string> ExtraSpendTargets = new HashSet<string>(StringComparer.Ordinal);
             // The earlier-spent prepared copies each submitted step was given.
             internal readonly Dictionary<string, string[]> ReleasedTokens =
                 new Dictionary<string, string[]>(StringComparer.Ordinal);
@@ -128,6 +131,13 @@ namespace KingmakerBuffPlanner.Tests
                 if (step.Reservation.TokenIds.Count == 0)
                     State.SpontaneousRemaining -= step.Reservation.Units;
                 string target = step.TargetUnitIds[0];
+                if (ExtraSpendTargets.Contains(target))
+                {
+                    string extra = step.Reservation.TokenIds.Count == 0 ? null
+                        : State.Primaries.FirstOrDefault(id => State.Tokens[id]);
+                    if (extra != null) State.Tokens[extra] = false;
+                    else State.SpontaneousRemaining--;
+                }
                 if (PendingReadBeforeApplication && target != "unit-t4")
                     AppliedEffectJudgement.RecordProgress(_baselines[step], step.EffectObservationUnitIds, Read, Distances(step));
                 if (UnrelatedMarkerOn != null && target != "unit-t4")
@@ -164,7 +174,8 @@ namespace KingmakerBuffPlanner.Tests
                 bool succeeded = Observation != "native-failure";
                 return new InstantCastResult(true, succeeded, false, Available(step) < before,
                     true, "simulated-native:" + Observation,
-                    AvailableCountJudgement.Violation(step.Reservation, before, Available(step)));
+                    AvailableCountJudgement.Violation(step.Reservation, before, Available(step)),
+                    before, Available(step));
             }
 
             private void PutAdditional(string owner, string effect)
@@ -249,7 +260,7 @@ namespace KingmakerBuffPlanner.Tests
             public IAnimatedCastOperation StartAnimated(CastStep step)
             { return new RepeatOperation(this, step, Fire(step)); }
 
-            private sealed class RepeatOperation : IAnimatedCastOperation, ICastEffectEvidence
+            private sealed class RepeatOperation : IAnimatedCastOperation, ICastEffectEvidence, IAvailableCountEvidence
             {
                 private readonly RepeatBuffWorld _world;
                 private readonly CastStep _step;
@@ -263,6 +274,8 @@ namespace KingmakerBuffPlanner.Tests
                 public bool EffectsObserved { get { return _world.EffectsObserved(_step); } }
                 public bool ResourceSpent { get { return _result.ResourceSpent; } }
                 public string ResourceCountViolation { get { return _result.ResourceCountViolation; } }
+                public int? AvailableBefore { get { return _result.AvailableBefore; } }
+                public int? AvailableAfter { get { return _result.AvailableAfter; } }
                 public bool HasResidualDeliveryState { get { return false; } }
                 public string Detail { get { return _result.Detail; } }
                 public string DescribeEffectEvidence(CastStep step)

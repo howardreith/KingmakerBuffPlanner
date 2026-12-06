@@ -37,9 +37,11 @@ namespace KingmakerBuffPlanner.Planning
         private ExplicitStepConversion(CastPlan plan,
             IReadOnlyList<string> castingIds, string refusal,
             ExplicitProjectionScope scope, string projectionId,
-            string canonicalContract)
+            string canonicalContract, IList<IReadOnlyList<string>> reachUnitIds = null)
         {
             Plan = plan;
+            ReachUnitIds = new ReadOnlyCollection<IReadOnlyList<string>>(
+                (reachUnitIds ?? new List<IReadOnlyList<string>>()).ToList());
             CastingIds = castingIds ?? new ReadOnlyCollection<string>(new List<string>());
             Refusal = refusal ?? string.Empty;
             Scope = scope;
@@ -65,14 +67,20 @@ namespace KingmakerBuffPlanner.Planning
         public IReadOnlyList<string> CastingIds { get; private set; }
         public string Refusal { get; private set; }
         public bool Converted { get { return Plan != null; } }
+        // Index-aligned with Plan.Steps: every unit a step's native actions
+        // may reach (its recipients, a group's units that only lose an
+        // effect, and units it possibly reaches). Dependency metadata for a
+        // run that continues past a settled failure; never executed, so it
+        // is not part of the projection identity. Empty for an older caller.
+        public IReadOnlyList<IReadOnlyList<string>> ReachUnitIds { get; private set; }
 
         internal static ExplicitStepConversion Success(CastPlan plan,
             IList<string> castingIds, ExplicitProjectionScope scope, string projectionId,
-            string canonicalContract)
+            string canonicalContract, IList<IReadOnlyList<string>> reachUnitIds = null)
         {
             return new ExplicitStepConversion(plan,
                 new ReadOnlyCollection<string>(castingIds.ToList()), null, scope,
-                projectionId, canonicalContract);
+                projectionId, canonicalContract, reachUnitIds);
         }
 
         internal static ExplicitStepConversion Refuse(string reason,
@@ -122,6 +130,7 @@ namespace KingmakerBuffPlanner.Planning
                 .ToDictionary(casting => casting.CastingId, StringComparer.Ordinal);
             var steps = new List<CastStep>();
             var ids = new List<string>();
+            var reach = new List<IReadOnlyList<string>>();
             foreach (string castingId in decision.ExecutableCastingIds)
             {
                 ResolvedCasting casting;
@@ -254,6 +263,15 @@ namespace KingmakerBuffPlanner.Planning
                     true,
                     casting.RequiredItemSelector));
                 ids.Add(casting.CastingId);
+                // The planner's own reach for removal analysis (ChangesFor):
+                // a group burst also reaches units that only lose an effect.
+                IReadOnlyList<string> possible;
+                reach.Add(recipients.Concat(targets)
+                    .Concat(mass && anchor != null ? option.AffectedTargetIdsForAnchor(anchor) : new string[0])
+                    .Concat(mass && anchor != null && option.UncertainIdsByAnchor != null &&
+                        option.UncertainIdsByAnchor.TryGetValue(anchor, out possible) ? possible : new string[0])
+                    .Where(value => !string.IsNullOrWhiteSpace(value)).Distinct(StringComparer.Ordinal)
+                    .OrderBy(value => value, StringComparer.Ordinal).ToList().AsReadOnly());
             }
             if (steps.Count == 0)
                 return ExplicitStepConversion.Refuse("no-executable-castings", scope);
@@ -269,7 +287,7 @@ namespace KingmakerBuffPlanner.Planning
                 new CastPlan(steps, new TargetPlanOutcome[0],
                     new[] { "explicit-casting-projection;castings=" + steps.Count +
                         ";scope=" + scope }),
-                ids, scope, Sha256Hex(canonical), canonical);
+                ids, scope, Sha256Hex(canonical), canonical, reach);
         }
 
         // Review L6: the probe subset is enforced HERE, independently of any

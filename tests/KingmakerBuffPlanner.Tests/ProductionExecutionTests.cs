@@ -6936,7 +6936,7 @@ namespace KingmakerBuffPlanner.Tests
                 !adapter.Contains("return AvailableCountJudgement.Violation(_step.Reservation, _availableBefore,") ||
                 !instantSource.Contains("bool spent = AvailableCountJudgement.Spent(availableBefore, availableAfter);") ||
                 !instantSource.Contains("string countViolation = AvailableCountJudgement.Violation(step.Reservation, availableBefore, availableAfter);") ||
-                !instantSource.Contains("\";effects-observed-at-submit:\" + observed, countViolation);"))
+                !instantSource.Contains("\";effects-observed-at-submit:\" + observed, countViolation,\n                availableBefore, availableAfter);"))
                 throw new InvalidOperationException("Unread cast counts can still pass as unlimited.");
             string validate = SourceBlock(adapter, "internal static CastRuntimeValidation ValidateResolvedSource(CastStep step,");
             if (validate == null || validate.Contains("resolved.Ability.IsAvailableForCast") ||

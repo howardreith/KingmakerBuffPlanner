@@ -163,6 +163,15 @@ namespace KingmakerBuffPlanner.Execution
         string Detail { get; }
     }
 
+    // Optional: the game's available cast count for the source ability, read
+    // before submission and at the terminal (null when unread). Without it a
+    // settled, unconfirmed casting never lets a run continue.
+    public interface IAvailableCountEvidence
+    {
+        int? AvailableBefore { get; }
+        int? AvailableAfter { get; }
+    }
+
     public interface ICastRuntimeAdapter
     {
         bool IsInCombat { get; }
@@ -264,8 +273,11 @@ namespace KingmakerBuffPlanner.Execution
 
         public InstantCastResult(bool submitted, bool succeeded,
             bool effectsObserved, bool resourceSpent, bool spendInvoked,
-            string detail, string resourceCountViolation = null)
+            string detail, string resourceCountViolation = null,
+            int? availableBefore = null, int? availableAfter = null)
         {
+            AvailableBefore = availableBefore;
+            AvailableAfter = availableAfter;
             Submitted = submitted;
             Succeeded = succeeded;
             EffectsObserved = effectsObserved;
@@ -282,6 +294,9 @@ namespace KingmakerBuffPlanner.Execution
         public string Detail { get; private set; }
         // As IAnimatedCastOperation.ResourceCountViolation (review A7).
         public string ResourceCountViolation { get; private set; }
+        // As IAvailableCountEvidence; null when unread.
+        public int? AvailableBefore { get; private set; }
+        public int? AvailableAfter { get; private set; }
     }
 
     public sealed class InstantCastCompletion
@@ -433,8 +448,14 @@ namespace KingmakerBuffPlanner.Execution
                 !snapshot.HeldTouch && !snapshot.EffectsObserved;
             if (settlementOnly) _settlingFrames++;
             else _settlingFrames = 0;
-            if (_frames >= _maximumFrames ||
-                _settlingFrames >= _confirmationFrames)
+            // PR #33 review: carrier and delivery finished successfully and no
+            // touch is held. Nothing is in flight; only the application stays
+            // unproven after the confirmation window. That is a completed,
+            // successful command with unobserved effects, never a timeout.
+            if (_settlingFrames >= _confirmationFrames)
+                return new AnimatedStickyTouchLifecycleDecision(true, true,
+                    false, "sticky-touch-delivery-settled:" + pending);
+            if (_frames >= _maximumFrames)
                 return new AnimatedStickyTouchLifecycleDecision(true, false,
                     true, "sticky-touch-lifecycle-timeout:" + pending);
             return new AnimatedStickyTouchLifecycleDecision(false, false,

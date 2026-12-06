@@ -53,6 +53,7 @@
     <Compile Include="PreparedSlotSpendTests.cs" />
     <Compile Include="InfectiousCharmsRefinementTests.cs" />
     <Compile Include="CastAvailableTests.cs" />
+    <Compile Include="CastingContinuationTests.cs" />
     <Compile Include="FactResourceTests.cs" />
     <Compile Include="ItemSourcePersistenceTests.cs" />
     <Compile Include="..\..\src\KingmakerBuffPlanner\GameAdapters\KingmakerFactResources.cs"><Link>GameAdapters\KingmakerFactResources.cs</Link></Compile>

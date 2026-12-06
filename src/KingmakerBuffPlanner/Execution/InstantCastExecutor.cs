@@ -214,9 +214,12 @@ namespace KingmakerBuffPlanner.Execution
                                                 : CastExecutionStatus.TimedOutUnconfirmed,
                                             (observed
                                                 ? "expected-effects-observed;"
-                                                // The transaction itself completed:
-                                                // only the application is unproven.
-                                                : completion.Complete && cleanup.Complete
+                                                // The transaction itself completed and
+                                                // used exactly one cast: only the
+                                                // application is unproven.
+                                                : completion.Complete && cleanup.Complete &&
+                                                  AvailableCountJudgement.SingleCastSpend(step.Reservation,
+                                                      result.AvailableBefore, result.AvailableAfter)
                                                     ? CastSettlement.InstantSettled
                                                     : "expected-application-unconfirmed-after-confirmation-window;") +
                                             terminalDetail);

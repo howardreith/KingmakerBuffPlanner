@@ -32,6 +32,7 @@ namespace KingmakerBuffPlanner.Tests
                 Run("cast-available-settled-unconfirmed-continues-" + mode, () => TestAvailableFailure(root, mode));
                 Run("cast-available-dependent-cast-withheld-" + mode, () => TestAvailableDependentWithheld(root, mode));
                 Run("cast-available-unsettled-failure-halts-" + mode, () => TestAvailableUnsettledHalts(root, mode));
+                Run("cast-available-extra-spend-halts-" + mode, () => TestAvailableExtraSpendHalts(root, mode));
                 Run("cast-available-require-full-plan-still-halts-" + mode, () => TestAvailableStrictHalts(root, mode));
                 Run("cast-available-late-shortage-still-halts-" + mode, () => TestAvailableLateShortage(root, mode));
                 Run("cast-available-active-report-control-" + mode,
@@ -341,6 +342,24 @@ namespace KingmakerBuffPlanner.Tests
                 run.World.State.Fired.Count == 1 && report.Entries[1].Detail.StartsWith("NotProcessed:halted:") &&
                 logs.Any(line => line.Contains("the run stopped earlier")),
                 "an unsettled failure was continued: " + string.Join(" | ", logs));
+        }
+
+        // PR #33 review P1: a one-use cast that took two uses (3 -> 1) is not
+        // proven to have spent exactly its reservation; the run stops there.
+        private static void TestAvailableExtraSpendHalts(string root, string mode)
+        {
+            var run = new RepeatSession(root, mode, "available-extra-spend");
+            run.World.State.Active["unit-t1"] = new KeyValuePair<string, long>("old-instance", 100);
+            run.World.RetainTargets.Add("unit-t1");
+            run.World.ExtraSpendTargets.Add("unit-t1");
+            Expect(run.World.State.Primaries.Count(id => run.World.State.Tokens[id]) == 3, "fixture slots");
+            Expect(run.Apply(recast: true, useSavedPolicy: true).Allowed, "extra-spend fixture did not start");
+            var report = run.Host.LastReport;
+            Expect(run.World.State.Primaries.Count(id => run.World.State.Tokens[id]) == 1 &&
+                report.Halted && report.Failed == 1 && report.NotProcessed == 1 && report.Confirmed == 0 &&
+                run.World.State.Fired.Count == 1 && run.World.State.SpontaneousRemaining == 1,
+                "a cast that spent two uses let the run continue: fired=" +
+                string.Join(",", run.World.State.Fired.ToArray()));
         }
 
         // Require full plan keeps the published stop for the same settled case.

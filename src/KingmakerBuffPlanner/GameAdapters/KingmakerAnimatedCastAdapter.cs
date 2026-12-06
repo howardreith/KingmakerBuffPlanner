@@ -564,7 +564,8 @@ namespace KingmakerBuffPlanner.GameAdapters
             internal string Resolution;
         }
 
-        private sealed class KingmakerAnimatedOperation : IAnimatedCastOperation, ICastEffectEvidence
+        private sealed class KingmakerAnimatedOperation : IAnimatedCastOperation, ICastEffectEvidence,
+            IAvailableCountEvidence
         {
             private readonly UnitCommand _carrierCommand;
             private readonly CastStep _step;
@@ -655,6 +656,8 @@ namespace KingmakerBuffPlanner.GameAdapters
             {
                 get { return AvailableCountJudgement.Spent(_availableBefore, SafeAvailableCount(_sourceAbility)); }
             }
+            public int? AvailableBefore { get { return _availableBefore; } }
+            public int? AvailableAfter { get { return SafeAvailableCount(_sourceAbility); } }
             // Review A7: a free casting must read unlimited and unchanged; a
             // finite one must read both of its counts (re-review).
             public string ResourceCountViolation

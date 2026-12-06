@@ -339,7 +339,8 @@ namespace KingmakerBuffPlanner.GameAdapters
                 // Read in the frame of submission: the rule's buff lands on
                 // a later tick, so false here is normal; the executor's own
                 // later confirmation decides EffectConfirmed.
-                ";effects-observed-at-submit:" + observed, countViolation);
+                ";effects-observed-at-submit:" + observed, countViolation,
+                availableBefore, availableAfter);
         }
 
         // Final review A3: only an instance this attempt put there - new, or
