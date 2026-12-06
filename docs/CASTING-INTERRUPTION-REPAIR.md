@@ -4,7 +4,8 @@ Local development checkpoint, 2026-12-06. Branch
 `codex/kingmaker-buff-planner-casting-interruptions` from `origin/main`
 `f0eb85d` (0.6.23, version unchanged). Product and tests
 `1e5980878788db37c173e65702d5aa3831b8b485`, review corrections
-`916eacb` ([PR #33](https://github.com/howardreith/KingmakerBuffPlanner/pull/33)).
+`916eacb` and `3190e5e`
+([PR #33](https://github.com/howardreith/KingmakerBuffPlanner/pull/33)).
 Release publication is a separate task.
 
 ## Player report
@@ -72,7 +73,10 @@ and confined to its own entry:
 - no refusal, submission or execution failure, count violation, unexpected
   spend, residual state or uncertain cleanup was recorded;
 - the native available count, read before submission and at the terminal,
-  fell by exactly one (or stayed unlimited for a free source).
+  fell by exactly one (or stayed unlimited for a free source). A
+  reservation of more than one unit (an ability costing several resource
+  points) also needs the raw resource balance to have fallen by exactly
+  the reserved units; without that read the run stops.
 
 The entry stays a failure and keeps its actual spend. Its prepared copy is
 accounted for like a confirmed casting's, so later castings from the same
@@ -82,8 +86,11 @@ A later entry is withheld (not attempted, nothing spent) if it applies,
 removes or tests an effect that a failed or withheld entry was expected to
 apply or remove on the same unit. A failed entry's reach includes the
 planner's own reach for removal analysis: a group burst's units that only
-lose an effect, and units it possibly reaches. What an entry merely tests,
-such as a creature-type condition, never withholds anything. An entry whose
+lose an effect, and units it possibly reaches. Each reached unit's
+expression is bound as the planner binds it for that recipient (caster
+facts and the unit's fixed facts, such as creature type), so a branch that
+cannot run on a unit changes nothing there. What an entry merely tests
+never withholds anything. An entry whose
 reach cannot be resolved is withheld. A withheld entry's expected changes
 withhold later entries the same way. Timed-out or pending commands, refusals before submission (late
 shortages), **Require full plan** and cancellation keep the existing stop.
@@ -99,8 +106,9 @@ and `withheld`.
 An Animated touch spell whose carrier and delivery both finished
 successfully, with no held charge, now completes as a successful command
 whose effect is unconfirmed (`sticky-touch-delivery-settled:`). Before, it
-reported a timeout after the 12-frame confirmation window. A command still
-running at the frame limit remains a timeout.
+reported a timeout after the 12-frame confirmation window. A delivery that
+finishes just before the frame limit still gets its whole observation
+window. A command still in flight at the limit remains a timeout.
 
 ## Review of `9795235`
 
@@ -114,7 +122,22 @@ The PR #33 review reproduced four problems, all fixed in `916eacb`:
 | P2: a finished Animated touch reported a timeout | settled delivery is a completed command | `cast-continuation-settled-touch-delivery-is-not-a-timeout` |
 
 The reach is dependency metadata beside the projection, outside its
-identity: it is never executed. The two Good Hope and Mass cases use native
+identity: it is never executed.
+
+## Review of `cc68787`
+
+The second review reproduced three more problems, all fixed in `3190e5e`:
+
+| Finding | Correction | Case that fails with the correction reverted |
+| --- | --- | --- |
+| P2: two Mass Blessings overlapping only on an undead ally (no Undead Arcana) withheld the second | per-recipient binding in the converter's footprint (`CastingDependencyFootprint`) | `cast-continuation-unaffected-overlap-does-not-withhold-*` |
+| P2: a two-point cost reads 2 → 1 casts for 5 → 3 and 5 → 2 points | raw resource balance must fall by exactly the reserved units | `cast-continuation-multi-point-spend-needs-raw-balance-*` |
+| P3: a touch delivered on poll 3,599 timed out on poll 3,600 | a finished delivery completes its observation window past the limit | `cast-continuation-touch-delivered-at-the-limit-completes-its-window` |
+
+The footprint, like the reach, travels beside the projection and outside
+its identity. The shared-type case now relies on the same binding: both
+unbound expressions still test the ally's creature type, and the binding
+resolves that fixed fact. The two Good Hope and Mass cases use native
 2.1.7b blueprints with the production compiler, gate, converter, executors
 and coordinator.
 
@@ -133,6 +156,9 @@ launched, staged or installed anything.
 | `916eacb` with one review correction reverted at a time | `cast-continuation-`, `cast-available-extra-spend-halts-` | spend: 2 failed; reach: 2 failed (`cast-continuation-area-`); tests vs changes: 2 failed; touch: 1 failed |
 | `916eacb`, clean tree | every registered prefix plus `-Check PhysicalSearchEvidence` | 907 passed, 0 failed; evidence 20 passed, 0 failed |
 | `916eacb`, clean tree | the focused selection above plus `cast-continuation-` | 82 passed, 0 failed |
+| `3190e5e` with one second-review correction reverted at a time | `cast-continuation-` | binding: 2 failed; raw balance: 2 failed; touch deadline: 1 failed |
+| `3190e5e`, clean tree | every registered prefix plus `-Check PhysicalSearchEvidence` | 912 passed, 0 failed; evidence 20 passed, 0 failed |
+| `3190e5e`, clean tree | the focused selection plus `cast-continuation-` | 87 passed, 0 failed |
 
 On the old execution code, `settled-unconfirmed-continues` and
 `dependent-cast-withheld` failed in both modes (`fired=cast-1`, halted on
@@ -142,7 +168,9 @@ validation passed 47 checks with 0 failures. Release DLL at clean
 `1e59808`:
 `309c48fdb05afa95e4d8bd6acedac1c07bcbfc67c9bd7fd26f54f5f91851c30b`; at
 clean `916eacb`:
-`12b54d9c775b5a519eb5abc222670a892a166f6df96b203f58415d877b367882`.
+`12b54d9c775b5a519eb5abc222670a892a166f6df96b203f58415d877b367882`; at
+clean `3190e5e`:
+`25c2d0dd09914dc20c90f9332ff7b488a5d99a741a2aa9b0c36961823a48cddc`.
 
 The tests use the real session, compiler, gate, converter, executors,
 coordinator, host and report text with simulated native observations. They
