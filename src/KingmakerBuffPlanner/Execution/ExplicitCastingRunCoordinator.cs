@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
+using KingmakerBuffPlanner.Domain.Effects;
 using KingmakerBuffPlanner.Domain.Planning;
 using KingmakerBuffPlanner.Planning;
 
@@ -14,8 +15,10 @@ namespace KingmakerBuffPlanner.Execution
         internal ExplicitCastingRunEntry(string castingId, bool processed,
             bool nativeSubmissionReported, bool confirmed, string finalStatus,
             string detail, bool resourceSpentReported = false,
-            bool spendInvoked = false, bool effectObserved = false)
+            bool spendInvoked = false, bool effectObserved = false,
+            bool settledFailure = false)
         {
+            SettledFailure = settledFailure;
             CastingId = castingId;
             Processed = processed;
             NativeSubmissionReported = nativeSubmissionReported;
@@ -34,6 +37,12 @@ namespace KingmakerBuffPlanner.Execution
         public bool ResourceSpentReported { get; private set; }
         public bool SpendInvoked { get; private set; }
         public bool EffectObserved { get; private set; }
+        // Not confirmed, but conclusively settled and confined to this
+        // casting: the native command completed and cleaned up, it spent
+        // exactly its reservation, and only the expected application is
+        // unproven (for example the game kept an existing instance). Under
+        // Cast available the run continued past it.
+        public bool SettledFailure { get; private set; }
 
         public string CastingId { get; private set; }
         // Review L2: the executor was invoked for this casting (validation
@@ -93,8 +102,21 @@ namespace KingmakerBuffPlanner.Execution
     // not (and cannot be) rolled back; the outcome reports them truthfully.
     // The completion callback is invoked exactly once, including from the
     // cancellation path.
+    //
+    // Cast available (player report, 0.6.23): with continueAfterSettledFailure
+    // a casting whose failure is conclusively settled and confined to itself
+    // (see IsSettledFailure) no longer stops independent later castings. Its
+    // actual spend and outcome are still reported as a failure. A later
+    // casting whose own effects or conditions meet, on the same unit, what a
+    // failed or withheld casting was expected to apply, remove or test may
+    // rest on that expectation; it is withheld, never attempted, and taints
+    // its own successors the same way. Every other failure still stops the
+    // run, and Require full plan never continues.
     public sealed class ExplicitCastingRunCoordinator
     {
+        // NotProcessed detail of a casting withheld after a settled failure.
+        public const string WithheldPrefix = "withheld-dependent:";
+
         private static readonly CastExecutionStatus[] Stopping =
         {
             CastExecutionStatus.FailedValidation,
@@ -116,14 +138,16 @@ namespace KingmakerBuffPlanner.Execution
 
         private readonly ICastExecutor _executor;
         private readonly int _maximumSubmissions;
+        private readonly bool _continueAfterSettledFailure;
 
         public ExplicitCastingRunCoordinator(ICastExecutor executor,
-            int maximumSubmissions = int.MaxValue)
+            int maximumSubmissions = int.MaxValue, bool continueAfterSettledFailure = false)
         {
             _executor = executor ?? throw new ArgumentNullException("executor");
             if (maximumSubmissions < 1)
                 throw new ArgumentOutOfRangeException("maximumSubmissions");
             _maximumSubmissions = maximumSubmissions;
+            _continueAfterSettledFailure = continueAfterSettledFailure;
         }
 
         public IEnumerator Run(ExplicitStepConversion projection,
@@ -161,7 +185,14 @@ namespace KingmakerBuffPlanner.Execution
             int activeIndex = -1;
             string haltedAfter = null;
             string haltReason = null;
-            var confirmedSteps = new List<CastStep>();
+            // Castings of this run that spent their reservation natively: a
+            // confirmed one, or a settled failure (whose spend is proven).
+            var spentSteps = new List<CastStep>();
+            // "<unit>\u001f<effect>" pairs a failed or withheld casting was
+            // expected to change or test; null: nothing is tainted yet.
+            HashSet<string> tainted = null;
+            bool taintedEverything = false;
+            string taintOrigin = null;
             try
             {
                 for (int index = 0; index < projection.Plan.Steps.Count; index++)
@@ -179,7 +210,21 @@ namespace KingmakerBuffPlanner.Execution
                         continue;
                     }
                     CastStep planned = projection.Plan.Steps[index];
-                    CastStep step = PreparedRunContext.ForStep(planned, confirmedSteps);
+                    if (tainted != null)
+                    {
+                        HashSet<string> footprint = Footprint(planned);
+                        if (taintedEverything || footprint == null || footprint.Overlaps(tainted))
+                        {
+                            // Never attempted: its admission may rest on what
+                            // the failed casting was expected to do.
+                            if (footprint == null) taintedEverything = true;
+                            else tainted.UnionWith(footprint);
+                            entries.Add(new ExplicitCastingRunEntry(castingId, false, false, false,
+                                "NotProcessed", WithheldPrefix + taintOrigin));
+                            continue;
+                        }
+                    }
+                    CastStep step = PreparedRunContext.ForStep(planned, spentSteps);
                     var single = new CastPlan(new[] { step },
                         new TargetPlanOutcome[0],
                         new[] { "explicit-run;projection=" + projection.ProjectionId +
@@ -225,6 +270,12 @@ namespace KingmakerBuffPlanner.Execution
                     activeReport = null;
                     activeIndex = -1;
                     ExplicitCastingRunEntry entry = Evaluate(castingId, report);
+                    bool settled = !entry.Confirmed && _continueAfterSettledFailure &&
+                        IsSettledFailure(report, step);
+                    if (settled)
+                        entry = new ExplicitCastingRunEntry(entry.CastingId, true,
+                            entry.NativeSubmissionReported, false, entry.FinalStatus, entry.Detail,
+                            entry.ResourceSpentReported, entry.SpendInvoked, entry.EffectObserved, true);
                     entries.Add(entry);
                     if (castingFinished != null)
                     {
@@ -234,14 +285,28 @@ namespace KingmakerBuffPlanner.Execution
                             // Progress observation never alters the run.
                         }
                     }
-                    if (!entry.Confirmed)
+                    if (!entry.Confirmed && !settled)
                     {
                         haltedAfter = castingId;
                         haltReason = entry.FinalStatus + ":" + entry.Detail;
                     }
                     else
                     {
-                        confirmedSteps.Add(planned);
+                        if (settled)
+                        {
+                            HashSet<string> footprint = Footprint(planned);
+                            if (tainted == null)
+                            {
+                                tainted = new HashSet<string>(StringComparer.Ordinal);
+                                taintOrigin = castingId;
+                            }
+                            if (footprint == null) taintedEverything = true;
+                            else tainted.UnionWith(footprint);
+                        }
+                        // A settled failure spent exactly its reservation (or
+                        // nothing for an unlimited source): like a confirmed
+                        // casting, its prepared copy is accounted for.
+                        spentSteps.Add(planned);
                         // One frame between castings: an owner that stops the run
                         // here stops it BETWEEN castings (the next one never
                         // starts), not in the middle of the next submission.
@@ -339,6 +404,119 @@ namespace KingmakerBuffPlanner.Execution
                     record.Status == CastExecutionStatus.EffectConfirmed));
         }
 
+        // A failure is settled and confined to its casting only when ALL of:
+        //  - its one stopping record is the executor's settled-unconfirmed
+        //    terminal (CastSettlement): the native transaction or command
+        //    completed (not timed out, not in flight) and the expected
+        //    application alone is unproven;
+        //  - no other stopping record exists: no refusal, submission or
+        //    execution failure, count violation, unexpected spend, residual
+        //    state or uncertain cleanup/disposal;
+        //  - the native spend matches the reservation exactly: a finite
+        //    source observed its resource decrease (and passed the count
+        //    judgement), an unlimited one observed none.
+        // A refusal before submission (a late shortage, a missing provider)
+        // is NOT settled: the plan's model of the game was wrong somewhere.
+        internal static bool IsSettledFailure(ExecutionReport report, CastStep step)
+        {
+            if (report == null || step == null || step.Reservation == null || !step.Reservation.CostKnown)
+                return false;
+            List<CastExecutionRecord> stops = report.Records
+                .Where(record => Stopping.Contains(record.Status)).ToList();
+            if (stops.Count != 1 || !CastSettlement.IsSettledUnconfirmed(stops[0])) return false;
+            if (report.Records.Any(record => record.Status == CastExecutionStatus.EffectConfirmed))
+                return false;
+            bool spent = report.Records.Any(record => record.Status == CastExecutionStatus.ResourceSpent);
+            return spent == !step.Reservation.Unlimited;
+        }
+
+        // What a casting's expected effect expression applies, removes or
+        // tests, as "<unit>\u001f<effect>" pairs over its recipients (every
+        // branch: the binding already removed the impossible ones). A natively
+        // selected secondary owner counts on every candidate. Null when the
+        // casting has no expression or no recipient: its reach is unknown.
+        internal static HashSet<string> Footprint(CastStep step)
+        {
+            if (step == null || step.ExpectedEffects == null || step.Provider == null) return null;
+            List<string> recipients = step.ExpectedRecipientUnitIds
+                .Concat(step.TargetUnitIds).Where(id => !string.IsNullOrEmpty(id))
+                .Distinct(StringComparer.Ordinal).ToList();
+            if (recipients.Count == 0) return null;
+            var pairs = new HashSet<string>(StringComparer.Ordinal);
+            string caster = step.Provider.CasterUnitId;
+            foreach (string recipient in recipients)
+            {
+                var scope = new EffectRecipientScope(step.ExpectedEffects, caster, recipient);
+                CollectFootprint(step.ExpectedEffects, null, scope, caster, recipient, pairs);
+            }
+            // An owner left unresolved may be anyone: the reach is unknown.
+            return pairs.Any(pair => pair.StartsWith(UnknownOwner, StringComparison.Ordinal)) ? null : pairs;
+        }
+
+        private const string UnknownOwner = "*\u001f";
+
+        private static void CollectFootprint(EffectExpression expression, EffectTarget? outer,
+            EffectRecipientScope scope, string caster, string recipient, HashSet<string> pairs)
+        {
+            var leaf = expression as EffectLeafExpression;
+            if (leaf != null)
+            {
+                IEnumerable<string> owners = leaf.SecondarySelection != null
+                    ? leaf.SecondarySelection.CandidateUnitIds.Concat(leaf.SecondarySelection.PredictedUnitIds)
+                    : new[] { scope.Owner(leaf, EffectRecipientScope.Resolve(leaf.Target, outer)) };
+                foreach (string owner in owners) AddPair(pairs, owner, leaf.EffectId);
+                return;
+            }
+            var empty = expression as EmptyEffectExpression;
+            if (empty != null)
+            {
+                if (empty.Removal != null)
+                    AddPair(pairs, scope.Owner(EffectRecipientScope.Resolve(empty.Removal.Target, outer)),
+                        empty.Removal.EffectId);
+                return;
+            }
+            var sequence = expression as SequenceEffectExpression;
+            if (sequence != null)
+            {
+                foreach (EffectExpression child in sequence.Children)
+                    CollectFootprint(child, outer, scope, caster, recipient, pairs);
+                return;
+            }
+            var conditional = expression as ConditionalEffectExpression;
+            if (conditional != null)
+            {
+                if (conditional.RecipientFactGate != null)
+                    foreach (KeyValuePair<string, bool> fact in conditional.RecipientFactGate.Facts)
+                        if (!RecipientFactGate.IsRelation(fact.Key))
+                            AddPair(pairs, recipient, RecipientFactGate.EffectIdOf(fact.Key));
+                if (conditional.CasterFactGate != null)
+                    foreach (KeyValuePair<string, bool> fact in conditional.CasterFactGate.Facts)
+                    {
+                        int level;
+                        if (!CasterLevelPredicate.TryParse(fact.Key, out level))
+                            AddPair(pairs, caster, fact.Key);
+                    }
+                CollectFootprint(conditional.WhenTrue, outer, scope, caster, recipient, pairs);
+                CollectFootprint(conditional.WhenFalse, outer, scope, caster, recipient, pairs);
+                return;
+            }
+            var targeted = expression as TargetedEffectExpression;
+            if (targeted != null)
+            {
+                CollectFootprint(targeted.Child, EffectRecipientScope.Resolve(targeted.Target, outer),
+                    scope, caster, recipient, pairs);
+                return;
+            }
+            var reference = expression as ReferencedAbilityExpression;
+            if (reference != null) CollectFootprint(reference.Child, outer, scope, caster, recipient, pairs);
+        }
+
+        private static void AddPair(HashSet<string> pairs, string unit, string effect)
+        {
+            if (string.IsNullOrEmpty(effect)) return;
+            pairs.Add(string.IsNullOrEmpty(unit) ? UnknownOwner + effect : unit + "\u001f" + effect);
+        }
+
         private static string DisposeOnce(ref IEnumerator active)
         {
             IEnumerator owned = active;
@@ -359,6 +537,25 @@ namespace KingmakerBuffPlanner.Execution
         private static string Describe(Exception exception)
         {
             return exception.GetType().Name + ":" + exception.Message;
+        }
+    }
+    // The executors' marker for a settled unconfirmed terminal: the native
+    // transaction (Instant) or command (Animated) completed without timing
+    // out, and nothing but the expected application is unproven. Residual
+    // state, cleanup, spending and count problems are separate stopping
+    // records, judged by the coordinator.
+    public static class CastSettlement
+    {
+        public const string InstantSettled =
+            "expected-application-unconfirmed-after-confirmation-window;native-transaction-settled;";
+        public const string AnimatedSettled =
+            "expected-application-unconfirmed;native-command-settled;";
+
+        public static bool IsSettledUnconfirmed(CastExecutionRecord record)
+        {
+            return record != null && record.Status == CastExecutionStatus.TimedOutUnconfirmed &&
+                (record.Detail.StartsWith(InstantSettled, StringComparison.Ordinal) ||
+                 record.Detail.StartsWith(AnimatedSettled, StringComparison.Ordinal));
         }
     }
 }

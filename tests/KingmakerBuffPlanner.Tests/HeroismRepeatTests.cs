@@ -65,6 +65,17 @@ namespace KingmakerBuffPlanner.Tests
             // then time passes before the executor's final read.
             internal bool RecordAtApplication = true;
             internal bool DelayFinalRead;
+            // Player report (0.6.23): only these targets keep their existing
+            // instance and expiry when cast on (native Prolong with a shorter
+            // new duration, or Ignore); every other target follows Observation.
+            internal readonly HashSet<string> RetainTargets = new HashSet<string>(StringComparer.Ordinal);
+            // Unsettled native outcomes for these targets: an Instant
+            // transaction still pending after its window, or an Animated
+            // command that timed out.
+            internal readonly HashSet<string> UnsettledTargets = new HashSet<string>(StringComparer.Ordinal);
+            // The earlier-spent prepared copies each submitted step was given.
+            internal readonly Dictionary<string, string[]> ReleasedTokens =
+                new Dictionary<string, string[]>(StringComparer.Ordinal);
             private readonly Dictionary<string, List<ObservedEffectInstance>> _additional =
                 new Dictionary<string, List<ObservedEffectInstance>>(StringComparer.Ordinal);
             private string BuffId { get { return CapturedHeroism ? "87ab2fed7feaaff47b62a3320a57ad8d" : "buff-effect"; } }
@@ -112,6 +123,7 @@ namespace KingmakerBuffPlanner.Tests
                     id => id, id => Read(id, true), StringComparer.Ordinal));
                 int before = Available(step);
                 State.Fired.Add(step.AssignmentId);
+                ReleasedTokens[step.AssignmentId] = step.Reservation.EarlierConfirmedTokenIds.ToArray();
                 foreach (string token in step.Reservation.TokenIds) State.Tokens[token] = false;
                 if (step.Reservation.TokenIds.Count == 0)
                     State.SpontaneousRemaining -= step.Reservation.Units;
@@ -125,7 +137,8 @@ namespace KingmakerBuffPlanner.Tests
                 }
                 KeyValuePair<string, long> prior;
                 State.Active.TryGetValue(target, out prior);
-                if (Observation == "replace" || Observation == "suppressed" || Observation == "wrong-kind" ||
+                if (RetainTargets.Contains(target)) { }
+                else if (Observation == "replace" || Observation == "suppressed" || Observation == "wrong-kind" ||
                     Observation.StartsWith("caster-", StringComparison.Ordinal) || Observation.StartsWith("marker-", StringComparison.Ordinal))
                     State.Active[target] = new KeyValuePair<string, long>("instance-" + (++_instance), Round + 100);
                 else if (Observation == "refresh")
@@ -213,7 +226,11 @@ namespace KingmakerBuffPlanner.Tests
             }
 
             public InstantCastCompletion InspectCompletion(CastStep step)
-            { return InstantCastCompletion.Settled("simulated-settled"); }
+            {
+                return UnsettledTargets.Contains(step.TargetUnitIds[0])
+                    ? InstantCastCompletion.Pending("simulated-transaction-pending")
+                    : InstantCastCompletion.Settled("simulated-settled");
+            }
             public InstantCastCompletion Cleanup(CastStep step)
             { return InstantCastCompletion.Settled("simulated-clean"); }
 
@@ -241,7 +258,7 @@ namespace KingmakerBuffPlanner.Tests
                 { _world = world; _step = step; _result = result; }
                 public bool IsCompleted { get { return true; } }
                 public bool IsStarted { get { return true; } }
-                public bool TimedOut { get { return false; } }
+                public bool TimedOut { get { return _world.UnsettledTargets.Contains(_step.TargetUnitIds[0]); } }
                 public bool Succeeded { get { return _result.Succeeded; } }
                 public bool EffectsObserved { get { return _world.EffectsObserved(_step); } }
                 public bool ResourceSpent { get { return _result.ResourceSpent; } }

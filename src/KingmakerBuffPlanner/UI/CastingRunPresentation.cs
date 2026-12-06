@@ -202,11 +202,13 @@ namespace KingmakerBuffPlanner.UI
                 case CastingOutcomeState.Omitted:
                     return PlannerText.Get("run.entry.omitted", ShortDetail(entry.Detail));
                 case CastingOutcomeState.Failed:
-                    return PlannerText.Get("run.entry.failed", ShortDetail(entry.Detail), spent);
+                    return entry.SettledFailure ? PlannerText.Get("run.entry.unconfirmed", spent)
+                        : PlannerText.Get("run.entry.failed", ShortDetail(entry.Detail), spent);
                 case CastingOutcomeState.Cancelled:
                     return PlannerText.Get("run.entry.interrupted", spent);
                 default:
-                    return PlannerText.Get("run.entry.unattempted");
+                    return entry.Withheld ? PlannerText.Get("run.entry.withheld")
+                        : PlannerText.Get("run.entry.unattempted");
             }
         }
 

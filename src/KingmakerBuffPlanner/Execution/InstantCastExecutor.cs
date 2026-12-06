@@ -214,7 +214,11 @@ namespace KingmakerBuffPlanner.Execution
                                                 : CastExecutionStatus.TimedOutUnconfirmed,
                                             (observed
                                                 ? "expected-effects-observed;"
-                                                : "expected-application-unconfirmed-after-confirmation-window;") +
+                                                // The transaction itself completed:
+                                                // only the application is unproven.
+                                                : completion.Complete && cleanup.Complete
+                                                    ? CastSettlement.InstantSettled
+                                                    : "expected-application-unconfirmed-after-confirmation-window;") +
                                             terminalDetail);
                                     if (result.ResourceSpent && step.Reservation.Unlimited)
                                         // Review M1: a verified free source must

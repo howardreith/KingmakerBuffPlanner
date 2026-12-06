@@ -59,8 +59,10 @@ namespace KingmakerBuffPlanner.UI
             bool freeCast = false, bool? resourceSpentReported = null,
             bool? spendInvoked = null, bool effectObserved = false,
             bool? plannedUnlimited = null, int? plannedNativeCost = null,
-            ResolvedCastingReadiness? omissionReadiness = null, IEnumerable<string> omissionReasons = null)
+            ResolvedCastingReadiness? omissionReadiness = null, IEnumerable<string> omissionReasons = null,
+            bool settledFailure = false)
         {
+            SettledFailure = settledFailure && state == CastingOutcomeState.Failed;
             OmissionReadiness = omissionReadiness;
             OmissionReasons = new ReadOnlyCollection<string>((omissionReasons ?? new string[0]).ToList());
             CastingId = castingId ?? string.Empty;
@@ -104,6 +106,20 @@ namespace KingmakerBuffPlanner.UI
             get { return State == CastingOutcomeState.EffectConfirmed; }
         }
         public string Detail { get; private set; }
+        // A failure that was settled and confined to this casting (it spent
+        // exactly its reservation; only its effect is unproven). Under Cast
+        // available independent later castings still ran.
+        public bool SettledFailure { get; private set; }
+        // Not attempted because it may rest on an earlier casting whose
+        // settled failure left its expected effect unproven.
+        public bool Withheld
+        {
+            get
+            {
+                return State == CastingOutcomeState.NotProcessed && Detail.StartsWith(
+                    "NotProcessed:" + ExplicitCastingRunCoordinator.WithheldPrefix, StringComparison.Ordinal);
+            }
+        }
         public ResolvedCastingReadiness? OmissionReadiness { get; private set; }
         public IReadOnlyList<string> OmissionReasons { get; private set; }
     }
@@ -256,7 +272,10 @@ namespace KingmakerBuffPlanner.UI
             var active = new ActiveRun(runId, plan, decision, scopeRoutineId, projection,
                 _clockMillis(), BaseDeadlineMillis +
                     PerCastingDeadlineMillis * projection.Plan.Steps.Count);
-            active.Run = new ExplicitCastingRunCoordinator(executor)
+            // Cast available continues past a settled, confined failure;
+            // Require full plan stops at the first unconfirmed casting.
+            active.Run = new ExplicitCastingRunCoordinator(executor, int.MaxValue,
+                    decision.Mode == CastingApplyMode.ReadyCastsOnly)
                 .Run(projection, outcome => active.Outcome = outcome,
                     entry =>
                     {
@@ -410,7 +429,8 @@ namespace KingmakerBuffPlanner.UI
                         entry.ResourceSpentReported, entry.SpendInvoked, entry.EffectObserved,
                         casting.Cost.Any(line => line.Category == CastingCostCategory.NativePool && line.Unlimited),
                         casting.Cost.Where(line => line.Category == CastingCostCategory.NativePool)
-                            .Select(line => (int?)line.Units).FirstOrDefault()));
+                            .Select(line => (int?)line.Units).FirstOrDefault(),
+                        settledFailure: entry.SettledFailure));
                     continue;
                 }
                 CastingOmission disclosed;

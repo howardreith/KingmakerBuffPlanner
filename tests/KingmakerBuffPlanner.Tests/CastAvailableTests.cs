@@ -6,6 +6,7 @@ using KingmakerBuffPlanner.Domain.Authoring;
 using KingmakerBuffPlanner.Domain.Identity;
 using KingmakerBuffPlanner.Domain.Planning;
 using KingmakerBuffPlanner.Domain.Providers;
+using KingmakerBuffPlanner.Execution;
 using KingmakerBuffPlanner.Persistence;
 using KingmakerBuffPlanner.Planning;
 using KingmakerBuffPlanner.UI;
@@ -28,7 +29,10 @@ namespace KingmakerBuffPlanner.Tests
                 string mode = executionMode;
                 Run("cast-available-partial-order-and-log-" + mode, () => TestAvailablePartial(root, mode));
                 Run("cast-available-evolving-repeat-" + mode, () => TestAvailableRepeat(root, mode));
-                Run("cast-available-partial-unconfirmed-halts-" + mode, () => TestAvailableFailure(root, mode));
+                Run("cast-available-settled-unconfirmed-continues-" + mode, () => TestAvailableFailure(root, mode));
+                Run("cast-available-dependent-cast-withheld-" + mode, () => TestAvailableDependentWithheld(root, mode));
+                Run("cast-available-unsettled-failure-halts-" + mode, () => TestAvailableUnsettledHalts(root, mode));
+                Run("cast-available-require-full-plan-still-halts-" + mode, () => TestAvailableStrictHalts(root, mode));
                 Run("cast-available-late-shortage-still-halts-" + mode, () => TestAvailableLateShortage(root, mode));
                 Run("cast-available-active-report-control-" + mode,
                     () => TestAvailableActiveReport(root, mode, false));
@@ -246,20 +250,110 @@ namespace KingmakerBuffPlanner.Tests
                 "an older completion callback replayed or replaced the latest report");
         }
 
+        // Player report (0.6.23): a recast the game answers by keeping the
+        // existing instance and expiry spends its slot and stays unconfirmed.
+        // Under Cast available that settled failure no longer bypasses the
+        // independent, still-valid sentinel later in the routine.
         private static void TestAvailableFailure(string root, string mode)
         {
             var run = new RepeatSession(root, mode, "available-failure", true);
             run.World.State.Active["unit-t1"] = new KeyValuePair<string, long>("old-instance", 100);
             foreach (string token in run.World.State.Tokens.Keys.ToArray()) run.World.State.Tokens[token] = false;
-            run.World.State.Tokens[run.World.State.Primaries.First()] = true;
-            run.World.Observation = "retain";
+            string slot = run.World.State.Primaries.First();
+            run.World.State.Tokens[slot] = true;
+            run.World.RetainTargets.Add("unit-t1");
             var logs = new List<string>(); run.Session.RunLog = (lines, warning) => logs.AddRange(lines);
             Expect(run.Apply(recast: true, useSavedPolicy: true).Allowed, "partial recast did not start");
             var report = run.Host.LastReport;
-            Expect(report.Halted && report.Failed == 1 && report.NotProcessed == 1 && report.Omitted == 2 &&
-                report.ResourcesSpent == 1 && run.World.State.Fired.Count == 1 && logs.Count == 5 &&
+            var ids = run.Session.Document.Castings.Select(casting => casting.CastingId).ToList();
+            Expect(!report.Halted && report.TerminalReason == "completed" && report.Failed == 1 &&
+                report.Confirmed == 1 && report.NotProcessed == 0 && report.Omitted == 2 &&
+                report.ResourcesSpent == 2 && run.World.State.Fired.SequenceEqual(new[] { ids[0], ids[3] }),
+                "a settled recast stopped the independent sentinel: " + report.TerminalReason + " fired=" +
+                string.Join(",", run.World.State.Fired.ToArray()));
+            // The actual outcome stays a failure: slot spent, old buff kept.
+            Expect(report.Entries[0].State == CastingOutcomeState.Failed && report.Entries[0].ResourceSpent &&
+                !report.Entries[0].EffectConfirmed && !run.World.State.Tokens[slot] &&
+                run.World.State.Active["unit-t1"].Key == "old-instance" &&
+                run.World.State.Active["unit-t1"].Value == 100 &&
                 report.Entries[0].Detail.Contains("expected-application-unconfirmed") &&
-                report.Entries[0].Detail.Contains("effect-evidence"), "partial run weakened unconfirmed stop/evidence");
+                report.Entries[0].Detail.Contains("effect-evidence"), "the retained recast was misreported");
+            Expect(report.Entries[3].State == CastingOutcomeState.EffectConfirmed &&
+                run.World.State.Active["unit-t4"].Key != "old-instance" && run.World.State.SpontaneousRemaining == 0,
+                "the sentinel did not reach unit-t4 from its own pool");
+            string failed = "Not cast: " + run.Session.RunCastingLabel(ids[0]) +
+                " — effect not confirmed: the game may have kept an existing effect; resource use observed.";
+            Expect(logs.Count == 4 && logs[0].Contains("finished with a failure") && logs[0].Contains("1 failed") &&
+                logs.Contains(failed) && logs.All(line => !line.Contains("the run stopped earlier")),
+                "player report was not truthful: " + string.Join(" | ", logs));
+            if (mode == "instant")
+                foreach (string line in logs) Console.WriteLine("[CAST-AVAILABLE-SETTLED] " + line);
+        }
+
+        // The same target twice (the player's wand and prepared Reduce
+        // Person): once the first application is unproven, a later casting
+        // that applies or tests the same effect on the same unit may rest on
+        // it and is withheld, spending nothing. Independent castings still
+        // run, and the shared prepared pool accounts for the settled spend.
+        private static void TestAvailableDependentWithheld(string root, string mode)
+        {
+            var run = new RepeatSession(root, mode, "available-dependent");
+            Assert(AddDraftCasting(run.Session, run.World.Inputs(), "unit-wizard", "unit-t1").Applied);
+            Assert(AddDraftCasting(run.Session, run.World.Inputs(), "unit-wizard", "unit-t2").Applied);
+            run.World.State.Active["unit-t1"] = new KeyValuePair<string, long>("old-instance", 100);
+            run.World.RetainTargets.Add("unit-t1");
+            var logs = new List<string>(); run.Session.RunLog = (lines, warning) => logs.AddRange(lines);
+            WorkspaceApplyResult result = run.Apply(recast: true, useSavedPolicy: true);
+            var ids = run.Session.Document.Castings.Select(casting => casting.CastingId).ToList();
+            Expect(result.Allowed && result.Projection.CastingIds.SequenceEqual(ids),
+                "the four funded castings were not all admitted");
+            var report = run.Host.LastReport;
+            Expect(!report.Halted && report.Failed == 1 && report.Confirmed == 2 && report.NotProcessed == 1 &&
+                report.ResourcesSpent == 3 && run.World.State.Fired.SequenceEqual(new[] { ids[0], ids[1], ids[3] }),
+                "dependent/independent castings were mishandled: fired=" +
+                string.Join(",", run.World.State.Fired.ToArray()));
+            CastingOutcomeEntry withheld = report.Entries[2];
+            Expect(withheld.State == CastingOutcomeState.NotProcessed && !withheld.Submitted && !withheld.ResourceSpent &&
+                withheld.Detail == "NotProcessed:withheld-dependent:" + ids[0], "withheld detail: " + withheld.Detail);
+            CastStep first = result.Projection.Plan.Steps[0], skipped = result.Projection.Plan.Steps[2];
+            Expect(skipped.Reservation.TokenIds.All(token => run.World.State.Tokens[token]) &&
+                first.Reservation.TokenIds.All(token => !run.World.State.Tokens[token]) &&
+                run.World.ReleasedTokens[ids[3]].SequenceEqual(first.Reservation.TokenIds),
+                "the settled spend or the withheld reservation was misaccounted");
+            Expect(report.Entries[3].State == CastingOutcomeState.EffectConfirmed &&
+                logs.Contains("Not cast: " + run.Session.RunCastingLabel(ids[2]) +
+                    " — not attempted: it may depend on an earlier cast whose effect was not confirmed."),
+                "withheld casting was not explained: " + string.Join(" | ", logs));
+        }
+
+        // Continuing needs settlement: an in-flight Animated command that
+        // timed out, or an Instant transaction still pending, stops the run.
+        private static void TestAvailableUnsettledHalts(string root, string mode)
+        {
+            var run = new RepeatSession(root, mode, "available-unsettled");
+            run.World.State.Active["unit-t1"] = new KeyValuePair<string, long>("old-instance", 100);
+            run.World.RetainTargets.Add("unit-t1");
+            run.World.UnsettledTargets.Add("unit-t1");
+            var logs = new List<string>(); run.Session.RunLog = (lines, warning) => logs.AddRange(lines);
+            Expect(run.Apply(recast: true, useSavedPolicy: true).Allowed, "unsettled fixture did not start");
+            var report = run.Host.LastReport;
+            Expect(report.Halted && report.Failed == 1 && report.NotProcessed == 1 && report.Confirmed == 0 &&
+                run.World.State.Fired.Count == 1 && report.Entries[1].Detail.StartsWith("NotProcessed:halted:") &&
+                logs.Any(line => line.Contains("the run stopped earlier")),
+                "an unsettled failure was continued: " + string.Join(" | ", logs));
+        }
+
+        // Require full plan keeps the published stop for the same settled case.
+        private static void TestAvailableStrictHalts(string root, string mode)
+        {
+            var run = new RepeatSession(root, mode, "strict-settled");
+            run.World.State.Active["unit-t1"] = new KeyValuePair<string, long>("old-instance", 100);
+            run.World.RetainTargets.Add("unit-t1");
+            Expect(run.Apply(recast: true).Allowed, "strict fixture did not start");
+            var report = run.Host.LastReport;
+            Expect(report.Mode == CastingApplyMode.Ordinary && report.Halted && report.Failed == 1 &&
+                report.NotProcessed == 1 && report.ResourcesSpent == 1 && run.World.State.Fired.Count == 1,
+                "Require full plan continued after an unconfirmed casting");
         }
 
         private static void TestAvailableController(string root)

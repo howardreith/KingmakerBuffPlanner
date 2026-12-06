@@ -2560,6 +2560,7 @@ namespace KingmakerBuffPlanner.UI
                     ";nativeCostPlanned=" + entry.PlannedNativeCost +
                     ";spendInvoked=" + entry.SpendInvoked + ";resourceUseObserved=" + entry.ResourceSpentReported +
                     ";effectObserved=" + entry.EffectObserved +
+                    ";settledFailure=" + entry.SettledFailure + ";withheld=" + entry.Withheld +
                     ";free=" + entry.FreeCast + ";detail=" + entry.Detail + ".");
         }
 

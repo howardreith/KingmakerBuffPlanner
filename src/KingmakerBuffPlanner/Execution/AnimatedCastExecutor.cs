@@ -180,9 +180,11 @@ namespace KingmakerBuffPlanner.Execution
                                         "expected-effects-observed;" +
                                         terminalDetail);
                                 else
+                                    // The command completed and succeeded:
+                                    // only the application is unproven.
                                     report.Add(index, step,
                                         CastExecutionStatus.TimedOutUnconfirmed,
-                                        "expected-application-unconfirmed;" +
+                                        CastSettlement.AnimatedSettled +
                                         terminalDetail);
                             }
                             finally
