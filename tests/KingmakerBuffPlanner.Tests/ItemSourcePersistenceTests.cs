@@ -621,6 +621,11 @@ namespace KingmakerBuffPlanner.Tests
             UI.CastingWorkspaceSession resolvedSession = OpenItemPlan(resolvedDirectory, resolvedInputs);
             resolvedSession.FocusGraphCasting("cast-4");
             UI.CastingGraphView resolvedView = resolvedSession.BuildGraph(resolvedInputs);
+            WorkspaceSourceOption buff = resolvedView.Catalogue.Single().Source;
+            Expect(buff.DisplayName == "Bless" && resolvedView.SelectedSourceCaption == "Bless" &&
+                WorkspaceSourceLabels.Matches(buff, "signet") &&
+                resolvedView.Inspector.ItemSourceNote.Contains("Blessed Signet"),
+                "The catalogue must name the granted spell and the inspector must identify the item.");
             Expect(resolvedView.Inspector.ItemSourceNote.Contains("whichever copy") &&
                 !resolvedView.Inspector.ItemSourceNote.Contains("select again") &&
                 resolvedView.Catalogue.All(entry => !entry.Label.Contains("select again")),

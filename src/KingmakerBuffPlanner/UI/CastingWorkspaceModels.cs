@@ -317,13 +317,14 @@ namespace KingmakerBuffPlanner.UI
             string sourceId, string displayName, bool selected,
             string detail = null, AbilityKey iconAbility = null,
             IEnumerable<SourceKind> sourceKinds = null,
-            string description = "", string durationText = "")
+            string description = "", string durationText = "", string itemNames = "")
         {
             SourceId = sourceId ?? string.Empty;
             DisplayName = string.IsNullOrWhiteSpace(displayName)
                 ? SourceId : displayName;
             Selected = selected;
             Detail = detail ?? string.Empty;
+            SearchText = string.IsNullOrWhiteSpace(itemNames) ? Label : Label + "\n" + itemNames;
             IconAbility = iconAbility;
             SourceKinds = (sourceKinds ?? new SourceKind[0]).Distinct()
                 .OrderBy(kind => kind).ToList();
@@ -351,6 +352,7 @@ namespace KingmakerBuffPlanner.UI
         // Distinguishes sources that share a display name (for example two
         // "Aid Another" sources); empty when the name is already unique.
         public string Detail { get; private set; }
+        internal string SearchText { get; private set; }
 
         public string Label
         {
@@ -1037,15 +1039,14 @@ namespace KingmakerBuffPlanner.UI
         }
 
         // Buff grid search: every whitespace-separated term must appear in
-        // the full label (name plus disambiguating detail), ignoring case.
+        // the label or a granting item's name, ignoring case.
         public static bool Matches(WorkspaceSourceOption source, string query)
         {
             if (source == null) return false;
             if (string.IsNullOrWhiteSpace(query)) return true;
-            string label = source.Label;
             foreach (string term in query.Split(new[] { ' ', '\t' },
                 StringSplitOptions.RemoveEmptyEntries))
-                if (label.IndexOf(term, StringComparison.OrdinalIgnoreCase) < 0)
+                if (source.SearchText.IndexOf(term, StringComparison.OrdinalIgnoreCase) < 0)
                     return false;
             return true;
         }

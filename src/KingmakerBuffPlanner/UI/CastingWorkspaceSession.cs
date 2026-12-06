@@ -1349,7 +1349,7 @@ namespace KingmakerBuffPlanner.UI
                         sourceIds.Add(sourceId);
                 }
                 var descriptors = new List<WorkspaceSourceDescriptor>();
-                var displays = new Dictionary<string, string>(StringComparer.Ordinal);
+                var itemNames = new Dictionary<string, string>(StringComparer.Ordinal);
                 var icons = new Dictionary<string, AbilityKey>(StringComparer.Ordinal);
                 var kinds = new Dictionary<string, List<SourceKind>>(StringComparer.Ordinal);
                 var baseTexts = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -1357,27 +1357,27 @@ namespace KingmakerBuffPlanner.UI
                 foreach (string sourceId in sourceIds.OrderBy(
                          value => value, StringComparer.Ordinal))
                 {
-                    // The label comes from THIS source's own providers only
-                    // (review F5): the first nonempty SourceDisplayName of
-                    // the whole list would give every buff the same name.
                     EffectExpression labelExpression;
-                    string display = inputs.EffectsBySource.TryGetValue(
+                    List<ProviderPlanningOption> serving = inputs.EffectsBySource.TryGetValue(
                             sourceId, out labelExpression)
-                        ? inputs.ProviderOptions
-                            .Where(value => value != null &&
-                                value.Provider != null &&
-                                OptionServesSource(inputs, value, sourceId))
-                            .Select(value => value.Provider.SourceDisplayName)
-                            .FirstOrDefault(name =>
-                                !string.IsNullOrWhiteSpace(name))
-                        : null;
-                    List<ProviderPlanningOption> serving = labelExpression == null
-                        ? new List<ProviderPlanningOption>()
-                        : inputs.ProviderOptions.Where(value => value != null &&
+                        ? inputs.ProviderOptions.Where(value => value != null &&
                             value.Provider != null &&
                             OptionServesSource(inputs, value, sourceId))
-                            .ToList();
-                    displays[sourceId] = display;
+                            .ToList()
+                        : new List<ProviderPlanningOption>();
+                    // An item provider's source name identifies the equipment in the
+                    // inspector. Its ability name identifies the buff in the catalogue.
+                    string display = serving.Select(value => value.Provider)
+                        .Select(provider => provider.Key.Ability.SourceKind == SourceKind.Item &&
+                            !string.IsNullOrWhiteSpace(provider.DisplayName)
+                            ? provider.DisplayName : provider.SourceDisplayName)
+                        .FirstOrDefault(name => !string.IsNullOrWhiteSpace(name));
+                    itemNames[sourceId] = string.Join("\n", serving
+                        .Where(option => option.Provider.Key.Ability.SourceKind == SourceKind.Item)
+                        .Select(option => option.Provider.SourceDisplayName)
+                        .Distinct(StringComparer.Ordinal));
+                    // An unresolved source can still be named and searched.
+                    if (labelExpression == null) serving.Clear();
                     kinds[sourceId] = serving
                         .Select(value => value.Provider.Key.Ability.SourceKind).ToList();
                     ProviderPlanningOption iconOption = serving
@@ -1412,11 +1412,12 @@ namespace KingmakerBuffPlanner.UI
                     AbilityKey icon;
                     icons.TryGetValue(descriptor.SourceId, out icon);
                     sources.Add(new WorkspaceSourceOption(
-                        descriptor.SourceId, displays[descriptor.SourceId],
+                        descriptor.SourceId, descriptor.DisplayName,
                         string.Equals(descriptor.SourceId, selectedSource,
                             StringComparison.Ordinal), detail, icon,
                         kinds[descriptor.SourceId],
-                        baseTexts[descriptor.SourceId], baseDurations[descriptor.SourceId]));
+                        baseTexts[descriptor.SourceId], baseDurations[descriptor.SourceId],
+                        itemNames[descriptor.SourceId]));
                 }
             }
             return WorkspaceSourceLabels.GridOrder(sources);
