@@ -4,7 +4,7 @@ Local development checkpoint, 2026-12-06. Branch
 `codex/kingmaker-buff-planner-casting-interruptions` from `origin/main`
 `f0eb85d` (0.6.23, version unchanged). Product and tests
 `1e5980878788db37c173e65702d5aa3831b8b485`, review corrections
-`916eacb` and `3190e5e`
+`916eacb`, `3190e5e` and `b366318`
 ([PR #33](https://github.com/howardreith/KingmakerBuffPlanner/pull/33)).
 Release publication is a separate task.
 
@@ -74,9 +74,12 @@ and confined to its own entry:
   spend, residual state or uncertain cleanup was recorded;
 - the native available count, read before submission and at the terminal,
   fell by exactly one (or stayed unlimited for a free source). A
-  reservation of more than one unit (an ability costing several resource
-  points) also needs the raw resource balance to have fallen by exactly
-  the reserved units; without that read the run stops.
+  reservation of more than one unit needs proof in its own currency: a
+  prepared spell (such as a specialist's opposition-school preparation,
+  a main slot and its linked slot) must have consumed exactly one valid
+  preparation of the cast spell and nothing else; an ability costing
+  several resource points must show its raw balance fallen by exactly the
+  reserved units. Missing, partial or extra evidence stops the run.
 
 The entry stays a failure and keeps its actual spend. Its prepared copy is
 accounted for like a confirmed casting's, so later castings from the same
@@ -92,7 +95,8 @@ facts and the unit's fixed facts, such as creature type), so a branch that
 cannot run on a unit changes nothing there. What an entry merely tests
 never withholds anything. An entry whose
 reach cannot be resolved is withheld. A withheld entry's expected changes
-withhold later entries the same way. Timed-out or pending commands, refusals before submission (late
+withhold later entries the same way. Its log detail names the unconfirmed
+casts it may rest on (`withheld-dependent:<casting ids>`). Timed-out or pending commands, refusals before submission (late
 shortages), **Require full plan** and cancellation keep the existing stop.
 The Classic runner (`HaltingPlanRunner`) is unchanged; routine runs do not
 reach it.
@@ -135,7 +139,21 @@ The second review reproduced three more problems, all fixed in `3190e5e`:
 | P3: a touch delivered on poll 3,599 timed out on poll 3,600 | a finished delivery completes its observation window past the limit | `cast-continuation-touch-delivered-at-the-limit-completes-its-window` |
 
 The footprint, like the reach, travels beside the projection and outside
-its identity. The shared-type case now relies on the same binding: both
+its identity.
+
+## Review of `3099fee`
+
+The third review reproduced one regression and one diagnostic error, both
+fixed in `b366318`:
+
+| Finding | Correction | Case that fails with the correction reverted |
+| --- | --- | --- |
+| P2: a recast that consumed exactly a linked pair of prepared slots stopped the routine | prepared spells prove their spend in slots (`PreparedSpendEvidence.SinglePreparationSpent`); point-cost abilities keep the raw balance | `cast-continuation-linked-prepared-slots-settle-*` (stops after the recast, as at `3099fee`) |
+| Diagnostic: cast 4, depending only on cast 3, named cast 1 | tainted pairs keep the failures they trace to | `cast-continuation-withheld-cause-names-its-failure-*` |
+
+`cast-continuation-single-preparation-evidence` covers the slot judgement:
+the exact pair passes; a partial, extra, restored, foreign, mismatched or
+unread change does not. The shared-type case now relies on the same binding: both
 unbound expressions still test the ally's creature type, and the binding
 resolves that fixed fact. The two Good Hope and Mass cases use native
 2.1.7b blueprints with the production compiler, gate, converter, executors
@@ -159,6 +177,9 @@ launched, staged or installed anything.
 | `3190e5e` with one second-review correction reverted at a time | `cast-continuation-` | binding: 2 failed; raw balance: 2 failed; touch deadline: 1 failed |
 | `3190e5e`, clean tree | every registered prefix plus `-Check PhysicalSearchEvidence` | 912 passed, 0 failed; evidence 20 passed, 0 failed |
 | `3190e5e`, clean tree | the focused selection plus `cast-continuation-` | 87 passed, 0 failed |
+| `b366318` with one third-review correction reverted at a time | `cast-continuation-` | slot evidence: 2 failed; withheld cause: 2 failed |
+| `b366318`, clean tree | every registered prefix plus `-Check PhysicalSearchEvidence` | 917 passed, 0 failed; evidence 20 passed, 0 failed |
+| `b366318`, clean tree | the focused selection plus `cast-continuation-` | 92 passed, 0 failed |
 
 On the old execution code, `settled-unconfirmed-continues` and
 `dependent-cast-withheld` failed in both modes (`fired=cast-1`, halted on
@@ -170,7 +191,9 @@ validation passed 47 checks with 0 failures. Release DLL at clean
 clean `916eacb`:
 `12b54d9c775b5a519eb5abc222670a892a166f6df96b203f58415d877b367882`; at
 clean `3190e5e`:
-`25c2d0dd09914dc20c90f9332ff7b488a5d99a741a2aa9b0c36961823a48cddc`.
+`25c2d0dd09914dc20c90f9332ff7b488a5d99a741a2aa9b0c36961823a48cddc`; at
+clean `b366318`:
+`a4434657e075afbf40ee5f60da36339955be260ebd2e6f97f85507356915049c`.
 
 The tests use the real session, compiler, gate, converter, executors,
 coordinator, host and report text with simulated native observations. They
