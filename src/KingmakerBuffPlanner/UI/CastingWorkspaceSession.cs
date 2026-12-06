@@ -1349,7 +1349,6 @@ namespace KingmakerBuffPlanner.UI
                         sourceIds.Add(sourceId);
                 }
                 var descriptors = new List<WorkspaceSourceDescriptor>();
-                var itemNames = new Dictionary<string, string>(StringComparer.Ordinal);
                 var icons = new Dictionary<string, AbilityKey>(StringComparer.Ordinal);
                 var kinds = new Dictionary<string, List<SourceKind>>(StringComparer.Ordinal);
                 var baseTexts = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -1372,10 +1371,9 @@ namespace KingmakerBuffPlanner.UI
                             !string.IsNullOrWhiteSpace(provider.DisplayName)
                             ? provider.DisplayName : provider.SourceDisplayName)
                         .FirstOrDefault(name => !string.IsNullOrWhiteSpace(name));
-                    itemNames[sourceId] = string.Join("\n", serving
+                    var itemNames = serving
                         .Where(option => option.Provider.Key.Ability.SourceKind == SourceKind.Item)
-                        .Select(option => option.Provider.SourceDisplayName)
-                        .Distinct(StringComparer.Ordinal));
+                        .Select(option => option.Provider.SourceDisplayName).ToList();
                     // An unresolved source can still be named and searched.
                     if (labelExpression == null) serving.Clear();
                     kinds[sourceId] = serving
@@ -1401,7 +1399,7 @@ namespace KingmakerBuffPlanner.UI
                         serving.Select(value => WorkspaceSourceLabels.KindName(
                             value.Provider.Key.Ability.SourceKind)),
                         serving.Select(value => UnitDisplayName(inputs,
-                            value.Provider.Key.CasterUnitId))));
+                            value.Provider.Key.CasterUnitId)), itemNames));
                 }
                 IReadOnlyDictionary<string, string> details =
                     WorkspaceSourceLabels.Details(descriptors);
@@ -1417,7 +1415,7 @@ namespace KingmakerBuffPlanner.UI
                             StringComparison.Ordinal), detail, icon,
                         kinds[descriptor.SourceId],
                         baseTexts[descriptor.SourceId], baseDurations[descriptor.SourceId],
-                        itemNames[descriptor.SourceId]));
+                        string.Join("\n", descriptor.ItemNames)));
                 }
             }
             return WorkspaceSourceLabels.GridOrder(sources);

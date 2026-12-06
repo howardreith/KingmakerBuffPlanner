@@ -424,9 +424,17 @@ namespace KingmakerBuffPlanner.UI
         public WorkspaceSourceDescriptor(string sourceId, string displayName,
             IEnumerable<string> variantNames, IEnumerable<string> kindNames,
             IEnumerable<string> casterNames)
+            : this(sourceId, displayName, variantNames, kindNames, casterNames, null)
+        {
+        }
+
+        internal WorkspaceSourceDescriptor(string sourceId, string displayName,
+            IEnumerable<string> variantNames, IEnumerable<string> kindNames,
+            IEnumerable<string> casterNames, IEnumerable<string> itemNames)
         {
             SourceId = sourceId ?? string.Empty;
             DisplayName = displayName ?? string.Empty;
+            ItemNames = Clean(itemNames);
             VariantNames = Clean(variantNames);
             KindNames = Clean(kindNames);
             CasterNames = Clean(casterNames);
@@ -434,6 +442,7 @@ namespace KingmakerBuffPlanner.UI
 
         public string SourceId { get; private set; }
         public string DisplayName { get; private set; }
+        internal IReadOnlyList<string> ItemNames { get; private set; }
         public IReadOnlyList<string> VariantNames { get; private set; }
         public IReadOnlyList<string> KindNames { get; private set; }
         public IReadOnlyList<string> CasterNames { get; private set; }
@@ -1080,9 +1089,17 @@ namespace KingmakerBuffPlanner.UI
                     (s.CasterNames.Count == 0 ? string.Empty
                         : (s.KindNames.Count == 0 ? string.Empty : " · ") +
                           string.Join(", ", s.CasterNames));
+                // Distinct items can grant distinct blueprints with the same spell name.
+                // A spellbook row in the same group keeps its ordinary source detail.
+                Func<WorkspaceSourceDescriptor, string> byEquipmentOrSource = s =>
+                {
+                    string equipment = string.Join(", ", s.ItemNames);
+                    return equipment.Length == 0 || equipment == s.DisplayName
+                        ? byKindAndCaster(s) : equipment;
+                };
                 Func<WorkspaceSourceDescriptor, string> chosen = null;
                 foreach (Func<WorkspaceSourceDescriptor, string> candidate in
-                    new[] { byVariant, byKindAndCaster })
+                    new[] { byVariant, byEquipmentOrSource, byKindAndCaster })
                 {
                     List<string> details = members.Select(candidate).ToList();
                     if (details.All(d => d.Length != 0) &&
@@ -1092,11 +1109,16 @@ namespace KingmakerBuffPlanner.UI
                         break;
                     }
                 }
+                // Keep every readable name even if two other rows still collide.
+                // Only the remaining indistinguishable details need an ordinal.
+                var repeated = chosen == null ? new HashSet<string>(members.Select(byEquipmentOrSource)
+                    .GroupBy(detail => detail, StringComparer.Ordinal)
+                    .Where(grouping => grouping.Count() > 1 || grouping.Key.Length == 0)
+                    .Select(grouping => grouping.Key), StringComparer.Ordinal) : null;
                 for (int index = 0; index < members.Count; index++)
                 {
-                    string detail = chosen != null ? chosen(members[index])
-                        : byKindAndCaster(members[index]);
-                    if (chosen == null)
+                    string detail = (chosen ?? byEquipmentOrSource)(members[index]);
+                    if (repeated != null && repeated.Contains(detail))
                         detail = (detail.Length != 0 ? PlannerText.Get("workspace.source.numberDetail", detail, index + 1)
                     : PlannerText.Get("workspace.source.number", index + 1));
                     result[members[index].SourceId] = detail;

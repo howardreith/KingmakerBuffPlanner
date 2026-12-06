@@ -26,6 +26,7 @@ namespace KingmakerBuffPlanner.Tests
         private static void RunDuplicateItemSourceTests(string root)
         {
             Run("playtest-area-wording-two-item-owners", () => TestAreaItemWording(root));
+            Run("item-source-same-named-spells-identify-equipment", () => TestSameNamedItemSpellLabels(root));
             Run("duplicate-items-across-casters-keep-every-exact-source",
                 () => TestDuplicateItemsAcrossCasters(root));
             Run("duplicate-items-on-one-caster-require-exact-selection",
@@ -103,12 +104,55 @@ namespace KingmakerBuffPlanner.Tests
         }
 
         private static ProviderSnapshot DuplicateItemProvider(string caster, AbilityKey ability,
-            string instance, string pool, string displayName, string book = "")
+            string instance, string pool, string displayName, string book = "", string sourceName = null)
         {
             return new ProviderSnapshot(new ProviderKey(caster, book, ability, instance),
                 displayName, string.IsNullOrEmpty(book) ? 0 : 2, pool, 1, null, null,
-                5, 50, "A beneficial effect on one recipient.", "5 minutes", displayName,
+                5, 50, "A beneficial effect on one recipient.", "5 minutes", sourceName ?? displayName,
                 0, string.IsNullOrEmpty(book) ? string.Empty : "Wizard");
+        }
+
+        private static void TestSameNamedItemSpellLabels(string root)
+        {
+            var signet = new AbilityKey("bless-signet", "", 0, SourceKind.Item, ItemSourceSelector.ForEquippedType("signet"));
+            var wand = new AbilityKey("bless-wand", "", 0, SourceKind.Item, ItemSourceSelector.ForEquippedType("wand"));
+            var book = new AbilityKey("bless-spell", "", 0, SourceKind.Spellbook, "");
+            var providers = new[]
+            {
+                DuplicateItemProvider("Linzi", signet, "token-1", "signet-pool", "Bless", sourceName: "Blessed Signet"),
+                DuplicateItemProvider("Linzi", wand, "token-2", "wand-pool", "Bless", sourceName: "Wand of Bless"),
+                DuplicateItemProvider("Linzi", book, "level-2", "book-pool", "Bless", "bard-book")
+            };
+            var pools = providers.Select(provider => new ResourcePoolSnapshot(provider.ResourcePoolKey,
+                provider.Key.Ability.SourceKind == SourceKind.Item ? ResourcePoolKind.ItemCharges :
+                    ResourcePoolKind.SpontaneousLevel, 2, 2, null));
+            DuplicateItemParty party = DuplicateItemInputs(providers, pools);
+            string directory;
+            var session = DuplicateItemSession(root, "item-spell-labels", out directory);
+            var catalogue = session.BuildGraph(party.Inputs).Catalogue;
+            Expect(catalogue.Count == 3 && catalogue.All(entry => entry.Source.DisplayName == "Bless"),
+                "Each source should identify the spell it grants.");
+            foreach (ProviderSnapshot provider in providers)
+            {
+                string source = CatalogSourceIdentity.For(provider.Key.Ability, party.Effects[provider.Key.Ability.Canonical]);
+                var row = catalogue.Single(entry => entry.SourceId == source);
+                string detail = provider.Key.Ability.SourceKind == SourceKind.Spellbook
+                    ? "spell · Linzi" : provider.SourceDisplayName;
+                Expect(row.Source.Detail == detail, "Catalogue source should show " + detail + ": " + row.Label);
+            }
+
+            var secondWand = new AbilityKey("other-bless-wand", "", 0, SourceKind.Item,
+                ItemSourceSelector.ForEquippedType("other-wand"));
+            var another = DuplicateItemProvider("Linzi", secondWand, "token-3", "other-wand-pool", "Bless",
+                sourceName: "Wand of Bless");
+            party = DuplicateItemInputs(providers.Concat(new[] { another }), pools.Concat(new[]
+            {
+                new ResourcePoolSnapshot(another.ResourcePoolKey, ResourcePoolKind.ItemCharges, 1, 1, null)
+            }));
+            var details = session.BuildGraph(party.Inputs).Catalogue.Select(entry => entry.Source.Detail).ToList();
+            Expect(details.Count == 4 && details.Distinct().Count() == 4 && details.Contains("Blessed Signet") &&
+                details.Contains("spell · Linzi") && details.Count(detail => detail.Contains("Wand of Bless")) == 2,
+                "An ambiguous pair of wands hid another source's name: " + string.Join(" | ", details));
         }
 
         private static DuplicateItemParty DuplicateItemInputs(IEnumerable<ProviderSnapshot> providers,
