@@ -276,6 +276,8 @@ namespace KingmakerBuffPlanner.Tests
                 public string ResourceCountViolation { get { return _result.ResourceCountViolation; } }
                 public int? AvailableBefore { get { return _result.AvailableBefore; } }
                 public int? AvailableAfter { get { return _result.AvailableAfter; } }
+                public int? ResourceBefore { get { return null; } }
+                public int? ResourceAfter { get { return null; } }
                 public bool HasResidualDeliveryState { get { return false; } }
                 public string Detail { get { return _result.Detail; } }
                 public string DescribeEffectEvidence(CastStep step)

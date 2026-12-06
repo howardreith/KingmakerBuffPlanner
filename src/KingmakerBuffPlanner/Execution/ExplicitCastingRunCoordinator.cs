@@ -3,7 +3,6 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
-using KingmakerBuffPlanner.Domain.Effects;
 using KingmakerBuffPlanner.Domain.Planning;
 using KingmakerBuffPlanner.Planning;
 
@@ -214,9 +213,9 @@ namespace KingmakerBuffPlanner.Execution
                     CastStep planned = projection.Plan.Steps[index];
                     if (tainted != null)
                     {
-                        StepFootprint footprint = Footprint(planned, Reach(projection, index));
-                        if (taintedEverything || footprint == null || footprint.Changes.Overlaps(tainted) ||
-                            footprint.Reads.Overlaps(tainted))
+                        CastingDependencyFootprint footprint = DependencyOf(projection, index);
+                        if (taintedEverything || footprint == null || footprint.Changes.Any(tainted.Contains) ||
+                            footprint.Reads.Any(tainted.Contains))
                         {
                             // Never attempted: its admission may rest on what
                             // the failed casting was expected to do.
@@ -297,7 +296,7 @@ namespace KingmakerBuffPlanner.Execution
                     {
                         if (settled)
                         {
-                            StepFootprint footprint = Footprint(planned, Reach(projection, index));
+                            CastingDependencyFootprint footprint = DependencyOf(projection, index);
                             if (tainted == null)
                             {
                                 tainted = new HashSet<string>(StringComparer.Ordinal);
@@ -433,110 +432,20 @@ namespace KingmakerBuffPlanner.Execution
             return spent == !step.Reservation.Unlimited;
         }
 
-        // What a casting's expected effect expression may change (apply or
-        // remove) and what it tests, as "<unit>\u001f<effect>" pairs over every
-        // unit it may reach: its recipients, plus the planner's recorded reach
-        // of a group burst (units that only lose an effect, units possibly
-        // reached). Every branch counts (the binding already removed the
-        // impossible ones). A natively selected secondary owner counts on
-        // every candidate. Null when the casting has no expression or no
-        // recipient, or an owner stays unresolved: its reach is unknown.
-        internal static StepFootprint Footprint(CastStep step, IEnumerable<string> reach = null)
+        // The converter's per-recipient footprint for a step; for a
+        // projection without one (an older caller), the step's own expected
+        // expression over its recipients, targets and recorded reach, every
+        // branch counting (CastingDependencyFootprint).
+        internal static CastingDependencyFootprint DependencyOf(ExplicitStepConversion projection, int index)
         {
+            if (index < projection.Footprints.Count) return projection.Footprints[index];
+            CastStep step = projection.Plan.Steps[index];
             if (step == null || step.ExpectedEffects == null || step.Provider == null) return null;
-            List<string> recipients = step.ExpectedRecipientUnitIds
-                .Concat(step.TargetUnitIds).Concat(reach ?? new string[0])
-                .Where(id => !string.IsNullOrEmpty(id))
-                .Distinct(StringComparer.Ordinal).ToList();
-            if (recipients.Count == 0) return null;
-            var footprint = new StepFootprint();
-            string caster = step.Provider.CasterUnitId;
-            foreach (string recipient in recipients)
-            {
-                var scope = new EffectRecipientScope(step.ExpectedEffects, caster, recipient);
-                CollectFootprint(step.ExpectedEffects, null, scope, caster, recipient, footprint);
-            }
-            // An owner left unresolved may be anyone: the reach is unknown.
-            return footprint.Changes.Concat(footprint.Reads)
-                .Any(pair => pair.StartsWith(UnknownOwner, StringComparison.Ordinal)) ? null : footprint;
-        }
-
-        private static IEnumerable<string> Reach(ExplicitStepConversion projection, int index)
-        {
-            return index < projection.ReachUnitIds.Count && projection.ReachUnitIds[index] != null
+            IEnumerable<string> reach = index < projection.ReachUnitIds.Count && projection.ReachUnitIds[index] != null
                 ? projection.ReachUnitIds[index] : (IEnumerable<string>)new string[0];
-        }
-
-        // Changes: what the casting may apply or remove. Reads: what its
-        // conditions test. Only changes can make a later casting's plan wrong.
-        internal sealed class StepFootprint
-        {
-            internal readonly HashSet<string> Changes = new HashSet<string>(StringComparer.Ordinal);
-            internal readonly HashSet<string> Reads = new HashSet<string>(StringComparer.Ordinal);
-        }
-
-        private const string UnknownOwner = "*\u001f";
-
-        private static void CollectFootprint(EffectExpression expression, EffectTarget? outer,
-            EffectRecipientScope scope, string caster, string recipient, StepFootprint footprint)
-        {
-            var leaf = expression as EffectLeafExpression;
-            if (leaf != null)
-            {
-                IEnumerable<string> owners = leaf.SecondarySelection != null
-                    ? leaf.SecondarySelection.CandidateUnitIds.Concat(leaf.SecondarySelection.PredictedUnitIds)
-                    : new[] { scope.Owner(leaf, EffectRecipientScope.Resolve(leaf.Target, outer)) };
-                foreach (string owner in owners) AddPair(footprint.Changes, owner, leaf.EffectId);
-                return;
-            }
-            var empty = expression as EmptyEffectExpression;
-            if (empty != null)
-            {
-                if (empty.Removal != null)
-                    AddPair(footprint.Changes, scope.Owner(EffectRecipientScope.Resolve(empty.Removal.Target, outer)),
-                        empty.Removal.EffectId);
-                return;
-            }
-            var sequence = expression as SequenceEffectExpression;
-            if (sequence != null)
-            {
-                foreach (EffectExpression child in sequence.Children)
-                    CollectFootprint(child, outer, scope, caster, recipient, footprint);
-                return;
-            }
-            var conditional = expression as ConditionalEffectExpression;
-            if (conditional != null)
-            {
-                if (conditional.RecipientFactGate != null)
-                    foreach (KeyValuePair<string, bool> fact in conditional.RecipientFactGate.Facts)
-                        if (!RecipientFactGate.IsRelation(fact.Key))
-                            AddPair(footprint.Reads, recipient, RecipientFactGate.EffectIdOf(fact.Key));
-                if (conditional.CasterFactGate != null)
-                    foreach (KeyValuePair<string, bool> fact in conditional.CasterFactGate.Facts)
-                    {
-                        int level;
-                        if (!CasterLevelPredicate.TryParse(fact.Key, out level))
-                            AddPair(footprint.Reads, caster, fact.Key);
-                    }
-                CollectFootprint(conditional.WhenTrue, outer, scope, caster, recipient, footprint);
-                CollectFootprint(conditional.WhenFalse, outer, scope, caster, recipient, footprint);
-                return;
-            }
-            var targeted = expression as TargetedEffectExpression;
-            if (targeted != null)
-            {
-                CollectFootprint(targeted.Child, EffectRecipientScope.Resolve(targeted.Target, outer),
-                    scope, caster, recipient, footprint);
-                return;
-            }
-            var reference = expression as ReferencedAbilityExpression;
-            if (reference != null) CollectFootprint(reference.Child, outer, scope, caster, recipient, footprint);
-        }
-
-        private static void AddPair(HashSet<string> pairs, string unit, string effect)
-        {
-            if (string.IsNullOrEmpty(effect)) return;
-            pairs.Add(string.IsNullOrEmpty(unit) ? UnknownOwner + effect : unit + "\u001f" + effect);
+            return CastingDependencyFootprint.Compute(step.Provider.CasterUnitId,
+                step.ExpectedRecipientUnitIds.Concat(step.TargetUnitIds).Concat(reach),
+                unit => step.ExpectedEffects);
         }
 
         private static string DisposeOnce(ref IEnumerator active)

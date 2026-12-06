@@ -184,6 +184,7 @@
     <Compile Include="..\..\src\KingmakerBuffPlanner\Planning\CastingBudget.cs"><Link>Planning\CastingBudget.cs</Link></Compile>
     <Compile Include="..\..\src\KingmakerBuffPlanner\Planning\CastingForecast.cs"><Link>Planning\CastingForecast.cs</Link></Compile>
     <Compile Include="..\..\src\KingmakerBuffPlanner\Planning\CastingExecutionGate.cs"><Link>Planning\CastingExecutionGate.cs</Link></Compile>
+    <Compile Include="..\..\src\KingmakerBuffPlanner\Planning\CastingDependencyFootprint.cs"><Link>Planning\CastingDependencyFootprint.cs</Link></Compile>
     <Compile Include="..\..\src\KingmakerBuffPlanner\Planning\CastingTargetingModifiers.cs"><Link>Planning\CastingTargetingModifiers.cs</Link></Compile>
     <Compile Include="..\..\src\KingmakerBuffPlanner\Planning\CastingReviewCoordinator.cs"><Link>Planning\CastingReviewCoordinator.cs</Link></Compile>
     <Compile Include="..\..\src\KingmakerBuffPlanner\Planning\ExplicitCastingStepConverter.cs"><Link>Planning\ExplicitCastingStepConverter.cs</Link></Compile>

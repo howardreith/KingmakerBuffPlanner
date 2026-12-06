@@ -142,6 +142,7 @@ namespace KingmakerBuffPlanner.GameAdapters
             if (baseline == null)
                 throw new InvalidOperationException("effect-baseline-unreadable:" + baselineFailure);
             int? availableBefore = SafeAvailableCount(resolved.Ability);
+            int? resourceBefore = KingmakerFactResources.RawResourceAmount(resolved.Ability);
             string countRefusal = AvailableCountJudgement.BeforeSubmission(step.Reservation, availableBefore);
             if (countRefusal != null) throw new InvalidOperationException(countRefusal);
             UnitCommand previousCommand = resolved.Caster.Commands.PreviousCommand;
@@ -156,7 +157,7 @@ namespace KingmakerBuffPlanner.GameAdapters
             return new KingmakerAnimatedOperation(command, step,
                 resolved.Caster, resolved.Target, resolved.Ability,
                 delivery, previousCommand, availableBefore, resolved.Resolution, baseline,
-                preparedBefore);
+                preparedBefore, resourceBefore);
         }
 
         internal static bool TryResolve(CastStep step, out ResolvedCast resolved, out string reason)
@@ -575,6 +576,7 @@ namespace KingmakerBuffPlanner.GameAdapters
             private readonly BlueprintAbility _deliveryBlueprint;
             private readonly UnitCommand _previousCommandAtStart;
             private readonly int? _availableBefore;
+            private readonly int? _resourceBefore;
             private readonly string _resolution;
             private readonly EffectBaseline _baseline;
             private readonly AnimatedStickyTouchLifecycle _stickyLifecycle;
@@ -592,8 +594,10 @@ namespace KingmakerBuffPlanner.GameAdapters
                 AbilityData sourceAbility,
                 BlueprintAbility deliveryBlueprint,
                 UnitCommand previousCommandAtStart, int? availableBefore, string resolution,
-                EffectBaseline baseline, IList<KeyValuePair<string, bool>> preparedBefore)
+                EffectBaseline baseline, IList<KeyValuePair<string, bool>> preparedBefore,
+                int? resourceBefore = null)
             {
+                _resourceBefore = resourceBefore;
                 _preparedBefore = preparedBefore;
                 _resolution = resolution ?? "unrecorded";
                 _baseline = baseline;
@@ -658,6 +662,8 @@ namespace KingmakerBuffPlanner.GameAdapters
             }
             public int? AvailableBefore { get { return _availableBefore; } }
             public int? AvailableAfter { get { return SafeAvailableCount(_sourceAbility); } }
+            public int? ResourceBefore { get { return _resourceBefore; } }
+            public int? ResourceAfter { get { return KingmakerFactResources.RawResourceAmount(_sourceAbility); } }
             // Review A7: a free casting must read unlimited and unchanged; a
             // finite one must read both of its counts (re-review).
             public string ResourceCountViolation

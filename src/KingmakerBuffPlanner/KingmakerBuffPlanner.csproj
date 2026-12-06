@@ -236,6 +236,7 @@
     <Compile Include="Planning\CastingBudget.cs" />
     <Compile Include="Planning\CastingForecast.cs" />
     <Compile Include="Planning\CastingExecutionGate.cs" />
+    <Compile Include="Planning\CastingDependencyFootprint.cs" />
     <Compile Include="Planning\CastingTargetingModifiers.cs" />
     <Compile Include="Planning\CastingReviewCoordinator.cs" />
     <Compile Include="Planning\ExplicitCastingStepConverter.cs" />

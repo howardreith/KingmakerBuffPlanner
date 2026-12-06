@@ -37,9 +37,12 @@ namespace KingmakerBuffPlanner.Planning
         private ExplicitStepConversion(CastPlan plan,
             IReadOnlyList<string> castingIds, string refusal,
             ExplicitProjectionScope scope, string projectionId,
-            string canonicalContract, IList<IReadOnlyList<string>> reachUnitIds = null)
+            string canonicalContract, IList<IReadOnlyList<string>> reachUnitIds = null,
+            IList<CastingDependencyFootprint> footprints = null)
         {
             Plan = plan;
+            Footprints = new ReadOnlyCollection<CastingDependencyFootprint>(
+                (footprints ?? new List<CastingDependencyFootprint>()).ToList());
             ReachUnitIds = new ReadOnlyCollection<IReadOnlyList<string>>(
                 (reachUnitIds ?? new List<IReadOnlyList<string>>()).ToList());
             CastingIds = castingIds ?? new ReadOnlyCollection<string>(new List<string>());
@@ -73,14 +76,19 @@ namespace KingmakerBuffPlanner.Planning
         // run that continues past a settled failure; never executed, so it
         // is not part of the projection identity. Empty for an older caller.
         public IReadOnlyList<IReadOnlyList<string>> ReachUnitIds { get; private set; }
+        // Index-aligned with Plan.Steps: what each step may change and test
+        // over its reach, bound per recipient as the planner binds it (null:
+        // unknown reach). Dependency metadata, outside the projection identity.
+        public IReadOnlyList<CastingDependencyFootprint> Footprints { get; private set; }
 
         internal static ExplicitStepConversion Success(CastPlan plan,
             IList<string> castingIds, ExplicitProjectionScope scope, string projectionId,
-            string canonicalContract, IList<IReadOnlyList<string>> reachUnitIds = null)
+            string canonicalContract, IList<IReadOnlyList<string>> reachUnitIds = null,
+            IList<CastingDependencyFootprint> footprints = null)
         {
             return new ExplicitStepConversion(plan,
                 new ReadOnlyCollection<string>(castingIds.ToList()), null, scope,
-                projectionId, canonicalContract, reachUnitIds);
+                projectionId, canonicalContract, reachUnitIds, footprints);
         }
 
         internal static ExplicitStepConversion Refuse(string reason,
@@ -131,6 +139,7 @@ namespace KingmakerBuffPlanner.Planning
             var steps = new List<CastStep>();
             var ids = new List<string>();
             var reach = new List<IReadOnlyList<string>>();
+            var footprints = new List<CastingDependencyFootprint>();
             foreach (string castingId in decision.ExecutableCastingIds)
             {
                 ResolvedCasting casting;
@@ -173,9 +182,9 @@ namespace KingmakerBuffPlanner.Planning
                     .Where(line => line.Category == CastingCostCategory.Material).ToList();
                 if (materials.Count > 1)
                     return ExplicitStepConversion.Refuse("material-cost-count:" + castingId);
-                EffectExpression expected = DiscoveredEffectLookup.ForAbility(
+                EffectExpression discovered = DiscoveredEffectLookup.ForAbility(
                     effectsBySource, casting.Ability, casting.SourceId);
-                expected = option.BindEffects(expected, casting.DirectTargetUnitId);
+                EffectExpression expected = option.BindEffects(discovered, casting.DirectTargetUnitId);
                 if (expected == null)
                     return ExplicitStepConversion.Refuse("expected-effects-missing:" + castingId);
                 if (scope == ExplicitProjectionScope.SingleCastProbe)
@@ -272,6 +281,12 @@ namespace KingmakerBuffPlanner.Planning
                         option.UncertainIdsByAnchor.TryGetValue(anchor, out possible) ? possible : new string[0])
                     .Where(value => !string.IsNullOrWhiteSpace(value)).Distinct(StringComparer.Ordinal)
                     .OrderBy(value => value, StringComparer.Ordinal).ToList().AsReadOnly());
+                // PR #33 review: each reached unit's own binding (the
+                // planner's per-recipient check): a branch that cannot run on
+                // that unit (an undead ally without the caster's Undead
+                // Arcana) changes nothing there.
+                footprints.Add(CastingDependencyFootprint.Compute(casting.Provider.CasterUnitId,
+                    reach[reach.Count - 1], unit => option.BindForRecipient(discovered, unit)));
             }
             if (steps.Count == 0)
                 return ExplicitStepConversion.Refuse("no-executable-castings", scope);
@@ -287,7 +302,7 @@ namespace KingmakerBuffPlanner.Planning
                 new CastPlan(steps, new TargetPlanOutcome[0],
                     new[] { "explicit-casting-projection;castings=" + steps.Count +
                         ";scope=" + scope }),
-                ids, scope, Sha256Hex(canonical), canonical, reach);
+                ids, scope, Sha256Hex(canonical), canonical, reach, footprints);
         }
 
         // Review L6: the probe subset is enforced HERE, independently of any

@@ -219,7 +219,8 @@ namespace KingmakerBuffPlanner.Execution
                                                 // application is unproven.
                                                 : completion.Complete && cleanup.Complete &&
                                                   AvailableCountJudgement.SingleCastSpend(step.Reservation,
-                                                      result.AvailableBefore, result.AvailableAfter)
+                                                      result.AvailableBefore, result.AvailableAfter,
+                                                      result.ResourceBefore, result.ResourceAfter)
                                                     ? CastSettlement.InstantSettled
                                                     : "expected-application-unconfirmed-after-confirmation-window;") +
                                             terminalDetail);

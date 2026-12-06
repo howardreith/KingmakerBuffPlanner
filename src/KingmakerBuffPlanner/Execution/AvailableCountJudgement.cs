@@ -54,16 +54,25 @@ namespace KingmakerBuffPlanner.Execution
             return null;
         }
 
-        // Proof that one cast used exactly one cast's worth of its source: a
-        // finite count read on both sides that fell by exactly one, or an
-        // unlimited one read unlimited and unchanged. A run continues past a
-        // settled, unconfirmed casting only with this proof (an unexpected
-        // extra decrease is not one cast's spend, even when it is a spend).
-        public static bool SingleCastSpend(ResourceReservation reservation, int? before, int? after)
+        // Proof that one cast used exactly its reservation: a finite cast
+        // count read on both sides that fell by exactly one, or an unlimited
+        // one read unlimited and unchanged. A run continues past a settled,
+        // unconfirmed casting only with this proof (an unexpected extra
+        // decrease is not one cast's spend, even when it is a spend).
+        // PR #33 review: a cast count hides the points of a multi-point cost
+        // (cost 2 from 5 points reads 2 -> 1 whether 2 or 3 points went), so a
+        // reservation of more than one unit also needs the raw balance read on
+        // both sides, fallen by exactly the reserved units. Without that raw
+        // read (a prepared spell's linked slots) there is no proof.
+        public static bool SingleCastSpend(ResourceReservation reservation, int? before, int? after,
+            int? rawBefore = null, int? rawAfter = null)
         {
             if (reservation == null || !before.HasValue || !after.HasValue) return false;
             if (reservation.Unlimited) return FreeViolation(before, after) == null;
-            return before.Value > 0 && after.Value >= 0 && before.Value - after.Value == 1;
+            if (before.Value <= 0 || after.Value < 0 || before.Value - after.Value != 1) return false;
+            if (reservation.Units == 1) return true;
+            return rawBefore.HasValue && rawAfter.HasValue && rawAfter.Value >= 0 &&
+                rawBefore.Value - rawAfter.Value == reservation.Units;
         }
 
         // The violation for a step's reservation, or null (also for none).

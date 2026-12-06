@@ -140,6 +140,20 @@ namespace KingmakerBuffPlanner.GameAdapters
             return true;
         }
 
+        // The caster's raw balance of the native ability resource this
+        // ability spends; null when it spends none or the read fails.
+        internal static int? RawResourceAmount(AbilityData ability)
+        {
+            try
+            {
+                if (ability == null || ability.Caster == null || ability.Blueprint == null) return null;
+                AbilityResourceLogic logic = ability.Blueprint.GetComponent<AbilityResourceLogic>();
+                if (logic == null || !logic.IsSpendResource || logic.RequiredResource == null) return null;
+                return ability.Caster.Resources.GetResourceAmount(logic.RequiredResource);
+            }
+            catch (Exception) { return null; }
+        }
+
         internal static int? KingmakerCount(AbilityData ability)
         {
             try { return ability == null ? (int?)null : ability.GetAvailableForCastCount(); }

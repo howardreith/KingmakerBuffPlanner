@@ -164,12 +164,16 @@ namespace KingmakerBuffPlanner.Execution
     }
 
     // Optional: the game's available cast count for the source ability, read
-    // before submission and at the terminal (null when unread). Without it a
-    // settled, unconfirmed casting never lets a run continue.
+    // before submission and at the terminal, and the raw balance of the
+    // native ability resource it spends (null when unread or not an ability
+    // resource). Without it a settled, unconfirmed casting never lets a run
+    // continue.
     public interface IAvailableCountEvidence
     {
         int? AvailableBefore { get; }
         int? AvailableAfter { get; }
+        int? ResourceBefore { get; }
+        int? ResourceAfter { get; }
     }
 
     public interface ICastRuntimeAdapter
@@ -274,10 +278,13 @@ namespace KingmakerBuffPlanner.Execution
         public InstantCastResult(bool submitted, bool succeeded,
             bool effectsObserved, bool resourceSpent, bool spendInvoked,
             string detail, string resourceCountViolation = null,
-            int? availableBefore = null, int? availableAfter = null)
+            int? availableBefore = null, int? availableAfter = null,
+            int? resourceBefore = null, int? resourceAfter = null)
         {
             AvailableBefore = availableBefore;
             AvailableAfter = availableAfter;
+            ResourceBefore = resourceBefore;
+            ResourceAfter = resourceAfter;
             Submitted = submitted;
             Succeeded = succeeded;
             EffectsObserved = effectsObserved;
@@ -297,6 +304,8 @@ namespace KingmakerBuffPlanner.Execution
         // As IAvailableCountEvidence; null when unread.
         public int? AvailableBefore { get; private set; }
         public int? AvailableAfter { get; private set; }
+        public int? ResourceBefore { get; private set; }
+        public int? ResourceAfter { get; private set; }
     }
 
     public sealed class InstantCastCompletion
@@ -455,7 +464,11 @@ namespace KingmakerBuffPlanner.Execution
             if (_settlingFrames >= _confirmationFrames)
                 return new AnimatedStickyTouchLifecycleDecision(true, true,
                     false, "sticky-touch-delivery-settled:" + pending);
-            if (_frames >= _maximumFrames)
+            // Second review: a delivery that finished just before the limit
+            // still gets its whole observation window (at most
+            // _confirmationFrames more polls). Only a carrier or delivery
+            // still in flight, or a held touch, times out at the limit.
+            if (_frames >= _maximumFrames && !settlementOnly)
                 return new AnimatedStickyTouchLifecycleDecision(true, false,
                     true, "sticky-touch-lifecycle-timeout:" + pending);
             return new AnimatedStickyTouchLifecycleDecision(false, false,

@@ -24,8 +24,13 @@ namespace KingmakerBuffPlanner.Tests
                     () => TestContinuationGoodHopeRemoval(mode));
                 Run("cast-continuation-shared-type-check-does-not-withhold-" + mode,
                     () => TestContinuationSharedTypeCheck(mode));
+                Run("cast-continuation-unaffected-overlap-does-not-withhold-" + mode,
+                    () => TestContinuationUnaffectedOverlap(mode));
+                Run("cast-continuation-multi-point-spend-needs-raw-balance-" + mode,
+                    () => TestContinuationMultiPointSpend(mode));
             }
             Run("cast-continuation-settled-touch-delivery-is-not-a-timeout", TestContinuationStickySettled);
+            Run("cast-continuation-touch-delivered-at-the-limit-completes-its-window", TestContinuationStickyAtLimit);
         }
 
         // Review P1: allies at 0, 10 and 20 feet; the one at 10 under Crushing
@@ -102,12 +107,13 @@ namespace KingmakerBuffPlanner.Tests
                 "fixture castings not ready: " + string.Join(" ", plan.Castings.Select(casting =>
                     casting.CastingId + "=" + casting.Readiness + ":" + string.Join(",", casting.ReadinessReasons))));
             ExplicitStepConversion conversion = ContinuationConversion(plan, party);
-            ExplicitCastingRunCoordinator.StepFootprint reduceFootprint = ExplicitCastingRunCoordinator.Footprint(
-                conversion.Plan.Steps[0], conversion.ReachUnitIds[0]);
-            ExplicitCastingRunCoordinator.StepFootprint blessingFootprint = ExplicitCastingRunCoordinator.Footprint(
-                conversion.Plan.Steps[1], conversion.ReachUnitIds[1]);
-            Expect(reduceFootprint != null && blessingFootprint != null &&
-                reduceFootprint.Reads.Overlaps(blessingFootprint.Reads),
+            // Both unbound expressions test the ally's creature type; the
+            // per-recipient binding resolves that fixed fact for the ally.
+            Func<int, CastingDependencyFootprint> unbound = index => CastingDependencyFootprint.Compute(
+                conversion.Plan.Steps[index].Provider.CasterUnitId, conversion.ReachUnitIds[index],
+                unit => conversion.Plan.Steps[index].ExpectedEffects);
+            Expect(unbound(0) != null && unbound(1) != null && unbound(0).Reads.Intersect(unbound(1).Reads).Any() &&
+                conversion.Footprints[0] != null && conversion.Footprints[1] != null,
                 "fixture: the two spells no longer share a creature-type check");
             var runtime = new ContinuationRuntime(id => id != "reduce");
             ExplicitCastingRunOutcome outcome = RunContinuation(conversion, runtime, mode);
@@ -116,6 +122,117 @@ namespace KingmakerBuffPlanner.Tests
                 "a shared type check withheld an independent spell: fired=" + string.Join(",", runtime.Fired) +
                 " " + string.Join(" | ", outcome.Entries.Select(entry => entry.CastingId + "=" + entry.FinalStatus +
                     ":" + entry.Detail)));
+        }
+
+        // Second review P2: two Blessing of Luck and Resolve, Mass casts, each
+        // centred on a different living ally. Their bursts overlap only on an
+        // undead ally (Jaethal); the caster lacks Undead Arcana, so neither
+        // cast can change anything on her. After the first goes unconfirmed,
+        // the second is independent and runs.
+        private static void TestContinuationUnaffectedOverlap(string mode)
+        {
+            string blessing = MbbPointGroupSpells[0][1];
+            const string undead = "734a29b693e9ec346ba2951b27987e33";
+            // The undead type is a referenced fixture blueprint (its native
+            // type is recorded), so the fixture reads it as a fixed fact.
+            var dump = new NativeBlueprintDump(blessing, MbbPointGroupSpells[0][2]);
+            var positions = new Dictionary<string, float>(StringComparer.Ordinal)
+            {
+                { "a", 30f }, { "l", 0f }, { "j", 8f }, { "r", 16f }
+            };
+            MbbParty party = MbbMassParty(dump, new Dictionary<string, int> { { "a", 3 } },
+                new Dictionary<string, string[]> { { "a", new[] { blessing } } }, positions,
+                unitHasFact: (unit, fact) => unit == "j" && fact == undead);
+            AbilityKey key = MbbSpellKey(blessing);
+            ExplicitCastingPlan plan = new ExplicitCastingCompiler().Compile(CastingDocument(
+                    GroupCasting("left", "long", "a", key.Canonical, key, new[] { "l" }, null,
+                        CastingTargetMode.AnchoredOrigin, "l"),
+                    GroupCasting("right", "long", "a", key.Canonical, key, new[] { "r" }, null,
+                        CastingTargetMode.AnchoredOrigin, "r")),
+                party.Snapshot, party.Options, party.Effects, new CastEnhancementSnapshot[0]);
+            ResolvedCasting left = plan.CastingById("left"), right = plan.CastingById("right");
+            Expect(left.Readiness == ResolvedCastingReadiness.Ready && right.Readiness == ResolvedCastingReadiness.Ready &&
+                left.PredictedBeneficiaryUnitIds.SequenceEqual(new[] { "l" }) &&
+                right.PredictedBeneficiaryUnitIds.SequenceEqual(new[] { "r" }),
+                "fixture: left=" + left.Readiness + " [" + string.Join(",", left.PredictedBeneficiaryUnitIds) + "] right=" +
+                right.Readiness + " [" + string.Join(",", right.PredictedBeneficiaryUnitIds) + "]");
+            ExplicitStepConversion conversion = ContinuationConversion(plan, party);
+            Expect(conversion.ReachUnitIds[0].Contains("j") && conversion.ReachUnitIds[1].Contains("j") &&
+                !conversion.ReachUnitIds[0].Contains("r") && !conversion.ReachUnitIds[1].Contains("l"),
+                "fixture: the bursts do not overlap only on the undead ally: " +
+                string.Join(",", conversion.ReachUnitIds[0]) + " / " + string.Join(",", conversion.ReachUnitIds[1]));
+            Expect(conversion.Footprints[0] != null && conversion.Footprints[1] != null &&
+                !conversion.Footprints[0].Changes.Concat(conversion.Footprints[1].Changes)
+                    .Any(pair => pair.StartsWith("j\u001f", StringComparison.Ordinal)),
+                "an undead ally neither cast can affect was given a change");
+            var runtime = new ContinuationRuntime(id => id != "left");
+            ExplicitCastingRunOutcome outcome = RunContinuation(conversion, runtime, mode);
+            Expect(runtime.Fired.SequenceEqual(new[] { "left", "right" }) && runtime.Spent == 2 &&
+                outcome.Entries[0].SettledFailure && outcome.Entries[1].Confirmed,
+                "an unaffected ally in both bursts withheld the second Blessing: fired=" + string.Join(",", runtime.Fired) +
+                " " + string.Join(" | ", outcome.Entries.Select(entry => entry.CastingId + "=" + entry.Detail)));
+        }
+
+        // Second review P2: an ability costing two points of its resource.
+        // From 5 points, a correct cast leaves 3 and an extra point spent
+        // leaves 2; both read 2 -> 1 available casts. Only the raw balance
+        // fallen by exactly the reserved cost settles the casting.
+        private static void TestContinuationMultiPointSpend(string mode)
+        {
+            ResourceReservation twoPoints = new ResourceReservation("unit|resource|fixture", 2, new string[0], false);
+            Expect(AvailableCountJudgement.SingleCastSpend(twoPoints, 2, 1, 5, 3) &&
+                !AvailableCountJudgement.SingleCastSpend(twoPoints, 2, 1, 5, 2) &&
+                !AvailableCountJudgement.SingleCastSpend(twoPoints, 2, 1),
+                "a multi-point spend was judged by its cast count alone");
+            string blessing = MbbPointGroupSpells[0][1];
+            var dump = new NativeBlueprintDump(blessing, MbbPointGroupSpells[0][2]);
+            var positions = new Dictionary<string, float>(StringComparer.Ordinal) { { "a", 0f }, { "x", 1f } };
+            MbbParty party = MbbMassParty(dump, new Dictionary<string, int> { { "a", 3 } },
+                new Dictionary<string, string[]> { { "a", new[] { blessing } } }, positions);
+            AbilityKey key = MbbSpellKey(blessing);
+            ExplicitCastingPlan plan = new ExplicitCastingCompiler().Compile(CastingDocument(
+                    GroupCasting("blessing", "long", "a", key.Canonical, key, new[] { "x" }, null,
+                        CastingTargetMode.AnchoredOrigin, "x")),
+                party.Snapshot, party.Options, party.Effects, new CastEnhancementSnapshot[0]);
+            CastStep step = ContinuationConversion(plan, party).Plan.Steps[0].WithReservation(twoPoints);
+            foreach (int rawAfter in new[] { 3, 2 })
+            {
+                var runtime = new ContinuationRuntime(id => false) { RawBefore = 5, RawAfter = rawAfter };
+                var single = new CastPlan(new[] { step }, new TargetPlanOutcome[0], new[] { "multi-point" });
+                var report = new ExecutionReport(single);
+                ICastExecutor executor = mode == "instant"
+                    ? (ICastExecutor)new InstantCastExecutor(runtime, false) : new AnimatedCastExecutor(runtime, false);
+                System.Collections.IEnumerator run = executor.Execute(single, report);
+                int moves = 0;
+                while (run.MoveNext())
+                    if (++moves > 200) throw new InvalidOperationException("The cast did not terminate.");
+                bool settled = report.Records.Any(CastSettlement.IsSettledUnconfirmed);
+                Expect(settled == (rawAfter == 3),
+                    "raw balance 5 -> " + rawAfter + " for a two-point cost was " + (settled ? "" : "not ") + "settled");
+            }
+        }
+
+        // Second review P3: delivery finished on the poll before the frame
+        // limit, with no held charge. The observation window still runs in
+        // full and ends settled, not timed out.
+        private static void TestContinuationStickyAtLimit()
+        {
+            var lifecycle = new AnimatedStickyTouchLifecycle(20, 12);
+            AnimatedStickyTouchLifecycleDecision decision = null;
+            for (int poll = 1; poll <= 18; poll++)
+                decision = lifecycle.Observe(StickyLifecycle(true, true, true, true, false, false, false, false));
+            Expect(!decision.Complete, "a running delivery finished early");
+            int polls = 18;
+            do
+            {
+                decision = lifecycle.Observe(StickyLifecycle(true, true, true, true, true, true, false, false));
+                polls++;
+                Expect(!decision.TimedOut, "a delivery finished at poll 19 timed out at poll " + polls);
+            }
+            while (!decision.Complete && polls < 60);
+            Expect(decision.Complete && decision.Succeeded && polls == 30 &&
+                decision.Detail == "sticky-touch-delivery-settled:expected-effects-not-observed",
+                "the observation window after a late delivery ended at poll " + polls + ": " + decision.Detail);
         }
 
         // Review P2: a touch whose carrier and delivery both finished
@@ -173,6 +290,9 @@ namespace KingmakerBuffPlanner.Tests
             private readonly Dictionary<string, int> _available = new Dictionary<string, int>(StringComparer.Ordinal);
             internal readonly List<string> Fired = new List<string>();
             internal int Spent;
+            // The raw ability-resource balance this fixture reports (null: none).
+            internal int? RawBefore;
+            internal int? RawAfter;
 
             internal ContinuationRuntime(Func<string, bool> confirmed) { _confirmed = confirmed; }
 
@@ -189,7 +309,7 @@ namespace KingmakerBuffPlanner.Tests
                 if (after < before) Spent++;
                 return new InstantCastResult(true, true, _confirmed(step.AssignmentId), after < before, true,
                     "continuation-fixture", null, step.Reservation.Unlimited ? -1 : before,
-                    step.Reservation.Unlimited ? -1 : after);
+                    step.Reservation.Unlimited ? -1 : after, RawBefore, RawAfter);
             }
 
             public bool EffectsObserved(CastStep step) { return _confirmed(step.AssignmentId); }
@@ -212,6 +332,8 @@ namespace KingmakerBuffPlanner.Tests
                 public string Detail { get { return _result.Detail; } }
                 public int? AvailableBefore { get { return _result.AvailableBefore; } }
                 public int? AvailableAfter { get { return _result.AvailableAfter; } }
+                public int? ResourceBefore { get { return _result.ResourceBefore; } }
+                public int? ResourceAfter { get { return _result.ResourceAfter; } }
                 public void Dispose() { }
             }
         }

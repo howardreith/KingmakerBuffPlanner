@@ -322,7 +322,7 @@ namespace KingmakerBuffPlanner.Execution
         {
             var counts = operation as IAvailableCountEvidence;
             return counts != null && AvailableCountJudgement.SingleCastSpend(step.Reservation,
-                counts.AvailableBefore, counts.AvailableAfter);
+                counts.AvailableBefore, counts.AvailableAfter, counts.ResourceBefore, counts.ResourceAfter);
         }
 
         private static string SafeDetail(IAnimatedCastOperation operation)

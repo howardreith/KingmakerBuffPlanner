@@ -222,6 +222,7 @@ namespace KingmakerBuffPlanner.GameAdapters
 
             int? availableBefore = KingmakerAnimatedCastAdapter.SafeAvailableCount(
                 sourceAbility);
+            int? resourceBefore = KingmakerFactResources.RawResourceAmount(sourceAbility);
             string countRefusal = AvailableCountJudgement.BeforeSubmission(step.Reservation, availableBefore);
             if (countRefusal != null)
             {
@@ -278,6 +279,7 @@ namespace KingmakerBuffPlanner.GameAdapters
             }
             int? availableAfter = KingmakerAnimatedCastAdapter.SafeAvailableCount(
                 sourceAbility);
+            int? resourceAfter = KingmakerFactResources.RawResourceAmount(sourceAbility);
             // Which slot the game's own spend consumed: it is not bound to
             // the resolved slot (Spellbook.SpendInternal takes the last equal one).
             string preparedSpend = PreparedSpendEvidence.Describe(preparedBefore,
@@ -340,7 +342,7 @@ namespace KingmakerBuffPlanner.GameAdapters
                 // a later tick, so false here is normal; the executor's own
                 // later confirmation decides EffectConfirmed.
                 ";effects-observed-at-submit:" + observed, countViolation,
-                availableBefore, availableAfter);
+                availableBefore, availableAfter, resourceBefore, resourceAfter);
         }
 
         // Final review A3: only an instance this attempt put there - new, or
