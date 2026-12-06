@@ -24,7 +24,7 @@ Windows PowerShell 5.1 ran the following from a fresh clone,
 ```powershell
 .\scripts\Build-Local.ps1
 .\scripts\Publish-Release.ps1 -Publish -ConfirmOwnerAuthorizedPreRuntimeRelease -ReleaseNotesPath docs/RELEASE-NOTES-0.6.24.md
-.\scriptsalidate-package.ps1 -PackagePath artifacts/downloaded-release/KingmakerBuffPlanner-0.6.24.zip
+.\scripts\validate-package.ps1 -PackagePath artifacts/downloaded-release/KingmakerBuffPlanner-0.6.24.zip
 ```
 
 | Check | Result |
