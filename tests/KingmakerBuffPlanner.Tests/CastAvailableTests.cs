@@ -33,6 +33,7 @@ namespace KingmakerBuffPlanner.Tests
                 Run("cast-available-dependent-cast-withheld-" + mode, () => TestAvailableDependentWithheld(root, mode));
                 Run("cast-available-unsettled-failure-halts-" + mode, () => TestAvailableUnsettledHalts(root, mode));
                 Run("cast-available-extra-spend-halts-" + mode, () => TestAvailableExtraSpendHalts(root, mode));
+                Run("cast-available-foreign-slot-loss-halts-" + mode, () => TestAvailableForeignSlotHalts(root, mode));
                 Run("cast-available-require-full-plan-still-halts-" + mode, () => TestAvailableStrictHalts(root, mode));
                 Run("cast-available-late-shortage-still-halts-" + mode, () => TestAvailableLateShortage(root, mode));
                 Run("cast-available-active-report-control-" + mode,
@@ -359,6 +360,28 @@ namespace KingmakerBuffPlanner.Tests
                 report.Halted && report.Failed == 1 && report.NotProcessed == 1 && report.Confirmed == 0 &&
                 run.World.State.Fired.Count == 1 && run.World.State.SpontaneousRemaining == 1,
                 "a cast that spent two uses let the run continue: fired=" +
+                string.Join(",", run.World.State.Fired.ToArray()));
+        }
+
+        // Fourth PR #33 review P2: a one-slot recast kept the old buff and the
+        // game consumed its preparation and also another spell's slot. This
+        // spell's cast count fell by exactly one (3 -> 2), so only the slot
+        // evidence shows the loss; the run stops and the sentinel is not
+        // attempted. settled-unconfirmed-continues is the exact one-slot spend.
+        private static void TestAvailableForeignSlotHalts(string root, string mode)
+        {
+            var run = new RepeatSession(root, mode, "available-foreign-slot");
+            run.World.State.Active["unit-t1"] = new KeyValuePair<string, long>("old-instance", 100);
+            run.World.RetainTargets.Add("unit-t1");
+            run.World.ForeignSlotTargets.Add("unit-t1");
+            Expect(run.World.State.Primaries.Count(id => run.World.State.Tokens[id]) == 3, "fixture slots");
+            Expect(run.Apply(recast: true, useSavedPolicy: true).Allowed, "foreign-slot fixture did not start");
+            var report = run.Host.LastReport;
+            Expect(run.World.State.Primaries.Count(id => run.World.State.Tokens[id]) == 2 &&
+                !run.World.ForeignSlotAvailable && report.Halted && report.Failed == 1 && report.NotProcessed == 1 &&
+                report.Confirmed == 0 && !report.Entries[0].SettledFailure && run.World.State.Fired.Count == 1 &&
+                run.World.State.SpontaneousRemaining == 1,
+                "a recast that also took another spell's slot let the run continue: fired=" +
                 string.Join(",", run.World.State.Fired.ToArray()));
         }
 

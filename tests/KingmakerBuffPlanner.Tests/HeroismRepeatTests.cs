@@ -76,6 +76,12 @@ namespace KingmakerBuffPlanner.Tests
             // A cast on these targets also consumes one more available use
             // than one cast needs (PR #33 review: 3 -> 1 for a one-use cast).
             internal readonly HashSet<string> ExtraSpendTargets = new HashSet<string>(StringComparer.Ordinal);
+            // A cast on these targets also consumes a prepared slot of another
+            // spell, which this spell's cast count cannot see (fourth PR #33
+            // review). ForeignSlotAvailable is that slot.
+            internal readonly HashSet<string> ForeignSlotTargets = new HashSet<string>(StringComparer.Ordinal);
+            internal const string ForeignSlotId = "foreign-spell-slot";
+            internal bool ForeignSlotAvailable = true;
             // The earlier-spent prepared copies each submitted step was given.
             internal readonly Dictionary<string, string[]> ReleasedTokens =
                 new Dictionary<string, string[]>(StringComparer.Ordinal);
@@ -125,6 +131,7 @@ namespace KingmakerBuffPlanner.Tests
                 _baselines[step] = new EffectBaseline(step.EffectObservationUnitIds.ToDictionary(
                     id => id, id => Read(id, true), StringComparer.Ordinal));
                 int before = Available(step);
+                List<PreparedSlotCandidate> slotsBefore = PreparedSlots(step);
                 State.Fired.Add(step.AssignmentId);
                 ReleasedTokens[step.AssignmentId] = step.Reservation.EarlierConfirmedTokenIds.ToArray();
                 foreach (string token in step.Reservation.TokenIds) State.Tokens[token] = false;
@@ -138,6 +145,7 @@ namespace KingmakerBuffPlanner.Tests
                     if (extra != null) State.Tokens[extra] = false;
                     else State.SpontaneousRemaining--;
                 }
+                if (ForeignSlotTargets.Contains(target)) ForeignSlotAvailable = false;
                 if (PendingReadBeforeApplication && target != "unit-t4")
                     AppliedEffectJudgement.RecordProgress(_baselines[step], step.EffectObservationUnitIds, Read, Distances(step));
                 if (UnrelatedMarkerOn != null && target != "unit-t4")
@@ -175,7 +183,27 @@ namespace KingmakerBuffPlanner.Tests
                 return new InstantCastResult(true, succeeded, false, Available(step) < before,
                     true, "simulated-native:" + Observation,
                     AvailableCountJudgement.Violation(step.Reservation, before, Available(step)),
-                    before, Available(step));
+                    before, Available(step), null, null,
+                    slotsBefore == null ? (bool?)null : PreparedSpendEvidence.SinglePreparationSpent(slotsBefore,
+                        PreparedSlots(step).Select(slot => new KeyValuePair<string, bool>(slot.SlotId, slot.Available)).ToList(),
+                        step.Reservation.Units));
+            }
+
+            // The book's memorized slots as the production adapters read them:
+            // this spell's slots (primaries are main slots, with their links)
+            // and another spell's slot; null for a slotless reservation.
+            private List<PreparedSlotCandidate> PreparedSlots(CastStep step)
+            {
+                if (step.Reservation.TokenIds.Count == 0) return null;
+                var slots = State.Tokens.Select(pair =>
+                {
+                    string link;
+                    return new PreparedSlotCandidate(pair.Key, pair.Value, State.Primaries.Contains(pair.Key), true,
+                        "this-spell", State.LinkOf.TryGetValue(pair.Key, out link) ? new[] { link } : new string[0]);
+                }).ToList();
+                slots.Add(new PreparedSlotCandidate(ForeignSlotId, ForeignSlotAvailable, true, false,
+                    "other-spell", new string[0]));
+                return slots;
             }
 
             private void PutAdditional(string owner, string effect)
@@ -278,7 +306,7 @@ namespace KingmakerBuffPlanner.Tests
                 public int? AvailableAfter { get { return _result.AvailableAfter; } }
                 public int? ResourceBefore { get { return null; } }
                 public int? ResourceAfter { get { return null; } }
-                public bool? SinglePreparationSpent { get { return null; } }
+                public bool? SinglePreparationSpent { get { return _result.SinglePreparationSpent; } }
                 public bool HasResidualDeliveryState { get { return false; } }
                 public string Detail { get { return _result.Detail; } }
                 public string DescribeEffectEvidence(CastStep step)

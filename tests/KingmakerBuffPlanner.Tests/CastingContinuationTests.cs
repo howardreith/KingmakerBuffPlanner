@@ -268,6 +268,17 @@ namespace KingmakerBuffPlanner.Tests
             foreign[0] = slot("1-0-0", true, true, false, new[] { "1-0-1" });
             Expect(!PreparedSpendEvidence.SinglePreparationSpent(foreign, after(new[] { false, false, true, false }), 2),
                 "another spell's linked preparation passed as this cast's");
+            // Fourth review P2: a cast count cannot see another spell's slot,
+            // so a prepared reservation needs the slot proof even for one slot;
+            // only a slotless one-unit cost rests on the count.
+            var oneSlot = new ResourceReservation("pool", 1, new[] { "1-0-2" });
+            var slotless = new ResourceReservation("pool", 1, new string[0]);
+            Expect(AvailableCountJudgement.SingleCastSpend(oneSlot, 3, 2, singlePreparationSpent: true) &&
+                !AvailableCountJudgement.SingleCastSpend(oneSlot, 3, 2, singlePreparationSpent: false) &&
+                !AvailableCountJudgement.SingleCastSpend(oneSlot, 3, 2) &&
+                !AvailableCountJudgement.SingleCastSpend(oneSlot, 3, 1, singlePreparationSpent: true) &&
+                AvailableCountJudgement.SingleCastSpend(slotless, 3, 2),
+                "a one-slot prepared spend was judged without its slot evidence");
         }
 
         // Third review P2: a recast from an opposition-school preparation
