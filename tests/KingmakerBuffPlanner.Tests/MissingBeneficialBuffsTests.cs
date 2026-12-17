@@ -202,6 +202,7 @@ namespace KingmakerBuffPlanner.Tests
 
         private static void RunMissingBeneficialBuffsTests(string root)
         {
+            Run("provider-choices-direct-spell-admission", TestDirectSpellAdmission);
             foreach (KeyValuePair<string, Action> regression in MbbRegressions)
                 Run(regression.Key, regression.Value);
             RunMissingBeneficialBuffsRecoveryTests();
@@ -574,6 +575,36 @@ namespace KingmakerBuffPlanner.Tests
         private static PartyProviderAdmission MbbAdmission(NativeBlueprintDump dump)
         {
             return new PartyProviderAdmission(new KingmakerBuffSourceDiscovery(MbbOverrides(), dump.Lookup));
+        }
+
+        // Exercise a shared spell blueprint through real variant selection and
+        // admission. The detached Haste fixture supplies the native action graph.
+        private static void TestDirectSpellAdmission()
+        {
+            var dump = new NativeBlueprintDump(MbbHaste, MbbHasteBuff);
+            var parent = NativeObject<BlueprintAbility>();
+            SetNative(parent, "m_AssetGuid", "a7da3ba438104506b788249f024361fd");
+            SetNative(parent, "Components", new Kingmaker.Blueprints.BlueprintComponent[0]);
+            parent.Type = AbilityType.Extraordinary;
+            var spell = dump.Get<BlueprintAbility>(MbbHaste);
+            spell.Type = AbilityType.Spell;
+            spell.Parent = parent;
+            var data = NativeObject<AbilityData>();
+            SetNative(data, "Blueprint", spell);
+            var selection = KingmakerAbilityVariants.Expand(new[] { data }).Single();
+            var key = KingmakerAbilityVariants.ToAbilityKey(selection, SourceKind.Spellbook);
+            var read = ProviderAbilityRead.ForSelection(selection, key,
+                "Ring of Power — Haste", "Ring of Power", () => "Haste");
+            read.CasterLevelRead = () => 7;
+            var provider = MbbAdmission(dump).AdmitSpell("bard", MbbBardBook, false, "Bard", read,
+                3, 0, "pool", 1, new string[0], new List<ProviderSnapshot>());
+            MbbExpect(provider != null && provider.SourceBookName == "Bard" &&
+                provider.DisplayName == "Haste" && provider.SourceDisplayName == "Haste" &&
+                provider.VariantOrder == selection.VariantOrder &&
+                provider.Duration.Equals(KingmakerDurationAdapter.Estimate(spell, 7)) &&
+                provider.InspectVariantInCatalogue && provider.Key.Ability.BaseAbilityGuid == parent.AssetGuid &&
+                provider.Key.Ability.VariantGuid == MbbHaste,
+                "Admission lost the owned spell's book, title, inspection target or variant identity.");
         }
 
         // The live values the snapshot builder reads for one owned ability.

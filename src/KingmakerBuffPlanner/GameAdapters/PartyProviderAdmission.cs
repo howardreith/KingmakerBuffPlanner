@@ -27,13 +27,26 @@ namespace KingmakerBuffPlanner.GameAdapters
         // Keep that parent in the ability key, never in the book spell's title.
         internal bool InspectVariantInCatalogue { get; private set; }
 
-        internal void NameDirectSpell(BlueprintAbility parent, string spellName)
+        internal static ProviderAbilityRead ForSelection(KingmakerAbilitySelection selection, AbilityKey ability,
+            string displayName, string sourceDisplayName, Func<string> spellName)
         {
-            if (Ability.SourceKind != SourceKind.Spellbook || string.IsNullOrEmpty(Ability.VariantGuid) ||
-                parent == null || parent.Type == AbilityType.Spell || Blueprint == null ||
-                Blueprint.Type != AbilityType.Spell || string.IsNullOrWhiteSpace(spellName)) return;
-            DisplayName = SourceDisplayName = spellName;
-            InspectVariantInCatalogue = true;
+            // Expanding a parent creates a separate concrete AbilityData.
+            // Only a child owned directly in a spellbook gets its own title.
+            BlueprintAbility blueprint = selection.Concrete.Blueprint;
+            bool direct = ability.SourceKind == SourceKind.Spellbook && selection.IsConcreteVariant &&
+                !string.IsNullOrEmpty(ability.VariantGuid) && ReferenceEquals(selection.Source, selection.Concrete) &&
+                selection.SourceBlueprint.Type != AbilityType.Spell && blueprint.Type == AbilityType.Spell;
+            string name = direct ? spellName() : null;
+            bool ownTitle = !string.IsNullOrWhiteSpace(name);
+            return new ProviderAbilityRead
+            {
+                Blueprint = blueprint,
+                Ability = ability,
+                DisplayName = ownTitle ? name : displayName,
+                SourceDisplayName = ownTitle ? name : sourceDisplayName,
+                VariantOrder = selection.VariantOrder,
+                InspectVariantInCatalogue = ownTitle
+            };
         }
 
         // Read only once discovery has admitted the ability (as before the

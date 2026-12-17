@@ -372,23 +372,12 @@ namespace KingmakerBuffPlanner.GameAdapters
             string sourceDisplayName)
         {
             AbilityData data = selection.Concrete;
-            var read = new ProviderAbilityRead
-            {
-                Blueprint = data.Blueprint,
-                Ability = ability,
-                DisplayName = selection.DisplayName,
-                SourceDisplayName = sourceDisplayName,
-                VariantOrder = selection.VariantOrder,
-                CasterLevelRead = () => CasterLevel(data),
-                DescriptionRead = () => Description(selection),
-                DurationTextRead = () => DurationText(selection),
-                MaterialRead = () => ToMaterialRequirement(selection)
-            };
-            // An actual parent selection expands into a different AbilityData.
-            // Only a spell found directly in the book owns its own title here.
-            if (selection.IsConcreteVariant && ReferenceEquals(selection.Source, data) &&
-                ability.SourceKind == SourceKind.Spellbook)
-                read.NameDirectSpell(selection.SourceBlueprint, data.Blueprint.Name);
+            var read = ProviderAbilityRead.ForSelection(selection, ability,
+                selection.DisplayName, sourceDisplayName, () => data.Blueprint.Name);
+            read.CasterLevelRead = () => CasterLevel(data);
+            read.DescriptionRead = () => Description(selection);
+            read.DurationTextRead = () => DurationText(selection);
+            read.MaterialRead = () => ToMaterialRequirement(selection);
             return read;
         }
 

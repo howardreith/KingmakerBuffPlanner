@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using Kingmaker.UnitLogic.Abilities;
 using Kingmaker.UnitLogic.Abilities.Blueprints;
 using KingmakerBuffPlanner.Domain.Authoring;
 using KingmakerBuffPlanner.Domain.Effects;
@@ -178,12 +179,11 @@ namespace KingmakerBuffPlanner.Tests
             child.Type = AbilityType.Spell;
             var key = new AbilityKey("a7da3ba438104506b788249f024361fd",
                 "7c5d556b9a5883048bf030e20daebe31", 0, SourceKind.Spellbook, string.Empty);
-            var read = new ProviderAbilityRead
-            {
-                Ability = key, Blueprint = child, SourceDisplayName = ring,
-                DisplayName = Discovery.AbilityDisplayNameFormatter.Format(ring, spell, true)
-            };
-            read.NameDirectSpell(parent, spell);
+            var data = NativeObject<AbilityData>();
+            SetNative(data, "Blueprint", child);
+            var direct = new KingmakerAbilitySelection(data, data, parent, 0, true);
+            string combined = Discovery.AbilityDisplayNameFormatter.Format(ring, spell, true);
+            var read = ProviderAbilityRead.ForSelection(direct, key, combined, ring, () => spell);
             var provider = new ProviderSnapshot(new ProviderKey("caster", "book", read.Ability, "level-5"),
                 read.DisplayName, 5, "pool", 1, null, sourceDisplayName: read.SourceDisplayName,
                 inspectVariantInCatalogue: read.InspectVariantInCatalogue);
@@ -206,21 +206,20 @@ namespace KingmakerBuffPlanner.Tests
                 StringComparison.Ordinal) && key.Equals(session.Document.Castings.Single().Ability),
                 "the casting lost its name or the saved parent and child identity");
 
-            read = new ProviderAbilityRead
-            {
-                Ability = new AbilityKey(key.BaseAbilityGuid, key.VariantGuid, 0, SourceKind.Item,
-                    ItemSourceSelector.ForEquippedType("ring")),
-                Blueprint = child, SourceDisplayName = ring, DisplayName = ring + " — " + spell
-            };
-            read.NameDirectSpell(parent, spell);
-            Expect(read.SourceDisplayName == ring && read.DisplayName == ring + " — " + spell &&
+            var item = new AbilityKey(key.BaseAbilityGuid, key.VariantGuid, 0, SourceKind.Item,
+                ItemSourceSelector.ForEquippedType("ring"));
+            read = ProviderAbilityRead.ForSelection(direct, item, combined, ring, () => spell);
+            Expect(read.SourceDisplayName == ring && read.DisplayName == combined &&
                 !read.InspectVariantInCatalogue && !party.Inputs.InspectVariantInCatalogue(read.Ability),
                 "an actual item choice lost its source");
+            var source = NativeObject<AbilityData>();
+            SetNative(source, "Blueprint", parent);
+            var expanded = new KingmakerAbilitySelection(source, data, parent, 0, true);
+            read = ProviderAbilityRead.ForSelection(expanded, key, combined, ring, () => spell);
+            Expect(read.SourceDisplayName == ring && read.DisplayName == combined && !read.InspectVariantInCatalogue,
+                "a choice expanded from a nonspell parent was mistaken for a directly owned spell");
             parent.Type = AbilityType.Spell;
-            read.Ability = key;
-            read.SourceDisplayName = "Resist Energy";
-            read.DisplayName = "Resist Energy — Fire";
-            read.NameDirectSpell(parent, "Fire");
+            read = ProviderAbilityRead.ForSelection(direct, key, "Resist Energy — Fire", "Resist Energy", () => "Fire");
             Expect(read.SourceDisplayName == "Resist Energy" && read.DisplayName == "Resist Energy — Fire" &&
                 !read.InspectVariantInCatalogue,
                 "an ordinary spell variant lost its parent");
