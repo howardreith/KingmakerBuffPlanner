@@ -372,7 +372,7 @@ namespace KingmakerBuffPlanner.GameAdapters
             string sourceDisplayName)
         {
             AbilityData data = selection.Concrete;
-            return new ProviderAbilityRead
+            var read = new ProviderAbilityRead
             {
                 Blueprint = data.Blueprint,
                 Ability = ability,
@@ -384,6 +384,12 @@ namespace KingmakerBuffPlanner.GameAdapters
                 DurationTextRead = () => DurationText(selection),
                 MaterialRead = () => ToMaterialRequirement(selection)
             };
+            // An actual parent selection expands into a different AbilityData.
+            // Only a spell found directly in the book owns its own title here.
+            if (selection.IsConcreteVariant && ReferenceEquals(selection.Source, data) &&
+                ability.SourceKind == SourceKind.Spellbook)
+                read.NameDirectSpell(selection.SourceBlueprint, data.Blueprint.Name);
+            return read;
         }
 
         private void AddSpellProvider(

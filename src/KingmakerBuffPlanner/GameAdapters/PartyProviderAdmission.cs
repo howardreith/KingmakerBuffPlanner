@@ -21,6 +21,21 @@ namespace KingmakerBuffPlanner.GameAdapters
         internal string DisplayName = string.Empty;
         internal string SourceDisplayName = string.Empty;
         internal int VariantOrder;
+
+        // Some item abilities adopt existing spells as variants, setting
+        // Parent even on the shared blueprint in a character's spellbook.
+        // Keep that parent in the ability key, never in the book spell's title.
+        internal bool InspectVariantInCatalogue { get; private set; }
+
+        internal void NameDirectSpell(BlueprintAbility parent, string spellName)
+        {
+            if (Ability.SourceKind != SourceKind.Spellbook || string.IsNullOrEmpty(Ability.VariantGuid) ||
+                parent == null || parent.Type == AbilityType.Spell || Blueprint == null ||
+                Blueprint.Type != AbilityType.Spell || string.IsNullOrWhiteSpace(spellName)) return;
+            DisplayName = SourceDisplayName = spellName;
+            InspectVariantInCatalogue = true;
+        }
+
         // Read only once discovery has admitted the ability (as before the
         // extraction: caster level, texts and material are not read for a
         // refused candidate).
@@ -110,7 +125,8 @@ namespace KingmakerBuffPlanner.GameAdapters
             var provider = new ProviderSnapshot(key, read.DisplayName, spellLevel, poolKey, cost, tokens,
                 read.MaterialRead(), level, estimate.BaseRounds, read.DescriptionRead(),
                 duration, read.SourceDisplayName, read.VariantOrder,
-                spellbookName ?? string.Empty, duration: estimate);
+                spellbookName ?? string.Empty, duration: estimate,
+                inspectVariantInCatalogue: read.InspectVariantInCatalogue);
             providers.Add(provider);
             return provider;
         }

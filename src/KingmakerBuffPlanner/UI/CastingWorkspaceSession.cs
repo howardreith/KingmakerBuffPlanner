@@ -75,6 +75,14 @@ namespace KingmakerBuffPlanner.UI
         }
 
         internal bool IsAbilityKey(string key) { return _catalogSourceByAbility.ContainsKey(key); }
+
+        internal bool InspectVariantInCatalogue(AbilityKey ability)
+        {
+            return ability != null && !string.IsNullOrEmpty(ability.VariantGuid) &&
+                ProviderOptions.Any(option => option.Provider != null &&
+                    option.Provider.InspectVariantInCatalogue && option.Provider.Key.Ability.Equals(ability));
+        }
+
         public IReadOnlyList<CastEnhancementSnapshot> Enhancements { get; private set; }
         public IReadOnlyList<ICastingTargetingModifier> TargetingModifiers
         { get; private set; }
