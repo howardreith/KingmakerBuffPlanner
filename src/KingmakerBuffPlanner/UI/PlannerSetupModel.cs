@@ -17,7 +17,7 @@ namespace KingmakerBuffPlanner.UI
         private readonly AbilityKey _ability;
 
         internal SetupSourceRow(string sourceId, IEnumerable<AbilityKey> abilities,
-            AbilityKey representativeAbility, string displayName, string sourceDisplayName,
+            AbilityKey representativeAbility, ProviderSnapshot displayProvider,
             int variantOrder, int spellLevel, IEnumerable<ProviderSnapshot> providers)
         {
             if (string.IsNullOrWhiteSpace(sourceId)) throw new ArgumentException("Source ID is required.", "sourceId");
@@ -30,9 +30,8 @@ namespace KingmakerBuffPlanner.UI
             _ability = representativeAbility ?? throw new ArgumentNullException("representativeAbility");
             if (!Abilities.Any(item => item.Equals(_ability)))
                 throw new ArgumentException("Representative ability must belong to the aggregate.", "representativeAbility");
-            DisplayName = displayName ?? string.Empty;
-            SourceDisplayName = string.IsNullOrWhiteSpace(sourceDisplayName)
-                ? DisplayName : sourceDisplayName;
+            DisplayName = displayProvider.DisplayName;
+            SourceDisplayName = displayProvider.SourceDisplayName;
             SearchText = AbilityDisplayNameFormatter.SearchText(
                 DisplayName, SourceDisplayName);
             VariantOrder = variantOrder;
@@ -42,8 +41,16 @@ namespace KingmakerBuffPlanner.UI
             SpellLevel = spellLevel;
             var ordered = providers.OrderBy(p => p.Key.Canonical, StringComparer.Ordinal).ToList();
             Providers = new ReadOnlyCollection<ProviderSnapshot>(ordered);
-            Description = ordered.Select(p => p.Description).FirstOrDefault(v => !string.IsNullOrWhiteSpace(v)) ?? string.Empty;
-            DurationText = ordered.Select(p => p.DurationText).FirstOrDefault(v => !string.IsNullOrWhiteSpace(v)) ?? string.Empty;
+            var presentation = ordered;
+            if (displayProvider.InspectVariantInCatalogue)
+            {
+                // The spell supplies the title, but the equipped item is still searchable.
+                foreach (ProviderSnapshot item in ordered.Where(p => p.Key.Ability.SourceKind == SourceKind.Item))
+                    SearchText = AbilityDisplayNameFormatter.SearchText(SearchText, item.SourceDisplayName);
+                presentation = ordered.OrderByDescending(p => p.InspectVariantInCatalogue).ToList();
+            }
+            Description = presentation.Select(p => p.Description).FirstOrDefault(v => !string.IsNullOrWhiteSpace(v)) ?? string.Empty;
+            DurationText = presentation.Select(p => p.DurationText).FirstOrDefault(v => !string.IsNullOrWhiteSpace(v)) ?? string.Empty;
             ExpectedDurationRounds = ordered.Count == 0 ? 0 : ordered.Max(p => p.ExpectedDurationRounds);
         }
 
@@ -1315,16 +1322,18 @@ namespace KingmakerBuffPlanner.UI
         private static SetupSourceRow CreateSourceRow(string sourceId,
             IEnumerable<ProviderSnapshot> providers)
         {
-            List<ProviderSnapshot> values = providers.OrderBy(provider => provider.DisplayName,
-                    StringComparer.OrdinalIgnoreCase)
-                .ThenBy(provider => provider.SpellLevel)
+            List<ProviderSnapshot> values = providers.OrderBy(provider => provider.SpellLevel)
                 .ThenBy(provider => provider.Key.Canonical, StringComparer.Ordinal).ToList();
-            ProviderSnapshot representative = values[0];
+            ProviderSnapshot directSpell = values.FirstOrDefault(provider => provider.InspectVariantInCatalogue);
+            // A spell shared with an item has two titles for the same variant.
+            // Use level and key for its default identity, independent of translation.
+            ProviderSnapshot representative = directSpell == null && values.Count > 1
+                ? values.OrderBy(provider => provider.DisplayName, StringComparer.OrdinalIgnoreCase).First()
+                : values[0];
             return new SetupSourceRow(sourceId, values.Select(provider => provider.Key.Ability),
-                representative.Key.Ability, representative.DisplayName,
-                representative.SourceDisplayName,
+                representative.Key.Ability, directSpell ?? representative,
                 values.Min(provider => provider.VariantOrder),
-                values.Min(provider => provider.SpellLevel), values);
+                values[0].SpellLevel, values);
         }
 
         private bool RebindLegacyAssignments()
@@ -1377,14 +1386,18 @@ namespace KingmakerBuffPlanner.UI
                     SourceAssignmentProfile existing;
                     if (!aggregateAssignments.TryGetValue(source.SourceId, out existing))
                     {
+                        // An existing member of this variant row remains valid even
+                        // when another provider supplies its title or default key.
+                        AbilityKey saved = assignment.Ability.ToKey();
+                        bool keepVariant = source.IsConcreteVariant && source.Abilities.Contains(saved);
                         if (assignment.SourceId != source.SourceId ||
-                            assignment.Ability.ToKey().Canonical != source.Ability.Canonical)
+                            (!keepVariant && !saved.Equals(source.Ability)))
                         {
                             changed = true;
                             routineChanged = true;
+                            assignment.SourceId = source.SourceId;
+                            assignment.Ability = AbilityKeyProfile.FromKey(source.Ability);
                         }
-                        assignment.SourceId = source.SourceId;
-                        assignment.Ability = AbilityKeyProfile.FromKey(source.Ability);
                         aggregateAssignments.Add(source.SourceId, assignment);
                         rebound.Add(assignment);
                         continue;

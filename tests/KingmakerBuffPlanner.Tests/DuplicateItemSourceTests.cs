@@ -2,11 +2,14 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using Kingmaker.UnitLogic.Abilities;
+using Kingmaker.UnitLogic.Abilities.Blueprints;
 using KingmakerBuffPlanner.Domain.Authoring;
 using KingmakerBuffPlanner.Domain.Effects;
 using KingmakerBuffPlanner.Domain.Identity;
 using KingmakerBuffPlanner.Domain.Planning;
 using KingmakerBuffPlanner.Domain.Providers;
+using KingmakerBuffPlanner.GameAdapters;
 using KingmakerBuffPlanner.Persistence;
 using KingmakerBuffPlanner.Planning;
 using KingmakerBuffPlanner.UI;
@@ -27,6 +30,7 @@ namespace KingmakerBuffPlanner.Tests
         {
             Run("playtest-area-wording-two-item-owners", () => TestAreaItemWording(root));
             Run("item-source-same-named-spells-identify-equipment", () => TestSameNamedItemSpellLabels(root));
+            Run("variant-direct-spell-with-item-parent", () => TestDirectSpellWithItemParent(root));
             Run("duplicate-items-across-casters-keep-every-exact-source",
                 () => TestDuplicateItemsAcrossCasters(root));
             Run("duplicate-items-on-one-caster-require-exact-selection",
@@ -161,6 +165,64 @@ namespace KingmakerBuffPlanner.Tests
             Expect(details.Count == 4 && details.Distinct().Count() == 4 && details.Contains("Blessed Signet") &&
                 details.Contains("spell · Linzi") && details.Count(detail => detail.Contains("Wand of Bless")) == 2,
                 "An ambiguous pair of wands hid another source's name: " + string.Join(" | ", details));
+        }
+
+        // A mod's item can reuse a spell blueprint and set its Parent even
+        // when the spell is prepared in a book and the item is not equipped.
+        private static void TestDirectSpellWithItemParent(string root)
+        {
+            const string spell = "Stoneskin, Communal";
+            const string ring = "Ring of Power";
+            var parent = NativeObject<BlueprintAbility>();
+            var child = NativeObject<BlueprintAbility>();
+            parent.Type = AbilityType.Extraordinary;
+            child.Type = AbilityType.Spell;
+            var key = new AbilityKey("a7da3ba438104506b788249f024361fd",
+                "7c5d556b9a5883048bf030e20daebe31", 0, SourceKind.Spellbook, string.Empty);
+            var data = NativeObject<AbilityData>();
+            SetNative(data, "Blueprint", child);
+            var direct = new KingmakerAbilitySelection(data, data, parent, 0, true);
+            string combined = Discovery.AbilityDisplayNameFormatter.Format(ring, spell, true);
+            var read = ProviderAbilityRead.ForSelection(direct, key, combined, ring, () => spell);
+            var provider = new ProviderSnapshot(new ProviderKey("caster", "book", read.Ability, "level-5"),
+                read.DisplayName, 5, "pool", 1, null, sourceDisplayName: read.SourceDisplayName,
+                inspectVariantInCatalogue: read.InspectVariantInCatalogue);
+            var party = DuplicateItemInputs(new[] { provider }, new[]
+            {
+                new ResourcePoolSnapshot("pool", ResourcePoolKind.SpontaneousLevel, 2, 2, null)
+            });
+            string directory;
+            var session = DuplicateItemSession(root, "direct-spell-parent", out directory);
+            var row = session.BuildGraph(party.Inputs).Catalogue.Single();
+            Expect(row.Label == spell && party.Catalogue.Sources.Single().DisplayName == spell &&
+                WorkspaceSourceLabels.Matches(row.Source, "communal stone") &&
+                !WorkspaceSourceLabels.Matches(row.Source, ring) &&
+                party.Inputs.InspectVariantInCatalogue(row.Source.IconAbility),
+                "the item hid the spell in the catalogue or its description");
+            session.SelectGraphBuff(row.SourceId, party.Inputs);
+            session.SelectGraphCaster("caster", party.Inputs);
+            var added = session.AddGraphCasting("item-target-1", party.Inputs);
+            Expect(added.Applied && session.CastingLabel(added.CastingId).StartsWith(spell + " (",
+                StringComparison.Ordinal) && key.Equals(session.Document.Castings.Single().Ability),
+                "the casting lost its name or the saved parent and child identity");
+
+            var item = new AbilityKey(key.BaseAbilityGuid, key.VariantGuid, 0, SourceKind.Item,
+                ItemSourceSelector.ForEquippedType("ring"));
+            read = ProviderAbilityRead.ForSelection(direct, item, combined, ring, () => spell);
+            Expect(read.SourceDisplayName == ring && read.DisplayName == combined &&
+                !read.InspectVariantInCatalogue && !party.Inputs.InspectVariantInCatalogue(read.Ability),
+                "an actual item choice lost its source");
+            var source = NativeObject<AbilityData>();
+            SetNative(source, "Blueprint", parent);
+            var expanded = new KingmakerAbilitySelection(source, data, parent, 0, true);
+            read = ProviderAbilityRead.ForSelection(expanded, key, combined, ring, () => spell);
+            Expect(read.SourceDisplayName == ring && read.DisplayName == combined && !read.InspectVariantInCatalogue,
+                "a choice expanded from a nonspell parent was mistaken for a directly owned spell");
+            parent.Type = AbilityType.Spell;
+            read = ProviderAbilityRead.ForSelection(direct, key, "Resist Energy — Fire", "Resist Energy", () => "Fire");
+            Expect(read.SourceDisplayName == "Resist Energy" && read.DisplayName == "Resist Energy — Fire" &&
+                !read.InspectVariantInCatalogue,
+                "an ordinary spell variant lost its parent");
         }
 
         private static DuplicateItemParty DuplicateItemInputs(IEnumerable<ProviderSnapshot> providers,

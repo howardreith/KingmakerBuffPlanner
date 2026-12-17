@@ -75,6 +75,14 @@ namespace KingmakerBuffPlanner.UI
         }
 
         internal bool IsAbilityKey(string key) { return _catalogSourceByAbility.ContainsKey(key); }
+
+        internal bool InspectVariantInCatalogue(AbilityKey ability)
+        {
+            return ability != null && !string.IsNullOrEmpty(ability.VariantGuid) &&
+                ProviderOptions.Any(option => option.Provider != null &&
+                    option.Provider.InspectVariantInCatalogue && option.Provider.Key.Ability.Equals(ability));
+        }
+
         public IReadOnlyList<CastEnhancementSnapshot> Enhancements { get; private set; }
         public IReadOnlyList<ICastingTargetingModifier> TargetingModifiers
         { get; private set; }
@@ -1364,9 +1372,11 @@ namespace KingmakerBuffPlanner.UI
                             OptionServesSource(inputs, value, sourceId))
                             .ToList()
                         : new List<ProviderPlanningOption>();
-                    // An item provider's source name identifies the equipment in the
-                    // inspector. Its ability name identifies the buff in the catalogue.
-                    string display = serving.Select(value => value.Provider)
+                    // An item and a directly owned spell may share a variant row.
+                    // Prefer the spell for presentation only. Keep every item as a
+                    // searchable, selectable provider with its own equipment name.
+                    var directSpell = serving.FirstOrDefault(value => value.Provider.InspectVariantInCatalogue);
+                    string display = directSpell?.Provider.DisplayName ?? serving.Select(value => value.Provider)
                         .Select(provider => provider.Key.Ability.SourceKind == SourceKind.Item &&
                             !string.IsNullOrWhiteSpace(provider.DisplayName)
                             ? provider.DisplayName : provider.SourceDisplayName)
@@ -1378,15 +1388,13 @@ namespace KingmakerBuffPlanner.UI
                     if (labelExpression == null) serving.Clear();
                     kinds[sourceId] = serving
                         .Select(value => value.Provider.Key.Ability.SourceKind).ToList();
-                    ProviderPlanningOption iconOption = serving
-                        .OrderBy(value => value.Provider.VariantOrder)
-                        .FirstOrDefault();
+                    var presentation = serving
+                        .OrderByDescending(value => value.Provider.InspectVariantInCatalogue)
+                        .ThenBy(value => value.Provider.VariantOrder).ToList();
+                    ProviderPlanningOption iconOption = presentation.FirstOrDefault();
                     if (iconOption != null)
                         icons[sourceId] = iconOption.Provider.Key.Ability;
-                    // Base spell text for the right-click inspect: the
-                    // lowest-variant provider's native description.
-                    ProviderPlanningOption textOption = serving
-                        .OrderBy(value => value.Provider.VariantOrder)
+                    ProviderPlanningOption textOption = presentation
                         .FirstOrDefault(value =>
                             !string.IsNullOrWhiteSpace(value.Provider.Description));
                     baseTexts[sourceId] = textOption == null

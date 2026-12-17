@@ -78,6 +78,7 @@
     <Compile Include="..\..\src\KingmakerBuffPlanner\GameAdapters\KingmakerActionGraphAdapter.cs"><Link>GameAdapters\KingmakerActionGraphAdapter.cs</Link></Compile>
     <Compile Include="..\..\src\KingmakerBuffPlanner\GameAdapters\KingmakerBuffSourceDiscovery.cs"><Link>GameAdapters\KingmakerBuffSourceDiscovery.cs</Link></Compile>
     <Compile Include="..\..\src\KingmakerBuffPlanner\GameAdapters\KingmakerAreaCoverageResolver.cs"><Link>GameAdapters\KingmakerAreaCoverageResolver.cs</Link></Compile>
+    <Compile Include="..\..\src\KingmakerBuffPlanner\GameAdapters\KingmakerAbilityVariants.cs"><Link>GameAdapters\KingmakerAbilityVariants.cs</Link></Compile>
     <Compile Include="..\..\src\KingmakerBuffPlanner\GameAdapters\PartyProviderAdmission.cs"><Link>GameAdapters\PartyProviderAdmission.cs</Link></Compile>
     <Compile Include="..\..\src\KingmakerBuffPlanner\GameAdapters\ProviderTargetingPlanner.cs"><Link>GameAdapters\ProviderTargetingPlanner.cs</Link></Compile>
     <Compile Include="..\..\src\KingmakerBuffPlanner\GameAdapters\KingmakerOwnerPetCast.cs"><Link>GameAdapters\KingmakerOwnerPetCast.cs</Link></Compile>

@@ -1857,14 +1857,9 @@ namespace KingmakerBuffPlanner.Tests
                 "GameAdapters", "KingmakerPartySnapshotBuilder.cs")).Replace("\r\n", "\n");
             string forecast = File.ReadAllText(Path.Combine(directory.FullName, "src", "KingmakerBuffPlanner",
                 "UI", "SequentialForecastPlanner.cs")).Replace("\r\n", "\n");
-            // Missing-beneficial-buffs review R1-F8: the provider is created
-            // by the game-free PartyProviderAdmission from the name the
-            // builder reads (same contract, moved).
-            string admission = File.ReadAllText(Path.Combine(directory.FullName, "src", "KingmakerBuffPlanner",
-                "GameAdapters", "PartyProviderAdmission.cs")).Replace("\r\n", "\n");
+            // The detached provider-choices-direct-spell-admission case checks
+            // the actual snapshot produced from the book name passed here.
             if (!builder.Contains("!spellbook.Blueprint.Spontaneous, SpellbookName(spellbook),") ||
-                !admission.Contains("duration, read.SourceDisplayName, read.VariantOrder,\n" +
-                    "                spellbookName ?? string.Empty, duration: estimate);") ||
                 !builder.Contains("string name = spellbook.Blueprint.DisplayName;") ||
                 !builder.Contains("name = spellbook.Blueprint.CharacterClass.Name;") ||
                 !forecast.Contains("provider.VariantOrder, provider.SourceBookName, provider.EquippedSlotSelector, provider.Duration));"))

@@ -182,7 +182,8 @@ namespace KingmakerBuffPlanner.Domain.Providers
             string sourceDisplayName = "",
             int variantOrder = 0,
             string sourceBookName = "",
-            string equippedSlotSelector = "", DurationEstimate? duration = null)
+            string equippedSlotSelector = "", DurationEstimate? duration = null,
+            bool inspectVariantInCatalogue = false)
         {
             Key = key ?? throw new ArgumentNullException("key");
             if (spellLevel < 0) throw new ArgumentOutOfRangeException("spellLevel");
@@ -210,12 +211,16 @@ namespace KingmakerBuffPlanner.Domain.Providers
             DurationText = durationText ?? string.Empty;
             SourceBookName = sourceBookName ?? string.Empty;
             EquippedSlotSelector = equippedSlotSelector ?? string.Empty;
+            InspectVariantInCatalogue = inspectVariantInCatalogue;
         }
 
         public ProviderKey Key { get; private set; }
         // This item's slot-qualified selector, published even when the key
         // uses the plain rule; empty for non-items and unlocated slots.
         public string EquippedSlotSelector { get; private set; }
+        // A directly owned spell can carry an unrelated item's parent ID.
+        // Its description belongs to the spell even before choosing a caster.
+        internal bool InspectVariantInCatalogue { get; private set; }
         // The spellbook's name as the game shows it (for example "Wizard"),
         // empty for items and abilities; it names the exact source in the
         // planner's provider choices (re-review).

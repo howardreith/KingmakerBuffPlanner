@@ -372,18 +372,13 @@ namespace KingmakerBuffPlanner.GameAdapters
             string sourceDisplayName)
         {
             AbilityData data = selection.Concrete;
-            return new ProviderAbilityRead
-            {
-                Blueprint = data.Blueprint,
-                Ability = ability,
-                DisplayName = selection.DisplayName,
-                SourceDisplayName = sourceDisplayName,
-                VariantOrder = selection.VariantOrder,
-                CasterLevelRead = () => CasterLevel(data),
-                DescriptionRead = () => Description(selection),
-                DurationTextRead = () => DurationText(selection),
-                MaterialRead = () => ToMaterialRequirement(selection)
-            };
+            var read = ProviderAbilityRead.ForSelection(selection, ability,
+                selection.DisplayName, sourceDisplayName, () => data.Blueprint.Name);
+            read.CasterLevelRead = () => CasterLevel(data);
+            read.DescriptionRead = () => Description(selection);
+            read.DurationTextRead = () => DurationText(selection);
+            read.MaterialRead = () => ToMaterialRequirement(selection);
+            return read;
         }
 
         private void AddSpellProvider(

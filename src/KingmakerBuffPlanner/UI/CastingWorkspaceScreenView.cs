@@ -1454,8 +1454,9 @@ namespace KingmakerBuffPlanner.UI
 
         // Wires right-click on one control to show the ability's native
         // description: the caster's own spell or ability when the control
-        // stands for a casting or a chosen caster/source, else the base
-        // spell. The plan is never changed.
+        // stands for a casting or a chosen caster/source. The catalogue
+        // shows the base spell unless an item adopted the spell as a variant.
+        // The plan is never changed.
         private void AddSpellInspect(Component control, System.Func<CastingGraphView> view,
             AbilityKey ability, bool exactVariant, string casterUnitId, string name)
         {
@@ -1465,14 +1466,15 @@ namespace KingmakerBuffPlanner.UI
             RightClickProxy captured = proxy;
             captured.OnRightClick = () =>
             {
+                bool inspectVariant = exactVariant || _inputs().InspectVariantInCatalogue(ability);
                 if (_controllerAuthoring && _controllerNavigation != null)
                 {
-                    _controllerNavigation.ShowText(name, NativeDescriptionPresenter.ControllerDescription(ability, exactVariant, casterUnitId));
+                    _controllerNavigation.ShowText(name, NativeDescriptionPresenter.ControllerDescription(ability, inspectVariant, casterUnitId));
                     return;
                 }
                 CloseResources();
                 _lastView = view();
-                if (_description == null || !_description.Open(ability, exactVariant, casterUnitId))
+                if (_description == null || !_description.Open(ability, inspectVariant, casterUnitId))
                     ShowNotice(string.IsNullOrEmpty(name) ? PlannerText.Get("workspace.noDescription.generic") : PlannerText.Get("workspace.noDescription.named", name));
             };
         }

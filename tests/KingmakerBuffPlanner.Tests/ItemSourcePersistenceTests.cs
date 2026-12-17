@@ -41,6 +41,7 @@ namespace KingmakerBuffPlanner.Tests
             Run("item-source-legacy-fact-reassignment", () => TestItemSourceReassignment(root, SourceKind.Fact));
             Run("item-source-corrupt-selection-is-refused", TestItemSourceCorruptSelections);
             Run("item-source-unresolved-wording-is-truthful", () => TestItemSourceWording(root));
+            Run("variant-direct-spell-and-item-share-catalogue", () => TestMixedDirectSpellAndItem(root));
             Run("item-source-diagnostics-report-changes-once", () => TestItemSourceDiagnostics(root));
             Run("item-source-execution-binds-the-live-item", TestItemSourceExecutionBinding);
             Run("item-source-slot-rule-binds-its-slot", TestItemSourceSlotBinding);
@@ -630,6 +631,74 @@ namespace KingmakerBuffPlanner.Tests
                 !resolvedView.Inspector.ItemSourceNote.Contains("select again") &&
                 resolvedView.Catalogue.All(entry => !entry.Label.Contains("select again")),
                 "A resolved source kept the old reselection warning or hid its rule.");
+        }
+
+        // A ring grants the same child as a directly prepared spell. Either
+        // provider can sort first, and the translated spell can sort on
+        // either side of the ring. Neither order should edit an existing plan.
+        private static void TestMixedDirectSpellAndItem(string root)
+        {
+            const string ring = "Ring of Power";
+            var itemKey = new AbilityKey("a7da3ba438104506b788249f024361fd",
+                "7c5d556b9a5883048bf030e20daebe31", 0, SourceKind.Item,
+                ItemSourceSelector.ForEquippedType("bbfe969c65a24855b3977b8ecf4e0c9b"));
+            var bookKey = new AbilityKey(itemKey.BaseAbilityGuid, itemKey.VariantGuid, 0, SourceKind.Spellbook, "");
+            var slots = new ResourcePoolSnapshot("slots", ResourcePoolKind.SpontaneousLevel, 3, 3, null);
+            var free = new ResourcePoolSnapshot("ring", ResourcePoolKind.Unlimited, 0, 0, null);
+            foreach (string spell in new[] { "Stoneskin, Communal", "Peau de pierre, commune" })
+            foreach (bool itemFirst in new[] { true, false })
+            {
+                var item = new ProviderSnapshot(new ProviderKey(itemFirst ? "a" : "b", "", itemKey, "ring"),
+                    ring + " — " + spell, 0, free.PoolKey, 0, null, description: "Ring text",
+                    durationText: "Ring duration", sourceDisplayName: ring);
+                var book = new ProviderSnapshot(new ProviderKey(itemFirst ? "b" : "a", "book", bookKey, "level-5"),
+                    spell, 5, slots.PoolKey, 1, null, description: "Spell text",
+                    durationText: "Spell duration", sourceDisplayName: spell, inspectVariantInCatalogue: true);
+                var party = DuplicateItemInputs(new[] { item, book }.OrderBy(p => p.Key.Canonical,
+                    StringComparer.Ordinal), new[] { free, slots });
+                string directory;
+                var session = DuplicateItemSession(root, "mixed-" + spell[0] + "-" + itemFirst, out directory);
+                var row = session.BuildGraph(party.Inputs).Catalogue.Single();
+                Expect(row.Label == spell && WorkspaceSourceLabels.Matches(row.Source, ring) &&
+                    row.Source.Description == "Spell text" && row.Source.DurationText == "Spell duration" &&
+                    WorkspaceSourceLabels.MatchesCategory(row.Source, PlannerSourceCategory.Spells) &&
+                    WorkspaceSourceLabels.MatchesCategory(row.Source, PlannerSourceCategory.Other) &&
+                    party.Inputs.InspectVariantInCatalogue(row.Source.IconAbility),
+                    "The shared row lost the spell, its description or the equipment search: " + row.Label);
+                AddDuplicateItemCasting(session, party, item, "item-target-1");
+                Expect(itemKey.Equals(session.Document.Castings.Single().Ability) &&
+                    !party.Inputs.InspectVariantInCatalogue(itemKey),
+                    "The catalogue spell replaced an explicit ring choice.");
+
+                // Both keys have appeared as Classic representatives. Reload a
+                // profile containing one of each under the same shared source.
+                var profile = BuffPlannerProfile.CreateDefault(DuplicateItemCampaign);
+                profile.Routines[0].Assignments.Add(Assignment(row.SourceId, itemKey, new[] { "item-target-1" }));
+                profile.Routines[1].Assignments.Add(Assignment(row.SourceId, bookKey, new[] { "item-target-2" }));
+                var repository = new ProfileRepository(directory);
+                repository.Save(profile);
+                var loaded = repository.Load(DuplicateItemCampaign);
+                int saves = 0;
+                Action<BuffPlannerProfile> save = value => { saves++; repository.Save(value); };
+                var classic = new PlannerSetupModel(loaded.Profile, party.Snapshot, new ActiveEffectSnapshot(null),
+                    party.Effects, party.Options, save);
+                CatalogFilterDiagnostics diagnostics;
+                var filter = new CatalogFilterState { Search = ring };
+                var found = filter.Apply(classic, "long", out diagnostics).Single();
+                Expect(found.DisplayName == spell && found.Description == "Spell text" &&
+                    found.DurationText == "Spell duration", "Classic lost the spell text or ring search.");
+                Expect(saves == 0 && loaded.PrimarySha256 == repository.Load(DuplicateItemCampaign).PrimarySha256 &&
+                    itemKey.Equals(classic.Profile.Routines[0].Assignments.Single().Ability.ToKey()) &&
+                    bookKey.Equals(classic.Profile.Routines[1].Assignments.Single().Ability.ToKey()),
+                    "Displaying " + spell + " changed a valid Classic assignment.");
+
+                var remaining = DuplicateItemInputs(new[] { book }, new[] { slots });
+                new PlannerSetupModel(classic.Profile, remaining.Snapshot, new ActiveEffectSnapshot(null),
+                    remaining.Effects, remaining.Options, save);
+                Expect(saves == 1 && bookKey.Equals(repository.Load(DuplicateItemCampaign).Profile
+                    .Routines[0].Assignments.Single().Ability.ToKey()),
+                    "Removing the ring failed to rebind the missing Classic representative.");
+            }
         }
 
         private static void TestItemSourceDiagnostics(string root)
