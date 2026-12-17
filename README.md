@@ -1,5 +1,11 @@
 # Mr. Bard's Kingmaker Buff Planner
 
+## [0.6.25 release](https://github.com/howardreith/KingmakerBuffPlanner/releases/tag/v0.6.25)
+
+With Fumi's Codex installed, both planners now list Stoneskin, Communal
+under its own name. You can still find and select an equipped item that
+grants the same spell. [Release notes](docs/RELEASE-NOTES-0.6.25.md)
+
 ## [0.6.24 release](https://github.com/howardreith/KingmakerBuffPlanner/releases/tag/v0.6.24)
 
 Item-granted buffs carry their spell's name, and Cast available no longer

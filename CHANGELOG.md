@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.25 - 2026-12-17 - Spellbook names with Fumi's Codex
+
+- Fixed a case where the planner listed Stoneskin, Communal as "Ring of Power" even with no ring equipped. The catalogue uses the spell's own name and description before you choose a caster.
+- When an item and a spellbook grant the same spell, both planners show the spell name. The item stays searchable and selectable.
+- Classic keeps valid saved variant choices when the display name changes.
+- Owner-authorized pre-runtime release. [Release notes](docs/RELEASE-NOTES-0.6.25.md)
+
 ## 0.6.24 - 2026-12-06 - Item spell names and Cast available
 
 - Buffs granted by equipment are named after the spell they cast, so Communal Stoneskin from a ring no longer appears as "Ring of Power". When item spells share a name, the granting equipment is shown so each choice can be told apart.
