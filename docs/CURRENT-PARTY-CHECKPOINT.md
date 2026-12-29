@@ -98,14 +98,14 @@ offline.
 
 | Finding on `80ce05c` | Now |
 | --- | --- |
-| The first click after the party changed or became unreadable still acted on the old picture, unless Clear or Run had noticed before | Every command that acts on the party reads the member list first. Another party, or none, only renews the picture. A command costs one light read; idle frames still cost nothing |
+| The first click after the party changed or became unreadable still acted on the old picture, unless Clear or Run had noticed before | Every command that acts on the party reads the member list first. Another party, or none, only renews the picture. Resources and the saved plan do the same and then open with the new picture. A command costs one light read; idle frames still cost nothing |
 | A failing member reader closed the controller menu, and gave the HUD the Classic tooltip | Only the count is missing |
-| An unfinished cleanup of `live-workspace-party` was given up after one try, and the host was dropped | Five tries, half a second apart, or at once when the host is going away. After that the record and the run's result name what is left |
-| A member already returned, then moved by somebody else, was returned again; the session was checked once for all of them | Each member is owed once. The session is checked before every call |
+| An unfinished cleanup of `live-workspace-party` was given up after one try, and the host was dropped | Five tries, half a second apart. When the host is going away those that are left are made at once, and at least one. After that the record and the run's result name what is left, also when the mod is unloaded |
+| A member already returned, then moved by somebody else, was returned again; the session was checked once for all of them | Each member is owed once. The session is checked before every call, and another session's party never settles what is owed |
 | A second error could replace the first; an unwritten record left no trace of who is missing | The first is thrown, the others are recorded. The result itself names what is unfinished |
 | After three black recaptures the scenario went on; a picture of another page with the same people passed | It ends before the next step. The page's castings and hidden count must match too |
-| Both judges: several members in one text; "saved plan unchanged" and "distinct" pictures said more than was compared | The launcher compares members one by one. The words say what is compared: castings and their order, and each picture against the one before |
-| The removal run could not notice a wrong announcement in the footer | Read from the footer itself |
+| Both judges: several members in one text; "saved plan unchanged" and "distinct" pictures said more than was compared | The launcher compares members one by one and by their characters. The words say what is compared: castings and their order, and each picture against the one before |
+| The removal run could not notice a wrong announcement in the footer | Read from the header notice as it is displayed |
 
 ### Evidence for the third review (offline, on DATA)
 
