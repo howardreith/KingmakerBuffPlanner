@@ -218,15 +218,18 @@ function Read-KbpRegistrySnapshotFile {
     }
     $snapshot = New-KbpNameMap
     foreach ($property in @($file.values.PSObject.Properties)) {
-        $kind = [string]$property.Value.kind
+        # All of them before the first is put back; exactly as written.
+        $kind = @('Binary', 'None', 'DWord', 'QWord', 'MultiString', 'String', 'ExpandString' | Where-Object {
+            $property.Value.kind -is [string] -and (Test-KbpSameText $_ $property.Value.kind) })
+        if ($kind.Count -ne 1) { throw "Registry value kind $($property.Value.kind) cannot be restored: $($property.Name)" }
+        $kind = $kind[0]
         $data = $property.Value.data
         $value = switch ($kind) {
             { $_ -cin 'Binary', 'None' } { ,[Convert]::FromBase64String([string]$data) }
             'DWord' { [int][string]$data }
             'QWord' { [long][string]$data }
             'MultiString' { ,[string[]]@($data) }
-            { $_ -cin 'String', 'ExpandString' } { [string]$data }
-            default { throw "Registry value kind $kind cannot be restored: $($property.Name)" }
+            default { [string]$data }
         }
         $snapshot[$property.Name] = [pscustomobject]@{ kind = $kind; value = $value
             canonical = Get-KbpRegistryCanonical $kind $value }
@@ -965,6 +968,7 @@ function Get-KbpClosureIdentityProblems([string]$StateRoot, [string]$RunId, [str
     foreach ($pair in @(@('display-registry.json', 'registry'), @('protected-saves-before.json', 'saveBaseline'))) {
         if (-not (Test-KbpSameText (Get-KbpSha256 (Join-Path $directory $pair[0])) (Get-KbpJsonValue $state ('modsRecovery.proof.' + $pair[1])))) { return "$($pair[0]) is not the file the recovery was proved with" }
     }
+    if ((Get-KbpJsonValue $state 'modsRecovery.proof.saveComparison') -cnotmatch '\A[0-9a-f]{64}\z') { return 'the transaction does not name its save comparison' }
     # What was lost stays lost; should it reappear, it must be the original.
     foreach ($pair in @(@('run-completion.json', $pin.completionSha256), @('mods-recovery.json', $pin.recoveryReceiptSha256),
             @('protected-saves.json', (Get-KbpJsonValue $state 'modsRecovery.proof.saveComparison')))) {
@@ -1385,6 +1389,7 @@ function Restore-KbpRuntimeTransaction {
     if ($null -ne $state.PSObject.Properties['modsRecovery']) {
         throw "Display recovery for $RunId must be finalized through Restore-Local.ps1."
     }
+    if ($state.status -isnot [string]) { throw 'Runtime transaction state has no status.' }
     if ($state.status -ceq 'Restored') { return $state }
     Assert-KbpOwnedLock $state.lockPath $RunId $state.token
     # Serialized with the owner's other lab (review C3): this run's Mods

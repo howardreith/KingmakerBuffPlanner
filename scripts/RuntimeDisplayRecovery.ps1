@@ -54,6 +54,7 @@ function Invoke-KbpDisplayRecovery([string]$RunId, [string]$StateRoot, [string]$
         throw 'Display recovery transaction identity or paths disagree.'
     }
     $resuming = $null -ne $s.PSObject.Properties['modsRecovery']
+    if ($s.status -isnot [string]) { throw 'Transaction phase is ineligible for display recovery.' }
     if ($s.status -ceq 'Restored' -and $resuming -and -not (Test-Path -LiteralPath $s.lockPath)) { return $s }
     Assert-KbpDisplayRecoveryOwner $s
     if ((-not $resuming -and ($s.status -cne 'Active' -or -not $ModsOnly -or $s.restorationVerified)) -or

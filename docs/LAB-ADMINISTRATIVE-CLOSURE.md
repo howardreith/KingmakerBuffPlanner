@@ -216,8 +216,9 @@ identical before and after.
 
 - What the display was after the run, and who removed the lock, receipts and
   backups, and why. The person who can explain it should do so before closing.
-- The lost receipts cannot be re-read. Their hashes match the November record,
-  but only through copies kept in the transaction and in this repository.
+- The lost receipts cannot be re-read. The hashes of two match the November
+  record, but only through copies kept in the transaction and in this
+  repository. The hash of `protected-saves.json` is kept in the transaction only.
 - The content digest detects damage and careless edits. It is no signature:
   someone who can write to the lab could forge a record, as they could a lock.
 

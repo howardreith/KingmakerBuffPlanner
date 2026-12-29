@@ -48,6 +48,13 @@ try {
         -StateRoot $stateRoot -StagingRoot $stagingRoot -BackupRoot $backupRoot `
         -RunId 'success' -FixtureMode -KnownKingmakerProcessIds @()
     if (-not (Test-Path -LiteralPath (Join-Path $game 'Mods\KingmakerBuffPlanner\Info.json'))) { throw 'Product was not staged.' }
+    # A status that is no text is not Restored.
+    $entered = [IO.File]::ReadAllText($statePath)
+    $damaged = Read-KbpJson $statePath; $damaged.status = $true; Write-KbpJsonAtomic $statePath $damaged
+    $refusal = ''
+    try { Restore-KbpRuntimeTransaction -RunId 'success' -StateRoot $stateRoot -FixtureMode -KnownKingmakerProcessIds @() | Out-Null } catch { $refusal = $_.Exception.Message }
+    if ($refusal -notlike '*has no status*') { throw "A transaction without a status counted as restored: $refusal" }
+    [IO.File]::WriteAllText($statePath, $entered)
     $restored = Restore-KbpRuntimeTransaction -RunId 'success' -StateRoot $stateRoot -FixtureMode -KnownKingmakerProcessIds @()
     if (-not $restored.restorationVerified -or
         -not (Test-KbpManifestEqual $before @(Get-KbpDirectoryManifest (Join-Path $game 'Mods')))) {
@@ -1448,6 +1455,11 @@ try {
             try { Restore-KbpRegistrySnapshotFile -Path $snapshotPath -KnownKingmakerProcessIds @() | Out-Null } catch { $refusal = $_.Exception.Message }
             if ($refusal -notlike 'Registry snapshot file is invalid*' -or [int]$reg.GetValue('W') -ne 1600) { throw "A snapshot marked $word was used: $refusal" }
         }
+        # Nor does a kind that only looks right leave the values before it restored.
+        [IO.File]::WriteAllText($snapshotPath, ($intact -creplace '("kind":\s*)"MultiString"', ('$1"Multi' + [char]0xAD + 'String"')))
+        $refusal = ''
+        try { Restore-KbpRegistrySnapshotFile -Path $snapshotPath -KnownKingmakerProcessIds @() | Out-Null } catch { $refusal = $_.Exception.Message }
+        if ($refusal -notlike '*cannot be restored: M' -or [int]$reg.GetValue('W') -ne 1600 -or $null -ne $reg.GetValue('S')) { throw "A snapshot with an unknown kind was used: $refusal" }
         [IO.File]::WriteAllText($snapshotPath, $intact)
         $restoredValues = @(Restore-KbpRegistrySnapshotFile -Path $snapshotPath -KnownKingmakerProcessIds @())
         $again = @(Restore-KbpRegistrySnapshotFile -Path $snapshotPath -KnownKingmakerProcessIds @())
