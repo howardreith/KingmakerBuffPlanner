@@ -233,16 +233,17 @@ for example when one of them is alone in the capital.
 - A group spell centred on its own caster stays. Its reach is worked out for
   the characters who are here.
 - **40 hidden (outside party)**, at the right of the routine tabs, opens the
-  complete saved plan, starting at the selected routine. The list says who each
+  complete plan, starting at the selected routine. The list says who each
   hidden casting is waiting for as far as the planner knows. It is for reading
-  only.
+  only, and it says so if your latest edit is not saved yet.
 - A line's **#13** is its place in the saved plan, so numbers can skip. While
   something is hidden, the casting details also give its place among the lines
   you can see. **Earlier** and **Later** move past the next visible line.
 - If a whole routine is hidden, the planner says **No castings for the current
   party**, and running it casts nothing. You can still add castings.
 - **Clear plan** clears every routine and says how many hidden castings that
-  includes. One **Undo** restores them all.
+  includes. One **Undo** restores them all. If the party changes before you
+  confirm, or cannot be read, nothing is cleared and you are asked again.
 - **Needs a caster** now means only that no caster was ever chosen. Someone
   who is here but cannot cast (no slots left, spell not known, target
   unconscious) is still shown with the real reason.
@@ -275,7 +276,9 @@ A spontaneous caster who no longer knows a spell (retraining) keeps its
 castings (after 0.6.25; earlier versions removed them). They stay visible and
 say that the caster no longer knows the spell. Choose another caster or
 source, or remove them. If the caster learns the spell again, they work as
-before.
+before. If the caster still knows the spell but no longer has the metamagic
+version you chose, the planner says that instead and never swaps in the plain
+spell.
 
 Nothing is ever removed for:
 - a spent slot or a caster with no uses left (the spell is still in the book);

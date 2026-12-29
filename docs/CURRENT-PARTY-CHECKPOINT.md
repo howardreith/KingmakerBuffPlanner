@@ -1,9 +1,9 @@
 # Castings for the current party
 
-Local development checkpoint, 2026-12-28. Branch
+Local development checkpoint, 2026-12-28, first review corrected 2026-12-29. Branch
 `codex/kingmaker-buff-planner-current-party` from `origin/main` `788ced0`
-(0.6.25, version unchanged). Product `57ca702` (current party) and `a1dd17b`
-(forgotten known spells). Merge, version, tag and release are separate tasks.
+(0.6.25, version unchanged). Product `57ca702` (current party), `a1dd17b`
+(forgotten known spells) and `07d84ae` (review corrections). Merge, version, tag and release are separate tasks.
 
 ## Player report
 
@@ -46,41 +46,90 @@ removes its in-scope castings with the archive, notice and Undo.
 The guarded removal scenario and the launcher's own re-check now require
 every casting to be kept.
 
+## First review of PR #36 (`07d84ae`)
+
+| Finding on `8a1e8ee` | Now |
+| --- | --- |
+| Every idle HUD frame read the party and filtered the plan three times | Per frame, only button state and a reference comparison. Text is written on pointer entry and when the plan, campaign, language, run state or a result changes, with one count-only pass (`HudTooltips.cs`, `CurrentPartyCounts`) |
+| Clear plan compared the question with the same cached snapshot | The press reads live member and pet IDs. A difference or a failed read edits nothing, refreshes the screen and needs a new question |
+| The complete-plan list said "saved" and hid a failed save | Neutral wording. The list shows the save problem and its recovery, and a successful retry clears it |
+| The open controller menu kept its first counts | Recounted after every run attempt and whenever the plan changed, never while drawing a row |
+| The selected buff could be one the list no longer offers | Checked before each draw, repair entries included; else the first listed buff, or none |
+| Column headings scrolled away; the frame check counted resource pools | Headings pinned above the list; the list has its own check of rows, headings and layer. Resources checks unchanged |
+| A missing metamagic version read as a forgotten spell | Own wording. The casting stays and needs an explicit repair |
+| Removal evidence accepted any text containing the reason | Both readers require `Blocked:spell-no-longer-known:<caster>` at the press's own gate and in later compiles of Long and Important |
+
+Idle HUD work over 300 frames after warm-up (45 castings; counted, not timed):
+
+| Party | Reviewed call pattern: reads / views / renumbered copies | Now |
+| --- | --- | --- |
+| Full | 900 / 900 / 0 | 0 / 0 / 0 |
+| One bard | 900 / 900 / 900 | 0 / 0 / 0 |
+
+The "reviewed" row replays that revision's three calls per frame on the same
+fixture. The "now" row drives the HUD's extracted refresh class. A source
+check ties the controller's frame path to it, because Unity objects cannot run
+offline.
+
 ## Evidence (all offline, on DATA)
 
 | Check | Result |
 | --- | --- |
 | Capital example on `788ced0` | FAIL as reported: 45 in the tab, 5 of 45, lines #12 and #13, a "Needs a caster" row, click asks which casting |
-| Complete offline suite at `a1dd17b` | 941 passed, 0 failed |
-| Focused prefixes through `Test-Development.ps1` | 201 passed, 0 failed, every mission prefix matched |
-| Source validation, package validation, guarded push self-test | 47/0, 13/0, 6/0 |
-| Launcher meta-test, scratch copy | Outcome layers pass. The three layers that start the launcher were not run (lab lock) |
+| New review regressions against `8a1e8ee` | 6 failed as the review predicted: controller counts, two selection cases, metamagic wording, removal evidence, "saved" wording. The HUD, Clear, save-warning and frame-check regressions use new code and cannot run there |
+| Complete offline suite, same sources as `07d84ae` | 952 passed, 0 failed |
+| `Test-Development.ps1` at `07d84ae` | 204 passed, 0 failed. Prefixes: `current-party-`, `spellbook-`, `clear-`, `autosave-`, `controller-`, `hud-`, `native-hud`, `native-ui`, `casting-workspace-`, `workspace-`, `policy-`, `localization-`, `player-facing`, `acknowledge-`, `failed-flush`, `physical-`. `everyday-` was also given and matches no test |
+| Source and package validation | 47/0, 13/0 |
+| Localization catalogs | 1126 keys in each language, no errors |
+| Display recovery self-test | 16/0 |
+| Launcher meta-test, scratch copy | Outcome checks pass at `07d84ae`, with four new tampered-evidence cases (false Ready, wrong caster, not omitted at the gate, Important not blocked). The three layers that start the launcher were not run (lab transaction), so the script's own "13 passed" line overstates it |
 
-Clean build at `a1dd17b`: DLL
-`599679bafa9058df0332db2461cb73a532f5304c0598c27acba16551c587106c`, MVID
-`3531eb8c-999e-48c7-be6a-f9cb5717302a`, package
-`f145b5a465a5bf882c8276b229532c9fc899f4db28230da134e9e75325454920`.
+Clean build at `07d84ae`: DLL
+`9a3fe2550cbaf907a9debf43943bab3c15a88200d295817a789a8d9a539eb9f0`, MVID
+`ad60de9a-5015-47e9-8a35-819ab87a86ae`, package
+`1d2e009ea0bb556eb5954081742675f6b337e524f18baa97d213d22dd49f2e86`.
 
-`Test-DevelopmentSelector.ps1` fails here because its copied fixture lacks
+`Test-DevelopmentSelector.ps1` still fails because its copied fixture lacks
 `Assert-KbpLocalBuildConfiguration`. This branch changes neither the test nor
-`Build.ps1`.
+`Build.ps1`. It is a separate baseline issue.
+
+## Lab transaction `zhcn19-zh-auto-01`, read-only comparison 2026-12-29
+
+Admission refuses every guarded run while it is `ModsRestoredPendingDisplay`.
+A 1920x1080 desktop alone would not complete it. In the order the recovery
+procedure checks:
+
+| Requirement | Today |
+| --- | --- |
+| Deployment lock owned by the run | **First mismatch: `runtime-state/deployment.lock` is absent** |
+| Run evidence (`run-completion.json`, `protected-saves.json`) | Absent. The lab's `runtime-evidence` folder no longer exists |
+| Protected saves | Match: 95 of 95 files, none new, removed or changed |
+| Game registry | 4 values differ: two screen resolution values, two Unity session counters |
+| Display | 1920x1200, recorded 1920x1080, one monitor |
+| Original Mods manifest | 1134 files then and now. 13 differ, all per-mod settings or `loaded_blueprints.txt` |
+| Retained candidate (`runtime-backups/zhcn19-zh-auto-01`) | Absent. `runtime-backups` is empty |
+
+The folder times suggest the lock went on 2026-11-19 and the backups on
+2026-12-16. Who removed them is not recorded. The registry and Mods differences
+fit ordinary play. Nothing was changed, restored or deleted, and the recovery
+command was not run.
+
+The owner has to decide how this transaction is closed. No existing guarded
+command can close it without its lock and receipts.
 
 ## Not verified in the game
 
-NOT RUN. The launcher refuses every guarded run while
-`zhcn19-zh-auto-01` is `ModsRestoredPendingDisplay`. That needs the original
-single 1920x1080 desktop; the session measured 1920x1200. Nothing was
-launched, staged or installed.
+NOT RUN. Nothing was launched, staged or installed. Still to see:
 
-Still to see in the game:
-
-1. A party transition: the hidden count, the graph and the HUD tooltips
-   before and after someone leaves and returns.
-2. The hidden-count button beside the routine tabs, and the list's text fit,
-   scrolling, Escape and focus return, with mouse and controller, in English
-   and Simplified Chinese, at 1920x1200 and a smaller size.
-3. A quick run with some castings hidden: spending and the game log.
+1. A real party transition: full party, one character, full party again, with
+   the hidden count, graph and HUD tooltips at each step.
+2. The hidden-count button and complete-plan list: text fit, pinned headings,
+   scrolling, close and focus return from the first and a later routine, with
+   mouse and controller, in both languages, at 1920x1200 and a smaller size.
+3. A successful quick run with some castings hidden: measured spending and the
+   game log. The locked scenario only proves that nothing is submitted.
 4. `live-workspace-removal`, whose expected result changed.
+5. The Clear button refusing on screen after a party change.
 
 Existing scenarios do not change the party. Items 1 and 3 need a new guarded
 step on `KBP_AUTOMATION_WORKING`, or the owner's own check.
@@ -93,6 +142,5 @@ step on `KBP_AUTOMATION_WORKING`, or the owner's own check.
 
 ## Next action
 
-Owner review of the draft pull request. Then recover `zhcn19-zh-auto-01` at
-1920x1080 as described in [LOCALIZATION.md](LOCALIZATION.md), and run the
-checks above.
+Owner review of the draft pull request, and an owner decision on closing
+`zhcn19-zh-auto-01`. Then the game checks above.
