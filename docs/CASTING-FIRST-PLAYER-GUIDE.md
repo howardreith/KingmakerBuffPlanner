@@ -270,8 +270,9 @@ the planner or press a routine, with the spellbook closed. The edit saves
 itself, and a notice at the top says what it did, for example: "Removed 2 Mind Blank
 castings: no longer prepared in Felix's and Leinna's spellbooks. Undo
 available." **Undo** brings them back, and they then stay until that
-spellbook changes again or the game is restarted. The plan from before such a
-removal is kept beside it (`*.pre-spellbook-removal.orig`, later ones numbered).
+spellbook changes again, or until you restart the game or load another
+campaign. The plan from before such a removal is kept beside it
+(`*.pre-spellbook-removal*.orig`).
 
 A spontaneous caster who no longer knows a spell (retraining) keeps its
 castings (after 0.6.25; earlier versions removed them). They stay visible and

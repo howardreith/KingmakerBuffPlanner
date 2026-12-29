@@ -34,7 +34,7 @@ complete saved plan.
   controller menu count the current party. The HUD tooltip is re-read on
   hover from unit IDs only, without discovery.
 - "N hidden (outside party)" opens a read-only list of the whole plan in the
-  Resources dialog. Clear plan names the hidden castings and its question
+  Resources dialog. Clear plan counts the hidden castings and its question
   expires if the party changes.
 - Spellbook reconciliation leaves hidden castings until they return.
 
