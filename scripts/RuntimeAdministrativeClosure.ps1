@@ -14,7 +14,7 @@ $script:KbpClosureOrdinaryRegistry = '^(unity\.player_session_count|unity\.playe
 function Get-KbpClosureHistoryBlocker([string]$RunId) {
     $stateRoot = $script:KbpRuntimeStateRoot
     foreach ($guard in @({ Assert-KbpNoPendingProtectedSaveComparison $stateRoot },
-            { Assert-KbpNoUnacknowledgedSaveViolation $stateRoot })) {
+            { Assert-KbpNoUnacknowledgedSaveViolation $stateRoot }, { Assert-KbpNoUnknownClosureRecord $stateRoot })) {
         try { & $guard | Out-Null } catch { $_.Exception.Message }
     }
     try {

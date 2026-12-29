@@ -1066,6 +1066,13 @@ function Get-KbpClosableRunOf([string]$StateRoot, $Entry) {
     }
 }
 
+# One rule for admission and for the closure itself.
+function Assert-KbpNoUnknownClosureRecord([string]$StateRoot) {
+    foreach ($file in @(Get-KbpStateFiles (Join-Path $StateRoot 'administrative-closures') '*.json')) {
+        if (-not (Test-KbpClosableRun $file.BaseName)) { throw "An administrative closure record names no closable run: $($file.Name)" }
+    }
+}
+
 # GameRoot: the installation the caller is about to change. A closure says
 # something about one installation only.
 function Assert-KbpNoUnresolvedTransaction([string]$StateRoot, [string]$FixtureLockPath, [string]$GameRoot) {
@@ -1089,9 +1096,7 @@ function Assert-KbpNoUnresolvedTransaction([string]$StateRoot, [string]$FixtureL
         $runId = Get-KbpClosableRunOf $StateRoot $entry
         if (-not $runId -or -not $closed.ContainsKey($runId)) { throw $entry.message }
     }
-    foreach ($file in @(Get-KbpStateFiles (Join-Path $StateRoot 'administrative-closures') '*.json')) {
-        if (-not (Test-KbpClosableRun $file.BaseName)) { throw "An administrative closure record names no closable run: $($file.Name)" }
-    }
+    Assert-KbpNoUnknownClosureRecord $StateRoot
 }
 
 function Expand-KbpPackageToStaging {

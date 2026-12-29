@@ -399,6 +399,26 @@ try {
     }
     Test-Refusal 'orphaned-record' $notAccepted { & $closing
         foreach ($path in @($dir, $ev, $backupRoot, $stage)) { if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse } } } $admit
+    # The same record before the preview, after it, and while the owner types.
+    $unknown = { [void][IO.Directory]::CreateDirectory((Split-Path -Parent $script:record))
+        Write-KbpJsonAtomic (Join-Path (Split-Path -Parent $script:record) 'another.json') @{ runId = 'another' } }
+    $unknownTold = '*closure record names no closable run: another.json*'
+    Test-Refusal 'unknown-record-before-the-preview' $unknownTold $unknown {
+        $shown = Preview
+        Assert-Result (-not $shown.eligible -and ($shown.blockers -join '|') -clike $unknownTold) 'The preview offers a closure beside an unknown record.'
+        Close $shown.previewSha256 }
+    $script:cases++
+    if ($script:cases % 8 -eq $Part - 1) {
+        foreach ($typing in @($false, $true)) {
+            Reset-Fixture
+            $digest = (Preview).previewSha256
+            if (-not $typing) { & $unknown }
+            $refusal = Get-Failure { if ($typing) { function Assert-KbpClosureTyped { & $unknown } }; Close $digest }
+            Assert-Result ($refusal -like $unknownTold) "typing=$typing`: $refusal"
+            Assert-Result ((@(Get-ChildItem -LiteralPath (Split-Path -Parent $record) -Force).Name -join '|') -ceq 'another.json') "typing=$typing`: something was published."
+        }
+        Complete-Case 'unknown-record-before-the-confirmation'
+    }
     Test-Refusal 'orphaned-record-of-an-unknown-run' '*closure record*names no closable run*' {
         & $closing; Write-KbpJsonAtomic (Join-Path (Split-Path -Parent $record) 'another.json') @{ runId = 'another' } } $admit
 
