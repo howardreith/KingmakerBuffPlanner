@@ -106,7 +106,7 @@ offline.
 | Complete offline suite at `575e117` | 973 passed, 0 failed |
 | `Test-Development.ps1` at `575e117` | 271 passed, 0 failed, same prefixes as below |
 | Source, package, launcher arguments | 47/0, 13/0, 40/0. Localization has no errors, 1128 keys in each language |
-| Runtime harness | NOT RUN on this commit. The suite starts a dummy process named `Kingmaker.exe`, and another project held the game on DATA. It last passed 38/0 on the reviewed `c692499` |
+| Runtime harness | 38/0 at `be37cd6`, which has the same product and scripts as `575e117` |
 | Launcher meta-test, scratch copy | Partial. What it reached passed in the disposable merge described below, including 14 launcher refusals and the party records. The three layers that start the launcher were skipped, not passed: `-File -WhatIf`, the refused `-File` run and the selection-only probe `-WhatIf`. Its closing "PASS=13" line does not account for them |
 
 Clean build at `575e117`: DLL
