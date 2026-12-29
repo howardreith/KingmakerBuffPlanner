@@ -1412,6 +1412,7 @@ try {
         $reg.SetValue($sharpName, 'two', [Microsoft.Win32.RegistryValueKind]::String)
         $reg.SetValue('L', 'enGB', [Microsoft.Win32.RegistryValueKind]::String)
         $reg.SetValue('Keys', 'k', [Microsoft.Win32.RegistryValueKind]::String)
+        $reg.SetValue('N', [byte[]](1, 2), [Microsoft.Win32.RegistryValueKind]::None)
         $guardRoot = Join-Path $root 'registry-guard'
         $snapshotDirectory = Join-Path $guardRoot 'transactions\display-run'
         New-Item -ItemType Directory -Path $snapshotDirectory -Force | Out-Null
@@ -1438,14 +1439,25 @@ try {
         $reg.SetValue('A', 'new', [Microsoft.Win32.RegistryValueKind]::String)
         $reg.SetValue('M', [string[]]@('c'), [Microsoft.Win32.RegistryValueKind]::MultiString)
         $reg.SetValue('L', ('en' + [char]0xAD + 'GB'), [Microsoft.Win32.RegistryValueKind]::String)
+        $reg.SetValue('N', 'n', [Microsoft.Win32.RegistryValueKind]::String)
+        # A flag that is only a text neither puts old values back nor says it is done.
+        $intact = [IO.File]::ReadAllText($snapshotPath)
+        foreach ($word in @('"false"', '"true"')) {
+            [IO.File]::WriteAllText($snapshotPath, ($intact -creplace '("restored":\s*)false', ('$1' + $word)))
+            $refusal = ''
+            try { Restore-KbpRegistrySnapshotFile -Path $snapshotPath -KnownKingmakerProcessIds @() | Out-Null } catch { $refusal = $_.Exception.Message }
+            if ($refusal -notlike 'Registry snapshot file is invalid*' -or [int]$reg.GetValue('W') -ne 1600) { throw "A snapshot marked $word was used: $refusal" }
+        }
+        [IO.File]::WriteAllText($snapshotPath, $intact)
         $restoredValues = @(Restore-KbpRegistrySnapshotFile -Path $snapshotPath -KnownKingmakerProcessIds @())
         $again = @(Restore-KbpRegistrySnapshotFile -Path $snapshotPath -KnownKingmakerProcessIds @())
         Assert-KbpNoUnresolvedTransaction $guardRoot
-        if (-not $guarded -or $restoredValues.Count -ne 5 -or $again.Count -ne 0 -or
+        if (-not $guarded -or $restoredValues.Count -ne 6 -or $again.Count -ne 0 -or
             [int]$reg.GetValue('W') -ne 1920 -or (@($reg.GetValue('M')) -join ',') -cne 'a,b' -or
             $null -ne $reg.GetValue('A') -or [string]$reg.GetValue('S') -cne 'x' -or
             [string]$reg.GetValue('Strasse') -cne 'one' -or [string]$reg.GetValue($sharpName) -cne 'two' -or
             ([string]$reg.GetValue('L')).Length -ne 4 -or
+            [string]$reg.GetValueKind('N') -cne 'None' -or (@($reg.GetValue('N')) -join ',') -cne '1,2' -or
             [long]$reg.GetValue('Q') -ne 5000000000 -or (@($reg.GetValue('B')) -join ',') -cne '1,2,0' -or
             -not [bool](Read-KbpJson $snapshotPath).restored) {
             throw "The saved registry snapshot was not guarded and restored exactly once: $($restoredValues -join ', ')"
@@ -1913,6 +1925,13 @@ try {
     $namesBaseline = Save-KbpProtectedSaveBaseline -TransactionDirectory $namesTransaction -RunId 'names-run' `
         -Scenario 'live-ui' -FixtureFamily 'Automation' -WorkingFileName 'Manual_2_WORKING.zks' `
         -SaveRoot $namesFolder -Snapshot (Get-KbpSaveFolderSnapshot -SaveRoot $namesFolder)
+    $intact = [IO.File]::ReadAllText($namesBaseline)
+    [IO.File]::WriteAllText($namesBaseline, ($intact -creplace '("compared":\s*)false', '$1"true"'))
+    $refusal = ''
+    try { Complete-KbpProtectedSaveComparison -BaselinePath $namesBaseline -EvidenceDirectory (Join-Path $savesRoot 'none') -StateRoot (Join-Path $savesRoot 'names-state') -KnownProcessIds @() | Out-Null }
+    catch { $refusal = $_.Exception.Message }
+    if ($refusal -notlike '*does not say whether it was compared*') { throw "A baseline that only says so counted as compared: $refusal" }
+    [IO.File]::WriteAllText($namesBaseline, $intact)
     Remove-Item -LiteralPath (Join-Path $namesFolder 'Strasse.zks')
     # A file of this name must not stand for the list of names.
     [IO.File]::WriteAllText((Join-Path $namesFolder 'Keys'), 'new')

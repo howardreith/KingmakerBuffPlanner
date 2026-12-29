@@ -202,7 +202,9 @@ function Test-Stale([string]$Name, [scriptblock]$Prepare, [scriptblock]$Change) 
     $now = Preview
     Assert-Result ($now.eligible -and ($now.differences -join '|') -ceq ($shown.differences -join '|') -and
         ($now.comparisons | ConvertTo-Json) -ceq ($shown.comparisons | ConvertTo-Json)) "$Name is not a change of the same kind."
+    $before = @(Get-KbpDirectoryManifest $lab)
     Assert-NothingClosed (Get-Failure { Close $shown.previewSha256 }) '*not the one that was previewed*' $Name
+    Assert-Result (Test-KbpManifestEqual $before @(Get-KbpDirectoryManifest $lab)) "$Name`: the refusal changed the fixture."
     Reset-Fixture
     & $Prepare
     Assert-NothingClosed (Get-Failure {
@@ -449,6 +451,8 @@ try {
     $staged = "$backupRoot\Mods.staged"
     $returned = { & $closing; [void][IO.Directory]::CreateDirectory($backupRoot); Copy-Item -LiteralPath $kept -Destination $staged -Recurse }
     $contradicts = '*kept candidate contradicts*'
+    Test-Refusal 'status-is-not-a-text' '*Unresolved runtime transaction exists: another*' { & $closing
+        [void][IO.Directory]::CreateDirectory("$dir-other"); Write-KbpJsonAtomic "$dir-other\transaction.json" @{ runId = 'another'; status = $true } } $admit
     Test-Refusal 'candidate-returned-empty' $contradicts { & $closing; [void][IO.Directory]::CreateDirectory($staged) } $admit
     Test-Refusal 'candidate-returned-changed' $contradicts { & $returned; [IO.File]::WriteAllText("$staged\changed.cfg", 'written by the RUN') } $admit
     Test-Refusal 'candidate-returned-changed-deployment' $contradicts { & $returned; [IO.File]::WriteAllText("$staged\changed.cfg", 'written by the RUN') } $enter
@@ -523,7 +527,8 @@ try {
         if ($pair[1] -cne 'transaction.json') {
             # The word is not the value.
             $flag = if ($pair[1] -ceq 'protected-saves-before.json') { 'compared' } else { 'restored' }
-            Test-Refusal "$($pair[0])-only-says-so" $others[$pair[0]][0] { & $closing; & $appear
+            $told = if ($pair[1] -ceq 'display-physical.json') { '*Physical display snapshot file is invalid*' } else { $others[$pair[0]][0] }
+            Test-Refusal "$($pair[0])-only-says-so" $told { & $closing; & $appear
                 Edit-Json $hidden { param($v) $v | Add-Member -NotePropertyName $flag -NotePropertyValue 'false' -Force } } $admit
         }
         Test-Refusal "hidden-$($pair[0])" $others[$pair[0]][0] { & $closing; & $appear; (Get-Item -LiteralPath $hidden -Force).Attributes = 'Hidden' } $admit

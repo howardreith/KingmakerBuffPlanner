@@ -396,7 +396,10 @@ function Complete-KbpProtectedSaveComparison {
         [string]$StateRoot = $script:KbpRuntimeStateRoot,
         [int[]]$KnownProcessIds)
     $baseline = Read-KbpJson $BaselinePath
-    if (Test-KbpTrue $baseline.compared) {
+    if ($baseline.compared -isnot [bool]) {
+        throw "The protected-save baseline does not say whether it was compared: $BaselinePath (Restore-Local.ps1 -CloseUnverifiableComparison records it for the owner's review)."
+    }
+    if ($baseline.compared) {
         return [pscustomobject]@{ violations = @(); blocking = @($baseline.blocking) }
     }
     if ($PSBoundParameters.ContainsKey('KnownProcessIds')) {

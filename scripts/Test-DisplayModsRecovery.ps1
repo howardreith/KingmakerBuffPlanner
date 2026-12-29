@@ -37,7 +37,7 @@ $mismatch.virtualLeft = -20  # Same primary size; the whole snapshot matters.
 $passed = 0
 try {
     foreach ($case in @('partial','before-first','after-first','after-second','owner','sentinel','missing',
-        'modified','running','foreign','pending','save-drift','registry','additional-failure','ordinary','whatif')) {
+        'modified','running','foreign','pending','save-drift','registry','display-flag-as-text', 'additional-failure','ordinary','whatif')) {
         $script:KbpLabRoot = Join-Path $boundary $case
         $script:KbpRuntimeStateRoot = Join-Path $script:KbpLabRoot 'state'
         $script:KbpRuntimeEvidenceRoot = Join-Path $script:KbpLabRoot 'evidence'
@@ -105,6 +105,7 @@ try {
             'pending' { $v=Read-KbpJson $base; $v.compared=$false; Write-KbpJsonAtomic $base $v; $rejection='*protected-save*' }
             'registry' { $v=Read-KbpJson $reg; $v.restored=$false; Write-KbpJsonAtomic $reg $v; $rejection='*registry*' }
             'save-drift' { [IO.File]::WriteAllText((Join-Path $saveRoot 'new.zks'),'unexpected'); $rejection='*saves differ*' }
+            'display-flag-as-text' { $v=Read-KbpJson $physical; $v.restored='false'; Write-KbpJsonAtomic $physical $v; $rejection='*snapshot file is invalid*' }
             'additional-failure' { $v=Read-KbpJson $completion; $v.restorationFailure+=' | missing dependency'; Write-KbpJsonAtomic $completion $v; $rejection='*isolated display*' }
         }
         if ($rejection) {

@@ -212,7 +212,8 @@ function Save-KbpRegistrySnapshotFile {
 function Read-KbpRegistrySnapshotFile {
     param([Parameter(Mandatory = $true)][string]$Path)
     $file = Read-KbpJson $Path
-    if ([int]$file.schemaVersion -ne 1 -or [string]::IsNullOrWhiteSpace([string]$file.keyPath)) {
+    # Only a JSON false may put old values back, and only a true says it is done.
+    if ([int]$file.schemaVersion -ne 1 -or [string]::IsNullOrWhiteSpace([string]$file.keyPath) -or $file.restored -isnot [bool]) {
         throw "Registry snapshot file is invalid: $Path"
     }
     $snapshot = New-KbpNameMap
@@ -220,16 +221,17 @@ function Read-KbpRegistrySnapshotFile {
         $kind = [string]$property.Value.kind
         $data = $property.Value.data
         $value = switch ($kind) {
-            'Binary' { ,[Convert]::FromBase64String([string]$data) }
+            { $_ -cin 'Binary', 'None' } { ,[Convert]::FromBase64String([string]$data) }
             'DWord' { [int][string]$data }
             'QWord' { [long][string]$data }
             'MultiString' { ,[string[]]@($data) }
-            default { [string]$data }
+            { $_ -cin 'String', 'ExpandString' } { [string]$data }
+            default { throw "Registry value kind $kind cannot be restored: $($property.Name)" }
         }
         $snapshot[$property.Name] = [pscustomobject]@{ kind = $kind; value = $value
             canonical = Get-KbpRegistryCanonical $kind $value }
     }
-    return [pscustomobject]@{ keyPath = [string]$file.keyPath; restored = Test-KbpTrue $file.restored
+    return [pscustomobject]@{ keyPath = [string]$file.keyPath; restored = $file.restored
         runId = [string]$file.runId; snapshot = $snapshot }
 }
 
@@ -314,7 +316,7 @@ function Read-KbpPhysicalDisplaySnapshotFile {
     $file = Read-KbpJson $Path
     if ([int]$file.schemaVersion -ne 1 -or
         [string]$file.kind -cne 'kbp-windowed-display-verification' -or
-        [string]::IsNullOrWhiteSpace([string]$file.runId) -or
+        [string]::IsNullOrWhiteSpace([string]$file.runId) -or $file.restored -isnot [bool] -or
         [string]$file.expectedWindowSize -notmatch '^[0-9]{3,5}x[0-9]{3,5}$') {
         throw "Physical display snapshot file is invalid: $Path"
     }
@@ -327,7 +329,7 @@ function Confirm-KbpPhysicalDisplaySnapshotFile {
         [Parameter(Mandatory = $true)]$CurrentSnapshot,
         [switch]$Reverify)
     $file = Read-KbpPhysicalDisplaySnapshotFile -Path $Path
-    if ((Test-KbpTrue $file.restored) -and -not $Reverify) { return $file }
+    if ($file.restored -and -not $Reverify) { return $file }
     $current = Get-KbpPhysicalDisplaySnapshotValues $CurrentSnapshot
     $differences = @(Compare-KbpPhysicalDisplaySnapshot -Before $file.original -After $current)
     if ($differences.Count -ne 0) {
@@ -1018,7 +1020,7 @@ function Get-KbpClosureRecordProblem([string]$StateRoot, [string]$RunId, [string
 function Get-KbpUnresolvedTransactions([string]$StateRoot) {
     foreach ($stateFile in @(Get-KbpStateFiles $StateRoot 'transaction.json')) {
         $state = Read-KbpJson $stateFile.FullName
-        if ($state.status -cne 'Restored') {
+        if ($state.status -isnot [string] -or -not (Test-KbpSameText $state.status 'Restored')) {
             [pscustomobject]@{ kind = 'transaction'; path = $stateFile.FullName
                 message = "Unresolved runtime transaction exists: $($state.runId) status=$($state.status)" }
         }
@@ -1034,7 +1036,7 @@ function Get-KbpUnresolvedTransactions([string]$StateRoot) {
     # A windowed run whose physical-display verification did not complete.
     foreach ($snapshotFile in @(Get-KbpStateFiles $StateRoot 'display-physical.json')) {
         $snapshotState = Read-KbpPhysicalDisplaySnapshotFile $snapshotFile.FullName
-        if (-not (Test-KbpTrue $snapshotState.restored)) {
+        if (-not $snapshotState.restored) {
             [pscustomobject]@{ kind = 'physical-display'; path = $snapshotFile.FullName
                 message = "Unverified physical display snapshot exists: $($snapshotFile.FullName) (Restore-Local.ps1 -RunId $($snapshotState.runId) verifies it without overwriting user settings)." }
         }
