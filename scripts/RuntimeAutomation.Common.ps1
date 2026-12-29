@@ -437,7 +437,8 @@ function Restore-KbpPendingFixturePreparation([string]$BaselinePath, [string]$Ru
     if ($record.schemaVersion -isnot [int] -or $record.schemaVersion -ne 1 -or $record.runId -isnot [string] -or $record.status -isnot [string] -or
         -not (Test-KbpSameText $record.runId $RunId)) { throw "The fixture preparation record does not belong to run ${RunId}: $recordPath" }
     if ((Test-KbpSameText $record.status 'RolledBack') -or (Test-KbpSameText $record.status 'Prepared')) { return }
-    if (-not (Test-KbpSameText $record.status 'BackedUp')) { throw "The fixture preparation has an unknown state: $recordPath" }
+    # The hash of the finished save is written together with that status.
+    if (-not (Test-KbpSameText $record.status 'BackedUp') -or $null -ne $record.PSObject.Properties['preparedSha256']) { throw "The fixture preparation has an unknown state: $recordPath" }
     # Only the game's own save folder, or that of a harness test, and nothing beyond a link.
     $name = $baseline.workingFileName; $folder = $baseline.saveRoot
     if ($name -isnot [string] -or $name -cnotmatch '\AManual_[0-9]+_KBP_AUTOMATION_WORKING\.zks\z' -or $folder -isnot [string]) {

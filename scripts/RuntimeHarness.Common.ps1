@@ -1605,16 +1605,21 @@ function Restore-KbpRuntimeTransaction {
         if (Test-Path -LiteralPath $own.stagedQuarantine) {
             if (-not (Test-KbpOwnSentinel $own.stagedQuarantine $RunId $state.token $statePath)) { throw 'Staged quarantine ownership is ambiguous.' }
             # Set aside by an earlier attempt, which may not have come to
-            # writing down that it had changed.
-            # A package has no links: with one it has changed, and from here
-            # it may lead nowhere, so it is kept without being read.
-            $setAsideLinks = Test-KbpContainsLink $own.stagedQuarantine
-            $setAside = @(if (-not $setAsideLinks) { Get-KbpDirectoryManifest $own.stagedQuarantine })
-            if ($setAsideLinks) { $state.stagedMutationObserved = $true }
-            elseif (-not $state.stagedMutationObserved -and ($null -eq $state.PSObject.Properties['stagedManifest'] -or
-                    -not (Test-KbpManifestEqual @($state.stagedManifest) $setAside))) {
+            # writing down that it had changed. Whatever cannot be shown to be
+            # as it was staged is kept: one with links (a package has none,
+            # and from here they may lead nowhere) or one that cannot be read
+            # must not keep the original away.
+            if (-not $state.stagedMutationObserved) {
                 $state.stagedMutationObserved = $true
-                $state.observedStagedManifest = $setAside
+                try {
+                    if (-not (Test-KbpContainsLink $own.stagedQuarantine)) {
+                        $setAside = @(Get-KbpDirectoryManifest $own.stagedQuarantine)
+                        if ($null -ne $state.PSObject.Properties['stagedManifest'] -and
+                            (Test-KbpManifestEqual @($state.stagedManifest) $setAside)) { $state.stagedMutationObserved = $false }
+                        else { $state.observedStagedManifest = $setAside }
+                    }
+                }
+                catch { Write-Warning "The candidate set aside is kept unread: $($_.Exception.Message)" }
             }
         }
         if (Test-Path -LiteralPath $mods -PathType Container) {

@@ -367,6 +367,7 @@ try {
             @('with-the-intent-of-another-run', '*temporary save ownership is unproven*', {
                 Write-KbpJsonAtomic "$evidence\heroism-fixture-preparation.json" ([ordered]@{ schemaVersion = 1; runId = 'run-b'
                     workingSha256Before = (Read-KbpJson $preparation).originalSha256; nativeTemporaryFileName = 'Manual_3_KBP_AUTOMATION_WORKING.zks' }) }),
+            @('finished-but-not-by-its-status', '*preparation has an unknown state*', { Edit-Json $preparation { param($v) $v | Add-Member -NotePropertyName preparedSha256 -NotePropertyValue ('a' * 64) } }),
             @('in-an-unknown-state', '*preparation has an unknown state*', { Edit-Json $preparation { param($v) $v.status = 'Restored' } }),
             @('behind-a-link', '*is not in the save folder*', { [IO.Directory]::Move($saves, "$lab\elsewhere\saves"); Set-Link $saves "$lab\elsewhere\saves" }),
             @('in-another-folder', '*is not in the save folder*', { Edit-Json $baselinePath { param($v) $v.saveRoot = [IO.Path]::GetTempPath() } }),
@@ -512,6 +513,17 @@ try {
         $state = Read-KbpJson $statePath
         Assert-That ($state.status -ceq 'Restored' -and $state.stagedQuarantineKept -and (Test-Path -LiteralPath "$lab\backups\$id\Mods.staged\KingmakerBuffPlanner")) "status $($state.status)"
         Assert-That (Test-KbpManifestEqual $ownerMods @(Get-KbpDirectoryManifest "$game\Mods")) 'The owner''s Mods are not back.' }
+    foreach ($known in @($true, $false)) {
+        Test-Case "interrupted-with-an-unreadable-candidate-$known" {
+            New-File "$game\Mods\changed.log" 'by the game'; [IO.Directory]::Move("$game\Mods", "$lab\backups\$id\Mods.staged")
+            Edit-Json $statePath { param($v) $v.status = 'RestorationFailed'; $v.stagedMutationObserved = $known }
+            $held = [IO.File]::Open("$lab\backups\$id\Mods.staged\changed.log", 'Open', 'ReadWrite', 'None')
+            try { $refusal = Invoke-Manual } finally { $held.Dispose() }
+            Assert-That (-not $refusal) "refused: $refusal"
+            $state = Read-KbpJson $statePath
+            Assert-That ($state.status -ceq 'Restored' -and $state.stagedQuarantineKept -and (Test-Path -LiteralPath "$lab\backups\$id\Mods.staged\changed.log")) "status $($state.status)"
+            Assert-That (Test-KbpManifestEqual $ownerMods @(Get-KbpDirectoryManifest "$game\Mods")) 'The owner''s Mods are not back.' }
+    }
     Test-Case 'settings-left-after-the-mods' {
         $registry = [IO.File]::ReadAllText($registryPath)
         $refusal = Invoke-Manual; Assert-That (-not $refusal) "refused: $refusal"
