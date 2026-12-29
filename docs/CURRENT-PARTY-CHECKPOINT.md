@@ -1,11 +1,12 @@
 # Castings for the current party
 
-Local development checkpoint, 2026-12-28, three reviews corrected 2026-12-29. Branch
+Local development checkpoint, 2026-12-28, reviews corrected 2026-12-29. Branch
 `codex/kingmaker-buff-planner-current-party` from `origin/main` `788ced0`
 (0.6.25, version unchanged). Product `57ca702` (current party), `a1dd17b`
 (forgotten known spells), `07d84ae` (first review), `340440a` (second review)
-and `d19c3df` (third review). `e64d234` and `575e117` add and correct a runtime
-scenario and change no player behaviour.
+and `d19c3df` (third review), then `63b8d7c` and `1968c2d` (self-review and Codex).
+`e64d234`, `575e117`, `b8b7a12` and `76b3165` add and correct a runtime scenario
+and change no player behaviour.
 Merge, version, tag and release are separate tasks.
 
 ## Player report
@@ -106,6 +107,28 @@ offline.
 | After three black recaptures the scenario went on; a picture of another page with the same people passed | It ends before the next step. The page's castings and hidden count must match too |
 | Both judges: several members in one text; "saved plan unchanged" and "distinct" pictures said more than was compared | The launcher compares members one by one and by their characters. The words say what is compared: castings and their order, and each picture against the one before |
 | The removal run could not notice a wrong announcement in the footer | Read from the header notice as it is displayed. A notice that could not be read refuses the run |
+
+Codex reviewed five times. The last review, of `e6f1b8f`, approved with four
+notes on wording, which were then corrected. Two smaller things came out of it
+as well: a run whose mod is disabled or unloaded now writes its failed result
+at once, and a member counts as moved only when seen to be gone.
+
+Evidence at `e011e46` (offline, on DATA):
+
+| Check | Result |
+| --- | --- |
+| Before the fixes | With the member-list comparison and the one-time return switched off, `unread-party-lets-no-command-through`, `first-stale-click-only-renews` and `stand-in-owes-each-member-once` fail. The previous launcher reader accepts a removal notice that was never read |
+| Complete offline suite, same sources | 983 passed, 0 failed |
+| `Test-Development.ps1` | 281 passed, 0 failed, same prefixes as below |
+| Party records in the launcher | 1 accepted, 90 refused; 33 of them also by the C# judge. The whole outcome block of the launcher meta-test passes, taken out of it and run by itself |
+| Runtime harness | 38/0 |
+| Source, package, launcher arguments | 47/0, 13/0, 40/0. Localization has no errors, 1128 keys in each language |
+| Not run | Anything in the game; the three launcher layers named below |
+
+Clean build at `e011e46`: DLL
+`e0c5d4cc3fd8d055e67c34158c299270ba126e67b224658782dfdcc9bfc90594`, MVID
+`d780bb3b-b7f3-4a59-9e52-f3fa6ad6297f`, package
+`2113eeb3237c942e0b57021161df9f80936c14072cb10d17050b1157c0f09eba`.
 
 ### Evidence for the third review (offline, on DATA)
 
