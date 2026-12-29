@@ -289,7 +289,7 @@ namespace KingmakerBuffPlanner.Tests
             string dir;
             CastingWorkspaceSession session = ProblemSession(root, "origin-summary", new[] {
                 Group("valerie", 0, "unit-t1"), Group("amiri", 1, "unit-t2"),
-                Group("caster", 2, null), Group("unknown-origin", 3, "absent-unit"),
+                Group("caster", 2, null), Group("absent-origin", 3, "absent-unit"),
                 Group("unknown-caster", 4, null, null), ProblemCasting("direct", 5)
             }, out dir);
             CastingWorkspaceInputs inputs = GraphInputs();
@@ -297,7 +297,9 @@ namespace KingmakerBuffPlanner.Tests
             string signature = session.DocumentIntentSignature();
             string files = ProblemFiles(dir);
             session.Apply(CastingApplyMode.Ordinary, "long", inputs);
-            Expect(session.ProblemNavigation.Count == 6 &&
+            // A centre who is not here hides its casting: it is no problem to
+            // step to, and its label still guesses no name.
+            Expect(session.ProblemNavigation.Count == 5 &&
                 session.CastingLabel("valerie") == "Buff (Harrim -> centered on Valerie)" &&
                 session.LastAttemptMessage.Contains("Buff (Harrim -> centered on Valerie)"),
                 "the first group problem discarded its known anchor");
@@ -308,7 +310,7 @@ namespace KingmakerBuffPlanner.Tests
             Expect(session.NavigateProblem(1) &&
                 session.LastAttemptMessage.Contains("Buff (Harrim -> centered on Harrim)"),
                 "a known caster-centered problem discarded its origin");
-            Expect(session.CastingLabel("unknown-origin") == "Buff (Harrim -> group)" &&
+            Expect(session.CastingLabel("absent-origin") == "Buff (Harrim -> group)" &&
                 session.CastingLabel("unknown-caster") == "Buff ( -> group)" &&
                 session.CastingLabel("direct") == "Buff (Linzi -> Valerie)",
                 "unresolved group origins were guessed or direct target labels changed");

@@ -305,6 +305,8 @@ namespace KingmakerBuffPlanner.UI
             // and the explicitly labelled one-pass sequence over the whole
             // plan: the two budget views the addendum requires. The caster
             // lane's counts come from the one-pass plan's own ledger.
+            SettleSelectionForParty(inputs);
+            CurrentPartyPlanView party = PartyView(inputs);
             ExplicitCastingPlan plan = Compile(inputs, SelectedRoutineId, false);
             CastingApplyDecision routineGate = _gate.Evaluate(
                 plan, ApplyMode, SelectedRoutineId);
@@ -347,21 +349,20 @@ namespace KingmakerBuffPlanner.UI
             view.SelectedSourceIsGroup = source.Length == 0 ? null : IsGroupSource(inputs, source);
             view.Routines = _authoring.Document.Routines.Select(routine => new CastingGraphRoutineTab(
                 routine.RoutineId, RoutineDisplayName(routine.RoutineId),
-                _authoring.Document.Castings.Count(value => value != null &&
-                    string.Equals(value.RoutineId, routine.RoutineId, StringComparison.Ordinal)),
+                party.CountIn(routine.RoutineId),
                 string.Equals(routine.RoutineId, SelectedRoutineId, StringComparison.Ordinal))).ToList();
             view.Catalogue = sources.Select(value => new CastingGraphCatalogueEntry(value,
-                _authoring.Document.Castings.Count(casting => casting != null &&
+                party.Castings.Count(casting =>
                     string.Equals(casting.SourceId, value.SourceId, StringComparison.Ordinal) &&
                     string.Equals(casting.RoutineId, SelectedRoutineId, StringComparison.Ordinal)),
-                _authoring.Document.Castings.Count(casting => casting != null &&
+                party.Castings.Count(casting =>
                     string.Equals(casting.SourceId, value.SourceId, StringComparison.Ordinal))))
                 .ToList();
             // Castings of the selected buff in the selected routine: the graph.
             List<ResolvedCasting> shown = plan.Castings.Where(value =>
                 string.Equals(value.SourceId, source, StringComparison.Ordinal) &&
                 string.Equals(value.RoutineId, SelectedRoutineId, StringComparison.Ordinal)).ToList();
-            view.OtherRoutineCastings = _authoring.Document.Castings.Count(value => value != null &&
+            view.OtherRoutineCastings = party.Castings.Count(value =>
                 string.Equals(value.SourceId, source, StringComparison.Ordinal) &&
                 !string.Equals(value.RoutineId, SelectedRoutineId, StringComparison.Ordinal));
             List<CastingGraphCasting> chips = BuildGraphChips(plan, onePass.Plan, shown, inputs);
@@ -424,6 +425,7 @@ namespace KingmakerBuffPlanner.UI
             List<ResolvedCasting> routineCastings = plan.Castings.Where(value => string.Equals(
                 value.RoutineId, SelectedRoutineId, StringComparison.Ordinal)).ToList();
             view.RoutineCastingCount = routineCastings.Count;
+            view.RoutineHiddenCount = party.HiddenIn(SelectedRoutineId);
             view.RoutineReadyCount = routineCastings.Count(value =>
                 value.Readiness == ResolvedCastingReadiness.Ready);
             view.OnePassShortCount = onePass.Plan.Castings.Count(value =>
@@ -556,9 +558,13 @@ namespace KingmakerBuffPlanner.UI
             var casting = new HashSet<string>(chips.Where(value => value.CasterUnitId != null &&
                 partyIds.Contains(value.CasterUnitId)).Select(value => value.CasterUnitId),
                 StringComparer.Ordinal);
-            if (chips.Any(value => value.CasterUnitId == null || !partyIds.Contains(value.CasterUnitId)))
+            if (chips.Any(value => value.CasterUnitId == null))
                 nodes.Add(new CastingGraphCasterNode(string.Empty, PlannerText.Get("authoring.needsCaster"), false, null,
                     PlannerText.Get("authoring.unassigned"), true));
+            // Only while the party cannot be read (nothing is hidden then).
+            else if (chips.Any(value => !partyIds.Contains(value.CasterUnitId)))
+                nodes.Add(new CastingGraphCasterNode(string.Empty, PlannerText.Get("party.absent.caster"), false, null,
+                    PlannerText.Get("party.unreadable"), true));
             string chosenCaster = Draft.CasterUnitId ?? SelectedCasterUnitId;
             // Every row with the caster's name, so a pool shared across the
             // party (item charges) is disclosed under each caster.
@@ -686,8 +692,10 @@ namespace KingmakerBuffPlanner.UI
                 focused.CastingId, StringComparison.Ordinal));
             ProviderPlanningOption option = focused.CasterUnitId == null ? null
                 : FindRecordOption(inputs, focused);
-            int routineCount = _authoring.Document.Castings.Count(value => string.Equals(
-                value.RoutineId, focused.RoutineId, StringComparison.Ordinal));
+            CurrentPartyPlanView party = PartyView(inputs);
+            List<PlannedCasting> siblings = party.Castings.Where(value => string.Equals(
+                value.RoutineId, focused.RoutineId, StringComparison.Ordinal)).ToList();
+            int routineCount = siblings.Count;
             string casterName = focused.CasterUnitId == null ? PlannerText.Get("authoring.missingCaster") : nameOf(focused.CasterUnitId);
             string targetLabel;
             switch (focused.TargetMode)
@@ -845,6 +853,9 @@ namespace KingmakerBuffPlanner.UI
                     CastingRunPresentation.DescribeExistingEffectNote(note, nameOf)),
                 CastingRunPresentation.DescribeEntry(lastRun));
             inspector.Modifiers = modifierOptions;
+            inspector.VisiblePosition = siblings.FindIndex(value => string.Equals(value.CastingId,
+                focused.CastingId, StringComparison.Ordinal));
+            inspector.RoutineHiddenCount = party.HiddenIn(focused.RoutineId);
             inspector.ItemSourceNote = ItemSourceNote(focused, option, chip, casterName);
             return inspector;
         }
@@ -1182,7 +1193,7 @@ namespace KingmakerBuffPlanner.UI
             // SourceId is the normalized buff while AbilityKey keeps an
             // exact variant distinct. Legacy duplicates are surfaced by the
             // direct-manipulation layer for explicit disambiguation.
-            List<PlannedCasting> same = _authoring.Document.Castings.Where(casting => casting != null &&
+            List<PlannedCasting> same = PartyCastings.Where(casting =>
                 string.Equals(casting.SourceId, sourceId, StringComparison.Ordinal) &&
                 CompareToSelected(casting, ability, casterUnitId, _lastInputs) != ItemSourceMatch.Different &&
                 string.Equals(casting.RoutineId, routineId, StringComparison.Ordinal))

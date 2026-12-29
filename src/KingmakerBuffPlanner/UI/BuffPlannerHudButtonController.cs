@@ -769,8 +769,17 @@ namespace KingmakerBuffPlanner.UI
             PlannerPointerSink sink = button.gameObject.AddComponent<PlannerPointerSink>();
             sink.Diagnostics = _diagnostics;
             sink.RoutineId = iconKind == "setup" ? string.Empty : iconKind;
-            sink.HoverChanged = active => _nativeTooltipActive = active;
-            TooltipTrigger nativeTooltip = button.gameObject.AddComponent<TooltipTrigger>();
+            TooltipTrigger nativeTooltip = null;
+            // The sink is added first, so it hears the pointer before the
+            // native trigger shows its text: the tooltip states the plan and
+            // the party as they are now, not as they were at HUD install.
+            sink.HoverChanged = active =>
+            {
+                _nativeTooltipActive = active;
+                if (active && nativeTooltip != null && tooltip != null)
+                    nativeTooltip.SetNameAndDescription(TooltipTitle(iconKind), tooltip());
+            };
+            nativeTooltip = button.gameObject.AddComponent<TooltipTrigger>();
             nativeTooltip.SetNameAndDescription(TooltipTitle(iconKind),
                 tooltip == null ? string.Empty : tooltip());
             return button;

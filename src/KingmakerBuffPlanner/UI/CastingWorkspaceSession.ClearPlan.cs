@@ -9,18 +9,29 @@ namespace KingmakerBuffPlanner.UI
         internal readonly CastingAuthoringService Authoring;
         internal readonly int Revision;
 
-        internal ClearPlanConfirmation(CastingAuthoringService authoring)
+        // Who was here when the question was asked: its hidden count is only
+        // true for them.
+        internal readonly string Membership;
+
+        internal ClearPlanConfirmation(CastingAuthoringService authoring, CurrentPartyPlanView party)
         {
+            HiddenCount = party.HiddenCount;
+            Membership = party.MembershipSignature;
             Authoring = authoring;
             Revision = authoring.CurrentRevision;
             CastingCount = authoring.Document.Castings.Count;
         }
 
         public int CastingCount { get; private set; }
+        // Of those, the ones hidden because someone they need is away.
+        public int HiddenCount { get; private set; }
         public string Message
         {
             get
             {
+                if (HiddenCount != 0)
+                    return PlannerText.Get(CastingCount == 1 ? "clear.warning.hidden.one" : "clear.warning.hidden.many",
+                        CastingCount, HiddenCount);
                 return (CastingCount == 1 ? PlannerText.Get("clear.warning.one", CastingCount) : PlannerText.Get("clear.warning.many", CastingCount));
             }
         }
@@ -48,14 +59,18 @@ namespace KingmakerBuffPlanner.UI
         {
             if (inputs != null) _lastInputs = inputs;
             if (!CanClearPlan) return null;
-            return _pendingClearPlan ?? (_pendingClearPlan = new ClearPlanConfirmation(_authoring));
+            CurrentPartyPlanView party = PartyView(_lastInputs);
+            if (_pendingClearPlan == null || _pendingClearPlan.Membership != party.MembershipSignature)
+                _pendingClearPlan = new ClearPlanConfirmation(_authoring, party);
+            return _pendingClearPlan;
         }
 
         public bool IsClearPlanCurrent(ClearPlanConfirmation confirmation)
         {
             return confirmation != null && ReferenceEquals(confirmation, _pendingClearPlan) &&
                 ReferenceEquals(confirmation.Authoring, _authoring) &&
-                confirmation.Revision == _authoring.CurrentRevision;
+                confirmation.Revision == _authoring.CurrentRevision &&
+                confirmation.Membership == PartyView(_lastInputs).MembershipSignature;
         }
 
         public void CancelClearPlan() { _pendingClearPlan = null; }

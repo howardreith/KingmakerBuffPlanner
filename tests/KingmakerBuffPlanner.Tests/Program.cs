@@ -470,6 +470,7 @@ namespace KingmakerBuffPlanner.Tests
                 RunBlockedNavigationTests(root);
                 RunAutosaveLifecycleTests(root);
                 RunClearPlanTests(root);
+                RunCurrentPartyTests(root);
                 RunClearPlanViewInputTests(root);
                 RunClearRefreshTests(root);
                 RunWorkspaceFooterRefinementTests(root);
@@ -17196,7 +17197,9 @@ namespace KingmakerBuffPlanner.Tests
                     "A deliberate run of changed intent was refused for a stale-acceptance reason: " +
                     changed.ReviewReason);
             // A refused gate attempt authorizes nothing by itself.
-            session.Draft.CasterUnitId = "unit-ghost";
+            // The blocked caster is here (an absent one is hidden instead:
+            // current-party-run-policy-*).
+            session.Draft.CasterUnitId = "unit-t3";
             session.Draft.DirectTargetUnitId = "unit-t3";
             Assert(session.AddCastingFromDraft(inputs).Applied);
             WorkspaceApplyResult refused = session.Apply(

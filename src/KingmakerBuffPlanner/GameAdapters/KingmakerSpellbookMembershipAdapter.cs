@@ -30,9 +30,9 @@ namespace KingmakerBuffPlanner.GameAdapters
             try
             {
                 if (Game.Instance == null || Game.Instance.Player == null)
-                    return PartySpellbookMembership.Unstable("player-state-unavailable");
+                    return PartySpellbookMembership.Unstable(PartySpellbookMembership.PlayerStateUnavailable);
                 if (LoadingProcess.Instance != null && LoadingProcess.Instance.IsLoadingInProcess)
-                    return PartySpellbookMembership.Unstable("loading-in-process");
+                    return PartySpellbookMembership.Unstable(PartySpellbookMembership.LoadingInProcess);
                 if (NativeServiceWindowShown())
                     return PartySpellbookMembership.Unstable("native-service-window-open");
                 bool contractsComplete = KingmakerSpellbookRoleAdapter.OptionalContractsComplete;

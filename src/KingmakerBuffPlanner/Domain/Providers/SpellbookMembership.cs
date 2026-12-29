@@ -111,6 +111,11 @@ namespace KingmakerBuffPlanner.Domain.Providers
     // absent caster, a book the caster no longer has) proves nothing either.
     public sealed class PartySpellbookMembership
     {
+        // Reads taken while the party itself is not settled: neither books
+        // nor who is present can be judged from them.
+        public const string PlayerStateUnavailable = "player-state-unavailable";
+        public const string LoadingInProcess = "loading-in-process";
+
         public PartySpellbookMembership(
             bool stable,
             string instabilityReason,

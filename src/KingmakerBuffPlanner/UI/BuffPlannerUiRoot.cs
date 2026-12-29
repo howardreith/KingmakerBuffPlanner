@@ -1927,7 +1927,8 @@ namespace KingmakerBuffPlanner.UI
                     routine => root.StartCastingFirstRoutine(routine, root.PresentQuickResult, null, false),
                     () => root._castingHost.RequestStop(CastingExecutionHost.PlayerStopReason),
                     () => root._castingHost.IsRunning,
-                    () => root._castingHost.ActiveScopeRoutineId, !root.CastingFirstActive);
+                    () => root._castingHost.ActiveScopeRoutineId, !root.CastingFirstActive,
+                    KingmakerPartySnapshotBuilder.CurrentUnitIds);
                 if (_controllerConfirmRoutine != null)
                 {
                     model.FocusRoutine(_controllerConfirmRoutine);
@@ -2516,11 +2517,13 @@ namespace KingmakerBuffPlanner.UI
             if (session == null)
                 return CastingRunPresentation.RoutineTooltip(name, null, null, null);
             name = session.RoutineDisplayName(routineId);
-            int castings = session.Document.Castings.Count(value => value != null &&
-                string.Equals(value.RoutineId, routineId, StringComparison.Ordinal));
+            // The count is of the characters who are here at this moment, and is
+            // left out when that cannot be read.
+            CurrentPartyPlanView party = session.PartyViewForUnits(KingmakerPartySnapshotBuilder.CurrentUnitIds());
             string last;
             _lastCastingPress.TryGetValue(PressKey(session, routineId), out last);
-            return CastingRunPresentation.RoutineTooltip(name, castings, session.ExecutionMode, last);
+            return CastingRunPresentation.RoutineTooltip(name, party == null ? (int?)null : party.CountIn(routineId),
+                session.ExecutionMode, last, party == null ? 0 : party.HiddenIn(routineId));
         }
 
         // A press result belongs to the campaign whose session produced it.

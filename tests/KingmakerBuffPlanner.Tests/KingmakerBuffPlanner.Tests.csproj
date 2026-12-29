@@ -87,6 +87,7 @@
     <Compile Include="PolicyAuthoringPhysicalTests.cs" />
     <Compile Include="AutosaveLifecycleTests.cs" />
     <Compile Include="ClearPlanTests.cs" />
+    <Compile Include="CurrentPartyTests.cs" />
     <Compile Include="ClearPlanViewInputTests.cs" />
     <Compile Include="ClearRefreshTests.cs" />
     <Compile Include="WorkspaceFooterRefinementTests.cs" />
@@ -180,6 +181,7 @@
     <Compile Include="..\..\src\KingmakerBuffPlanner\Planning\CastingAuthoringService.cs"><Link>Planning\CastingAuthoringService.cs</Link></Compile>
     <Compile Include="..\..\src\KingmakerBuffPlanner\Planning\CastingSourceIdentityMigration.cs"><Link>Planning\CastingSourceIdentityMigration.cs</Link></Compile>
     <Compile Include="..\..\src\KingmakerBuffPlanner\Planning\ExplicitCastingCompiler.cs"><Link>Planning\ExplicitCastingCompiler.cs</Link></Compile>
+    <Compile Include="..\..\src\KingmakerBuffPlanner\Planning\CurrentPartyPlanView.cs"><Link>Planning\CurrentPartyPlanView.cs</Link></Compile>
     <Compile Include="..\..\src\KingmakerBuffPlanner\Planning\ItemSourceResolution.cs"><Link>Planning\ItemSourceResolution.cs</Link></Compile>
     <Compile Include="..\..\src\KingmakerBuffPlanner\Domain\Identity\ItemSourceSelector.cs"><Link>Domain\Identity\ItemSourceSelector.cs</Link></Compile>
     <Compile Include="..\..\src\KingmakerBuffPlanner\Planning\CastingBudget.cs"><Link>Planning\CastingBudget.cs</Link></Compile>
@@ -208,6 +210,7 @@
     <Compile Include="..\..\src\KingmakerBuffPlanner\UI\PlannerResolution.cs"><Link>UI\PlannerResolution.cs</Link></Compile>
     <Compile Include="..\..\src\KingmakerBuffPlanner\UI\CastingWorkspaceSession.cs"><Link>UI\CastingWorkspaceSession.cs</Link></Compile>
     <Compile Include="..\..\src\KingmakerBuffPlanner\UI\CastingWorkspaceSession.ClearPlan.cs"><Link>UI\CastingWorkspaceSession.ClearPlan.cs</Link></Compile>
+    <Compile Include="..\..\src\KingmakerBuffPlanner\UI\CastingWorkspaceSession.CurrentParty.cs"><Link>UI\CastingWorkspaceSession.CurrentParty.cs</Link></Compile>
     <Compile Include="..\..\src\KingmakerBuffPlanner\UI\CastingWorkspaceSession.Graph.cs"><Link>UI\CastingWorkspaceSession.Graph.cs</Link></Compile>
     <Compile Include="..\..\src\KingmakerBuffPlanner\UI\CastingWorkspaceResources.cs"><Link>UI\CastingWorkspaceResources.cs</Link></Compile>
     <Compile Include="..\..\src\KingmakerBuffPlanner\UI\CastingWorkspaceSession.DirectManipulation.cs"><Link>UI\CastingWorkspaceSession.DirectManipulation.cs</Link></Compile>

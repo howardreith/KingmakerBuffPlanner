@@ -59,12 +59,13 @@ namespace KingmakerBuffPlanner.UI
                 PlannerText.Get("footer.mode.animatedHint"));
         }
 
-        public static WorkspaceTooltipContent ClearPlan(string unavailableReason, int castingCount)
+        public static WorkspaceTooltipContent ClearPlan(string unavailableReason, int castingCount, int hidden = 0)
         {
             if (!string.IsNullOrEmpty(unavailableReason))
                 return new WorkspaceTooltipContent(PlannerText.Get("footer.clear.title"), PlannerText.Get("footer.clear.unavailable", unavailableReason));
             return new WorkspaceTooltipContent(PlannerText.Get("footer.clear.title"),
-                (castingCount == 1 ? PlannerText.Get("footer.clear.open.one", castingCount) : PlannerText.Get("footer.clear.open.many", castingCount)));
+                (castingCount == 1 ? PlannerText.Get("footer.clear.open.one", castingCount) : PlannerText.Get("footer.clear.open.many", castingCount)) +
+                    HiddenIncluded(hidden));
         }
 
         // restoresCleared: the castings the next Undo brings back after a
@@ -94,10 +95,16 @@ namespace KingmakerBuffPlanner.UI
             return new WorkspaceTooltipContent(PlannerText.Get("footer.clear.cancel"), PlannerText.Get("footer.clear.cancelHint"));
         }
 
-        public static WorkspaceTooltipContent ClearConfirm(int castingCount)
+        public static WorkspaceTooltipContent ClearConfirm(int castingCount, int hidden = 0)
         {
             return new WorkspaceTooltipContent(PlannerText.Get("footer.clear.title"),
-                (castingCount == 1 ? PlannerText.Get("footer.clear.confirm.one", castingCount) : PlannerText.Get("footer.clear.confirm.many", castingCount)));
+                (castingCount == 1 ? PlannerText.Get("footer.clear.confirm.one", castingCount) : PlannerText.Get("footer.clear.confirm.many", castingCount)) +
+                    HiddenIncluded(hidden));
+        }
+
+        private static string HiddenIncluded(int hidden)
+        {
+            return hidden == 0 ? string.Empty : " " + PlannerText.Get("party.clear.included", hidden);
         }
 
         public static WorkspaceTooltipContent SaveRecovery(string recoveryAction, string problem)

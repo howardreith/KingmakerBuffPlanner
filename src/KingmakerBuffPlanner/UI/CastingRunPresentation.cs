@@ -238,6 +238,10 @@ namespace KingmakerBuffPlanner.UI
             string text;
             if (reason.StartsWith("nothing-to-cast", StringComparison.Ordinal))
                 text = PlannerText.Get("run.refusal.empty");
+            else if (reason.StartsWith(CurrentPartyPlanView.NothingForParty, StringComparison.Ordinal))
+                text = PlannerText.Get("run.refusal.party", reason.Substring(reason.IndexOf(':') + 1));
+            else if (reason == CurrentPartyPlanView.MembershipUnavailable)
+                text = PlannerText.Get("run.refusal.membership");
             else if (reason == "nothing-presented" || reason == "not-accepted")
                 // v1.2 §5: the Run press itself authorizes the plan, so
                 // these are internal faults, never a step for the player.
@@ -267,13 +271,16 @@ namespace KingmakerBuffPlanner.UI
 
         // v1.2 §5: a HUD routine button's tooltip in casting-first mode. A
         // click runs that routine at once after a fresh check of the party;
-        // there is no acceptance state to describe. castings is null when
-        // no plan session is loaded yet (a cold click loads it).
+        // there is no acceptance state to describe. castings counts the current
+        // party's castings; it is null when no plan session is loaded yet (a
+        // cold click loads it) or the party cannot be read.
         internal static string RoutineTooltip(string routineName, int? castings,
-            string executionMode, string lastPress)
+            string executionMode, string lastPress, int hidden = 0)
         {
             string text = castings == null
                 ? PlannerText.Get("run.tooltip.cold", routineName)
+                : castings.Value == 0 && hidden != 0
+                ? PlannerText.Get("run.tooltip.party", routineName, hidden)
                 : PlannerText.Get(castings.Value == 1 ? "run.tooltip.one" : "run.tooltip.many",
                     routineName, castings.Value, executionMode);
             text = PlannerText.Get("run.tooltip.policy", text);

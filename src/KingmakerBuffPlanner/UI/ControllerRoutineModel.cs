@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using KingmakerBuffPlanner.Domain.Planning;
 using KingmakerBuffPlanner.Persistence;
+using KingmakerBuffPlanner.Planning;
 
 namespace KingmakerBuffPlanner.UI
 {
@@ -124,6 +126,8 @@ namespace KingmakerBuffPlanner.UI
     {
         internal static readonly string[] RoutineIds = { "long", "important", "short" };
         private readonly CastingWorkspaceSession _session;
+        // Null when the current party is not known: rows then show no count.
+        private readonly CurrentPartyPlanView _party;
         private readonly Func<string, bool> _run;
         private readonly Action _stop;
         private readonly Func<bool> _running;
@@ -135,8 +139,12 @@ namespace KingmakerBuffPlanner.UI
         internal bool ConversionApproved { get { return _requiresConversion && _reviewingConversion && _configureRequested; } }
 
         internal ControllerRoutineModel(CastingWorkspaceSession session, string unavailable,
-            Func<string, bool> run, Action stop, Func<bool> running, Func<string> activeRoutine, bool requiresConversion = false)
+            Func<string, bool> run, Action stop, Func<bool> running, Func<string> activeRoutine, bool requiresConversion = false,
+            Func<IEnumerable<string>> partyUnitIds = null)
         {
+            // Read when the menu opens, not on every drawn row; each opening
+            // builds a new model, and a press checks the party afresh.
+            if (session != null && partyUnitIds != null) _party = session.PartyViewForUnits(partyUnitIds());
             _requiresConversion = requiresConversion;
             _session = session;
             _unavailable = unavailable;
@@ -201,9 +209,10 @@ namespace KingmakerBuffPlanner.UI
             if (index == 3) return Running ? PlannerText.Get("classic.stop.current", ActiveRoutine == null ? PlannerText.Get("classic.running.sequence") : PlannerText.Chinese ? PlannerText.Routine(ActiveRoutine) : ActiveRoutine) : PlannerText.Get("pad.stop.idle");
             string id = RoutineIds[index];
             string name = RoutineName(index);
-            int count = _session == null ? 0 : _session.Document.Castings.Count(c => c.RoutineId == id);
-            string caption = _session == null ? PlannerText.Get("routine.run", name)
-                : PlannerText.Get("routine.runCount", name, count);
+            string caption = _party == null ? PlannerText.Get("routine.run", name)
+                : _party.CountIn(id) == 0 && _party.HiddenIn(id) != 0
+                ? PlannerText.Get("routine.runHidden", name, _party.HiddenIn(id))
+                : PlannerText.Get("routine.runCount", name, _party.CountIn(id));
             return Running && ActiveRoutine == id ? PlannerText.Get("routine.running", caption) : caption;
         }
 

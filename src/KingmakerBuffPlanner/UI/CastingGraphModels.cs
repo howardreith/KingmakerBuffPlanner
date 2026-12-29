@@ -379,6 +379,7 @@ namespace KingmakerBuffPlanner.UI
             TargetLabel = targetLabel ?? string.Empty;
             RoutineName = routineName ?? string.Empty;
             RoutineCount = routineCount;
+            VisiblePosition = casting.Order;
             Reasons = new ReadOnlyCollection<string>((reasons ?? new string[0]).ToList());
             ReviewItems = new ReadOnlyCollection<string>((reviewItems ?? new string[0]).ToList());
             CostLines = new ReadOnlyCollection<string>((costLines ?? new string[0]).ToList());
@@ -416,8 +417,12 @@ namespace KingmakerBuffPlanner.UI
         public string TargetLabel { get; private set; }
         public string RoutineName { get; private set; }
         public int RoutineCount { get; private set; }
-        public bool CanMoveEarlier { get { return Casting.Order > 0; } }
-        public bool CanMoveLater { get { return Casting.Order < RoutineCount - 1; } }
+        // RoutineCount and VisiblePosition (from 0) count the castings of the
+        // current party; Casting.Order is the saved position among them all.
+        public int VisiblePosition { get; internal set; }
+        public int RoutineHiddenCount { get; internal set; }
+        public bool CanMoveEarlier { get { return VisiblePosition > 0; } }
+        public bool CanMoveLater { get { return VisiblePosition < RoutineCount - 1; } }
         public IReadOnlyList<string> Reasons { get; private set; }
         public IReadOnlyList<string> ReviewItems { get; private set; }
         public IReadOnlyList<string> CostLines { get; private set; }
@@ -486,6 +491,8 @@ namespace KingmakerBuffPlanner.UI
         public CastingApplyDecision SelectedRoutineGate { get; internal set; }
         public CastingReviewStatus ReviewStatus { get; internal set; }
         public int RoutineCastingCount { get; internal set; }
+        // Saved castings of this routine that need someone who is away.
+        public int RoutineHiddenCount { get; internal set; }
         public int RoutineReadyCount { get; internal set; }
 
         public CastingGraphCasting CastingById(string castingId)
@@ -532,6 +539,17 @@ namespace KingmakerBuffPlanner.UI
     // Player-facing words for the graph (pure; tested).
     public static class CastingGraphText
     {
+        // "Casting 2 of 5 in Long"; while others are hidden the saved position
+        // and the place among the visible ones differ, so both are named.
+        public static string OrderLine(CastingGraphInspector inspector)
+        {
+            return inspector.RoutineHiddenCount == 0
+                ? PlannerText.Get("authoring.inspector.order", inspector.VisiblePosition + 1, inspector.RoutineCount,
+                    inspector.RoutineName)
+                : PlannerText.Get("party.inspector.order", inspector.Casting.Order + 1, inspector.VisiblePosition + 1,
+                    inspector.RoutineCount, inspector.RoutineName);
+        }
+
         public static string TargetingLabel(bool? group, bool area)
         {
             return area ? PlannerText.Get("graph.target.area") : group == true ? PlannerText.Get("graph.target.group")

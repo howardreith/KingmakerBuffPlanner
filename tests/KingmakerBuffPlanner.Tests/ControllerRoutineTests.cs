@@ -677,7 +677,8 @@ namespace KingmakerBuffPlanner.Tests
             {
                 fixture.LastApply = CastingRunPolicy.Apply(fixture.Session, null, id, fixture.Inputs);
                 return true;
-            }, () => { }, () => fixture.Host.IsRunning, () => fixture.Host.ActiveScopeRoutineId);
+            }, () => { }, () => fixture.Host.IsRunning, () => fixture.Host.ActiveScopeRoutineId,
+                partyUnitIds: () => fixture.Inputs.Snapshot.Units.Select(unit => unit.UnitId));
             Assert(returned.Row(0).Contains("1 castings") && returned.Settings.EndsWith("Saved"));
             Assert(returned.Available(1) && returned.Available(2));
             returned.Confirm(); fixture.Pump();

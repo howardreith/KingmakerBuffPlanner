@@ -82,7 +82,7 @@ namespace KingmakerBuffPlanner.UI
             KingmakerUiFactory.Stretch(blocker);
             KingmakerUiFactory.AddPanel(blocker, new Color(.08f, .05f, .03f, .58f)).raycastTarget = true;
             // The backdrop intercepts clicks; cancellation is explicit or Back/Escape.
-            BuildClearDialog(_clearConfirmation.Message, _clearConfirmation.CastingCount);
+            BuildClearDialog(_clearConfirmation.Message, _clearConfirmation.CastingCount, _clearConfirmation.HiddenCount);
             if (_nativeTheme != null) _nativeTheme.ApplyTo(_clearOverlay);
             KingmakerUiFactory.OwnPointerHighlights(_clearOverlay);
             PropagateUiLayer();
@@ -146,7 +146,7 @@ namespace KingmakerBuffPlanner.UI
         private const float ClearButtonGap = 28f;
         private static readonly ParchmentInsets ClearPaperOutsets = new ParchmentInsets(18f, 16f, 18f, 16f);
 
-        private void BuildClearDialog(string message, int castingCount)
+        private void BuildClearDialog(string message, int castingCount, int hiddenCount)
         {
             RectTransform dialog = KingmakerUiFactory.CreateRect("Dialog", _clearOverlay);
             _clearDialog = dialog;
@@ -188,7 +188,7 @@ namespace KingmakerBuffPlanner.UI
                     ClearBottomPadding);
             }
             RegisterTooltip(cancel, "clear/cancel", "ClearPlan", WorkspaceFooterTooltips.ClearCancel, true);
-            RegisterTooltip(clear, "clear/confirm", "ClearPlan", () => WorkspaceFooterTooltips.ClearConfirm(castingCount), true);
+            RegisterTooltip(clear, "clear/confirm", "ClearPlan", () => WorkspaceFooterTooltips.ClearConfirm(castingCount, hiddenCount), true);
             _clearParchment = ParchmentSurface.Create("ClearPlanDialog", dialog, ClearPaperOutsets, ClearPaperOutsets,
                 ParchmentSurfaces.FrameSheetUnitsPerTexel, true);
             _clearRule = ParchmentRule.Create("TitleRule", dialog, _clearParchment, false);

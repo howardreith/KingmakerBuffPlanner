@@ -75,17 +75,27 @@ namespace KingmakerBuffPlanner.Planning
         public const string StillMember = "still-held-by-the-book";
         public const string UndoRestored = "undo-restored-same-observation";
         public const string SpellUnresolved = "spell-not-in-this-game";
+        public const string OutsideCurrentParty = "outside-current-party";
 
         public static SpellbookReconciliationDecision Decide(
             CastingPlanDocument document,
             PartySpellbookMembership membership,
-            IReadOnlyDictionary<string, string> undoRestored)
+            IReadOnlyDictionary<string, string> undoRestored,
+            CurrentPartyPlanView party = null)
         {
             if (document == null) throw new ArgumentNullException("document");
             var removals = new List<SpellbookRemovalCandidate>();
             var kept = new List<KeyValuePair<string, string>>();
             foreach (PlannedCasting casting in document.Castings)
             {
+                // A casting nobody can use now is not judged now, even when
+                // its caster's book is readable (the target may be away). It
+                // is judged afresh once everyone it needs is back.
+                if (party != null && party.Hides(casting.CastingId))
+                {
+                    kept.Add(new KeyValuePair<string, string>(casting.CastingId, OutsideCurrentParty));
+                    continue;
+                }
                 string reason;
                 SpellbookRemovalCandidate candidate = Evaluate(casting, membership,
                     undoRestored, out reason);

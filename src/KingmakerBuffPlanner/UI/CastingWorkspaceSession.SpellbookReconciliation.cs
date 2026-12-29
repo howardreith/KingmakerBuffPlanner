@@ -98,9 +98,11 @@ namespace KingmakerBuffPlanner.UI
             if (inputs.CombatActive) return SpellbookReconciliationOutcome.Skip("combat");
             if (PersistenceBlocked || LegacyImportBlocked)
                 return SpellbookReconciliationOutcome.Skip("stored-plan-unresolved");
+            CurrentPartyPlanView party = PartyView(inputs);
+            if (!party.Known) return SpellbookReconciliationOutcome.Skip(CurrentPartyPlanView.MembershipUnavailable);
             SpellbookReconciliationDecision decision = SpellbookRemovalReconciliation.Decide(
                 _authoring.Document, inputs.SpellbookMembership,
-                new ReadOnlyDictionary<string, string>(_spellbookRemovedBy));
+                new ReadOnlyDictionary<string, string>(_spellbookRemovedBy), party);
             if (decision.Removals.Count == 0)
                 return new SpellbookReconciliationOutcome(SpellbookReconciliationStatus.Unchanged,
                     string.Empty, decision, null, null, IntentIsDurable);
