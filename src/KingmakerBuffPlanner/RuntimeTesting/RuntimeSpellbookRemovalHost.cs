@@ -396,7 +396,9 @@ namespace KingmakerBuffPlanner.RuntimeTesting
             target["removalStored"] = new JArray(record.RemovalStored.Cast<object>().ToArray());
             target["removalFooter"] = record.RemovalFooter;
             target["removalNoticeShown"] = record.RemovalNoticeShown;
+            target["removalForgottenAdmission"] = record.RemovalForgottenAdmission;
             target["removalForgottenReadiness"] = record.RemovalForgottenReadiness;
+            target["removalForgottenImportantReadiness"] = record.RemovalForgottenImportantReadiness;
             target["removalLongPlan"] = new JArray(record.RemovalLongPlan.Cast<object>().ToArray());
             target["removalBlockerReadiness"] = record.RemovalBlockerReadiness;
             target["removalIntentKept"] = record.RemovalIntentKept;
@@ -433,6 +435,11 @@ namespace KingmakerBuffPlanner.RuntimeTesting
             _physicalRecord.RemovalArchived = session != null &&
                 !string.IsNullOrEmpty(session.SpellbookReconciliationArchivePath) &&
                 File.Exists(session.SpellbookReconciliationArchivePath);
+            // What the press itself admitted, before anything is compiled again.
+            CastingOmission omitted = session == null || session.LastAdmissionForRuntime == null ? null
+                : session.LastAdmissionForRuntime.Omissions.FirstOrDefault(value => value.CastingId == RemovalKnownLong);
+            _physicalRecord.RemovalForgottenAdmission = omitted == null ? "not-omitted"
+                : PhysicalWorkspaceRecord.StateOf(omitted.Readiness, omitted.Reasons);
             string campaign = Kingmaker.Game.Instance.Player.GameId;
             var stored = new CastingWorkspaceSession(_modEntry.Path, campaign, new DisabledCastingDispatchBoundary());
             foreach (PlannedCasting casting in stored.Document.Castings)
@@ -461,14 +468,22 @@ namespace KingmakerBuffPlanner.RuntimeTesting
                     .Where(value => value.RoutineId == "long")
                     .OrderBy(value => value.CastingId, StringComparer.Ordinal))
                 _physicalRecord.RemovalLongPlan.Add(casting.CastingId);
-            ResolvedCasting forgotten = session.CompileForRuntime(after, "long").Castings
-                .FirstOrDefault(value => value.CastingId == RemovalKnownLong);
-            _physicalRecord.RemovalForgottenReadiness = forgotten == null ? "absent"
-                : forgotten.Readiness + ":" + string.Join(",", forgotten.ReadinessReasons.ToArray());
+            _physicalRecord.RemovalForgottenReadiness = CompiledState(session, after, "long", RemovalKnownLong);
+            _physicalRecord.RemovalForgottenImportantReadiness =
+                CompiledState(session, after, "important", RemovalKnownImportant);
             ResolvedCasting blocker = session.CompileForRuntime(after, "important").Castings
                 .FirstOrDefault(value => value.CastingId == RemovalUnrelatedDraft);
             _physicalRecord.RemovalBlockerReadiness = blocker == null ? "absent"
                 : blocker.Readiness + ":" + string.Join(",", blocker.ReadinessReasons.ToArray());
+        }
+
+        private static string CompiledState(CastingWorkspaceSession session, CastingWorkspaceInputs inputs,
+            string routine, string castingId)
+        {
+            ResolvedCasting casting = session.CompileForRuntime(inputs, routine).Castings
+                .FirstOrDefault(value => value.CastingId == castingId);
+            return casting == null ? "absent"
+                : PhysicalWorkspaceRecord.StateOf(casting.Readiness, casting.ReadinessReasons);
         }
 
         // Every pool's remaining uses, in a stable order.

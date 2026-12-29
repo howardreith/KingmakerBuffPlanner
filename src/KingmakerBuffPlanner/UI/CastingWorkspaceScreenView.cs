@@ -46,6 +46,9 @@ namespace KingmakerBuffPlanner.UI
         private readonly CastingWorkspaceSession _session;
         private readonly Func<CastingWorkspaceInputs> _inputs;
         private readonly Func<CastingWorkspaceInputs> _freshInputs;
+        // Who is in the party at this moment, by ID; for the one edit that
+        // must not trust the displayed snapshot (Clear plan).
+        private readonly Func<IEnumerable<string>> _currentUnitIds;
         private readonly Action _close;
         private readonly Action _switchToClassic;
         private readonly bool _controllerAuthoring;
@@ -228,6 +231,7 @@ namespace KingmakerBuffPlanner.UI
             CastingWorkspaceSession session,
             Func<CastingWorkspaceInputs> inputsProvider,
             Func<CastingWorkspaceInputs> freshInputsProvider,
+            Func<IEnumerable<string>> currentUnitIds,
             Action close,
             Action switchToClassic = null,
             Action<string> log = null, bool controllerAuthoring = false, Action<string> controllerRunRequest = null)
@@ -241,6 +245,7 @@ namespace KingmakerBuffPlanner.UI
             _inputs = inputsProvider ?? throw new ArgumentNullException("inputsProvider");
             _freshInputs = freshInputsProvider ??
                 throw new ArgumentNullException("freshInputsProvider");
+            _currentUnitIds = currentUnitIds ?? throw new ArgumentNullException("currentUnitIds");
             _close = close ?? throw new ArgumentNullException("close");
             _switchToClassic = switchToClassic;
             _theme = PlannerUiTheme.Resolve(nativeCanvas);
@@ -261,7 +266,7 @@ namespace KingmakerBuffPlanner.UI
 
         internal CastingWorkspaceScreenView CreateLanguageView(Component host)
         {
-            return new CastingWorkspaceScreenView(host, _session, _inputs, _freshInputs, _close,
+            return new CastingWorkspaceScreenView(host, _session, _inputs, _freshInputs, _currentUnitIds, _close,
                 _switchToClassic, _log, _controllerAuthoring, _controllerRunRequest);
         }
 
@@ -449,15 +454,20 @@ namespace KingmakerBuffPlanner.UI
                     return new string[0];
                 Canvas.ForceUpdateCanvases();
                 Rect viewport = _resourcesScroll.viewport.rect;
-                return _resourcesContent.GetComponentsInChildren<TMP_Text>(false)
-                    .Where(text => IsAccountingCell(text) && text.isActiveAndEnabled &&
-                        text.canvasRenderer != null && !text.canvasRenderer.cull &&
-                        BoundsOverlap(RectTransformUtility.CalculateRelativeRectTransformBounds(
-                            _resourcesScroll.viewport, text.rectTransform), viewport) &&
-                        !string.IsNullOrWhiteSpace(text.text))
-                    .Select(text => text.transform.parent.name + "/" + text.name + "=" + text.text)
-                    .ToArray();
+                return VisibleDetailCells(IsAccountingCell, viewport);
             }
+        }
+
+        private string[] VisibleDetailCells(Func<TMP_Text, bool> counted, Rect viewport)
+        {
+            return _resourcesContent.GetComponentsInChildren<TMP_Text>(false)
+                .Where(text => counted(text) && text.isActiveAndEnabled &&
+                    text.canvasRenderer != null && !text.canvasRenderer.cull &&
+                    BoundsOverlap(RectTransformUtility.CalculateRelativeRectTransformBounds(
+                        _resourcesScroll.viewport, text.rectTransform), viewport) &&
+                    !string.IsNullOrWhiteSpace(text.text))
+                .Select(text => text.transform.parent.name + "/" + text.name + "=" + text.text)
+                .ToArray();
         }
 
         internal bool ResourcesAccountingUsesNativeLayerForRuntime
@@ -467,9 +477,14 @@ namespace KingmakerBuffPlanner.UI
                 if (!ResourcesOpenForRuntime || _resourcesContent == null) return false;
                 TMP_Text[] cells = _resourcesContent.GetComponentsInChildren<TMP_Text>(false)
                     .Where(IsAccountingCell).ToArray();
-                return cells.Length != 0 && cells.All(text => text.gameObject.layer == _uiLayer &&
-                    text.transform.parent != null && text.transform.parent.gameObject.layer == _uiLayer);
+                return OnNativeLayer(cells);
             }
+        }
+
+        private bool OnNativeLayer(TMP_Text[] cells)
+        {
+            return cells.Length != 0 && cells.All(text => text.gameObject.layer == _uiLayer &&
+                text.transform.parent != null && text.transform.parent.gameObject.layer == _uiLayer);
         }
 
         private static bool IsAccountingCell(TMP_Text text)
@@ -1989,6 +2004,14 @@ namespace KingmakerBuffPlanner.UI
             }
         }
 
+        // Either use of this dialog can show an edit that is not on disk yet.
+        private void ShowDetailSaveStatus()
+        {
+            string status = WorkspaceFooterText.DetailSaveStatus(_session.FooterSaveState);
+            _resourcesSaveStatus.text = status;
+            _resourcesSaveStatus.color = status.Length == 0 ? PlannerNativeKit.SecondaryInk : BlockedInk;
+        }
+
         private ResourceRebuildTiming RebuildResources()
         {
             var timing = new ResourceRebuildTiming();
@@ -2000,6 +2023,10 @@ namespace KingmakerBuffPlanner.UI
             _resourcesHeading.text = PlannerText.Get(_savedPlanShown ? "party.plan.title" : "footer.resources.title");
             _resourcesSelectedScopeButton.gameObject.SetActive(!_savedPlanShown);
             _resourcesAllScopeButton.gameObject.SetActive(!_savedPlanShown);
+            // The plan list pins its column labels where the summary was, and
+            // the summary takes the free space of the scope buttons.
+            _resourcesSummary.rectTransform.anchoredPosition = new Vector2(0f, _savedPlanShown ? -56f : -98f);
+            ShowSavedPlanColumns(_savedPlanShown);
             if (_savedPlanShown)
             {
                 RebuildSavedPlan(inputs);
@@ -2010,16 +2037,7 @@ namespace KingmakerBuffPlanner.UI
             timing.CalculationMilliseconds = ElapsedMilliseconds(stageStarted);
             stageStarted = System.Diagnostics.Stopwatch.GetTimestamp();
             _resourcesSummary.text = report.ScopeLabel + " · " + report.Summary;
-            string saveState = _session.FooterSaveState;
-            string saveProblem = WorkspaceFooterText.SaveProblem(saveState);
-            string recovery = WorkspaceFooterText.RecoveryAction(saveState);
-            // Error-only, like the workspace: no idle "Saved" line.
-            _resourcesSaveStatus.text = saveProblem == null
-                ? string.Empty
-                : saveProblem + (recovery == null ? string.Empty
-                    : PlannerText.Get("workspace.notice.resourceRecovery", WorkspaceFooterText.RecoveryCaption(recovery)));
-            _resourcesSaveStatus.color = saveProblem == null
-                ? PlannerNativeKit.SecondaryInk : BlockedInk;
+            ShowDetailSaveStatus();
             _kit.SetSelected(_resourcesSelectedScopeButton,
                 _resourceScope == WorkspaceResourceScope.SelectedRoutine);
             _kit.SetSelected(_resourcesAllScopeButton,
@@ -2067,14 +2085,16 @@ namespace KingmakerBuffPlanner.UI
                 ";themeMs=0.000;layoutMs=" + timing.LayoutMilliseconds.ToString("F3") +
                 ";handlerSynchronousMs=" + ElapsedMilliseconds(startedAt).ToString("F3"));
             WorkspaceResourceScope expectedScope = _resourceScope;
+            bool savedPlan = _savedPlanShown;
             if (_frameEndProbe != null)
                 _frameEndProbe.Arm(startedAt, sequence, cause,
-                    () => ObserveResourcesExpectedState(expectedScope), _log);
+                    savedPlan ? (Func<string>)ObserveSavedPlan : () => ObserveResourcesExpectedState(expectedScope), _log);
         }
 
         private string ObserveResourcesExpectedState(WorkspaceResourceScope expectedScope)
         {
             if (!ResourcesOpenForRuntime) return "missing:resources";
+            if (_savedPlanShown) return "superseded:saved-plan";
             if (_resourceScope != expectedScope) return "superseded:resource-scope";
             if (!ResourcesAccountingUsesNativeLayerForRuntime) return "mismatch:resource-layer";
             int cells = ResourcesVisibleAccountingCellsForRuntime.Length;

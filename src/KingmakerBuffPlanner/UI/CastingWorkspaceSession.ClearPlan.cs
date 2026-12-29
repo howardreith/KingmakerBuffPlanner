@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using KingmakerBuffPlanner.Planning;
 
@@ -74,6 +75,42 @@ namespace KingmakerBuffPlanner.UI
         }
 
         public void CancelClearPlan() { _pendingClearPlan = null; }
+
+        // Opening the question. The open workspace renders one snapshot for as
+        // long as it stays open, so who it shows is first compared with who is
+        // here; a difference is read afresh, and the question counts that.
+        internal ClearPlanConfirmation AskClearPlan(Func<CastingWorkspaceInputs> displayed,
+            Func<IEnumerable<string>> currentUnitIds, Action readAfresh)
+        {
+            string here = CurrentMembership(currentUnitIds);
+            if (CanClearPlan && here.Length != 0 && here != PartyView(displayed()).MembershipSignature) readAfresh();
+            return BeginClearPlan(displayed());
+        }
+
+        // The press that clears. The displayed snapshot can only agree with
+        // itself, so the party is read again here, once: the plan is cleared
+        // only while exactly the characters the question was about are here.
+        internal AuthoringEditResult ConfirmClearPlan(ClearPlanConfirmation confirmation,
+            Func<CastingWorkspaceInputs> displayed, Func<IEnumerable<string>> currentUnitIds, Action readAfresh)
+        {
+            if (!CanClearPlan) return ClearPlan(confirmation, displayed());
+            string here = CurrentMembership(currentUnitIds);
+            if (confirmation == null || here.Length == 0 || here != confirmation.Membership)
+            {
+                CancelClearPlan();
+                readAfresh();
+                return AuthoringEditResult.Refuse(PlannerText.Get(here.Length == 0 ? "clear.partyUnreadable"
+                    : "clear.partyChanged"));
+            }
+            return ClearPlan(confirmation, displayed());
+        }
+
+        // Empty when it cannot be established.
+        private static string CurrentMembership(Func<IEnumerable<string>> currentUnitIds)
+        {
+            try { return CurrentPartyPlanView.SignatureFor(currentUnitIds()); }
+            catch (Exception) { return string.Empty; }
+        }
 
         public AuthoringEditResult ClearPlan(ClearPlanConfirmation confirmation,
             CastingWorkspaceInputs inputs = null)

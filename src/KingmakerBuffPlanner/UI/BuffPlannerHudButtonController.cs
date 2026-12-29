@@ -37,7 +37,7 @@ namespace KingmakerBuffPlanner.UI
         private NativeHudButtonStyle _nativeStyle;
         private TooltipTrigger[] _nativeTooltips = new TooltipTrigger[0];
         private Button[] _buttons = new Button[0];
-        private Func<string>[] _tooltips = new Func<string>[0];
+        private HudTooltipRefresh _tooltipText;
         private int _listenerCount;
         private IngameMenuController _anchorController;
         private DeferredUiReadinessGate _readiness = new DeferredUiReadinessGate(2);
@@ -57,7 +57,7 @@ namespace KingmakerBuffPlanner.UI
         private bool _nativeTooltipActive;
         // Native UI finish (UI-09): the stepped enclosure the cells sit in
         // and the native art they are made from.
-        private static readonly string[] CellKinds = { "setup", "long", "important", "short" };
+        private static readonly string[] CellKinds = HudTooltipRefresh.Buttons;
         private static readonly Dictionary<string, HudCellArtResult> CellArtCache =
             new Dictionary<string, HudCellArtResult>(StringComparer.Ordinal);
         private static readonly Dictionary<int, HudPixels> NativeCellPixels = new Dictionary<int, HudPixels>();
@@ -73,8 +73,9 @@ namespace KingmakerBuffPlanner.UI
             ModLog log,
             Action openSetup,
             Action<string> quickExecute,
-            Func<string, string> routineTooltipOverride = null,
-            Func<bool> castingFirstForMoon = null)
+            Func<IEnumerable<string>, IReadOnlyList<string>> routineTooltipOverride,
+            Func<bool> castingFirstForMoon,
+            Func<HudTooltipState> tooltipState)
         {
             _session = session ?? throw new ArgumentNullException("session");
             _diagnostics = diagnostics ?? throw new ArgumentNullException("diagnostics");
@@ -83,11 +84,13 @@ namespace KingmakerBuffPlanner.UI
             _quickExecute = quickExecute ?? throw new ArgumentNullException("quickExecute");
             _routineTooltipOverride = routineTooltipOverride;
             _castingFirst = castingFirstForMoon;
+            _tooltipState = tooltipState ?? throw new ArgumentNullException("tooltipState");
         }
 
         // Casting-first mode describes its own plan; null keeps the classic
         // tooltip.
-        private readonly Func<string, string> _routineTooltipOverride;
+        private readonly Func<IEnumerable<string>, IReadOnlyList<string>> _routineTooltipOverride;
+        private readonly Func<HudTooltipState> _tooltipState;
 
         internal bool IsInstalled
         {
@@ -323,13 +326,8 @@ namespace KingmakerBuffPlanner.UI
             _nativeTooltips = _buttons.Select(button => button == null ? null :
                 button.GetComponent<TooltipTrigger>()).Where(trigger => trigger != null).ToArray();
             foreach (Button button in _buttons) button.interactable = false;
-            _tooltips = new Func<string>[]
-            {
-                SetupTooltip,
-                () => RoutineTooltip("long"),
-                () => RoutineTooltip("important"),
-                () => RoutineTooltip("short")
-            };
+            _tooltipText = new HudTooltipRefresh(_tooltipState, DescribeButtons, RefreshNativeTooltipText);
+            _tooltipText.Tick();
             _root.SetAsLastSibling();
             _installed = false;
             _candidateValidation.Reset();
@@ -355,24 +353,24 @@ namespace KingmakerBuffPlanner.UI
         {
             return new[]
             {
-                CreatePlannerButton("Setup", "setup", width, height, _openSetup,
-                    () => SetupTooltip()),
+                CreatePlannerButton("Setup", "setup", width, height, _openSetup),
                 CreatePlannerButton("Long", "long", width, height,
-                    () => _quickExecute("long"), () => RoutineTooltip("long")),
+                    () => _quickExecute("long")),
                 CreatePlannerButton("Important", "important", width, height,
-                    () => _quickExecute("important"), () => RoutineTooltip("important")),
+                    () => _quickExecute("important")),
                 CreatePlannerButton("Short", "short", width, height,
-                    () => _quickExecute("short"), () => RoutineTooltip("short"))
+                    () => _quickExecute("short"))
             };
         }
 
+        // Every frame: which buttons can be pressed, and nothing else. The
+        // tooltips follow their own changes (HudTooltipRefresh).
         internal void RefreshAvailability()
         {
             if (_buttons.Length != 4) return;
             _buttons[0].interactable = !_session.IsExecuting;
             for (int index = 1; index < 4; index++)
                 _buttons[index].interactable = !_session.IsExecuting;
-            RefreshNativeTooltipText();
         }
 
         internal HudCandidateTickResult Tick(UISectionHUDController hudHost)
@@ -458,6 +456,7 @@ namespace KingmakerBuffPlanner.UI
                 }
             }
             RefreshAvailability();
+            if (_tooltipText != null) _tooltipText.Tick();
             return _lastCandidateTickResult;
         }
 
@@ -504,7 +503,7 @@ namespace KingmakerBuffPlanner.UI
             _nativeTooltips = new TooltipTrigger[0];
             _nativeTooltipActive = false;
             _buttons = new Button[0];
-            _tooltips = new Func<string>[0];
+            _tooltipText = null;
             _listenerCount = 0;
             _anchorController = null;
             _nativeCluster = null;
@@ -602,8 +601,8 @@ namespace KingmakerBuffPlanner.UI
         {
             int index = routineId == "setup" ? 0 : routineId == "long" ? 1 :
                 routineId == "important" ? 2 : routineId == "short" ? 3 : -1;
-            return index < 0 || index >= _tooltips.Length || _tooltips[index] == null
-                ? string.Empty : TooltipTitle(routineId) + "\n" + _tooltips[index]();
+            return index < 0 || _tooltipText == null
+                ? string.Empty : TooltipTitle(routineId) + "\n" + _tooltipText.Read(index);
         }
 
         // Runtime evidence only: an owned cell ("setup", "long", "important",
@@ -706,17 +705,25 @@ namespace KingmakerBuffPlanner.UI
             return PlannerText.Get("hud.short");
         }
 
-        internal void RefreshNativeTooltipText()
+        private void RefreshNativeTooltipText(int index, string text)
         {
-            for (int index = 0; index < _nativeTooltips.Length; index++)
-            {
-                TooltipTrigger trigger = _nativeTooltips[index];
-                if (trigger == null || index >= _tooltips.Length || _tooltips[index] == null)
-                    continue;
-                string routineId = index == 0 ? "setup" : index == 1 ? "long" :
-                    index == 2 ? "important" : "short";
-                trigger.SetNameAndDescription(TooltipTitle(routineId), _tooltips[index]());
-            }
+            TooltipTrigger trigger = index < _nativeTooltips.Length ? _nativeTooltips[index] : null;
+            if (trigger != null) trigger.SetNameAndDescription(TooltipTitle(HudTooltipRefresh.Buttons[index]), text);
+        }
+
+        // The texts of the named buttons, the routines among them in one pass.
+        private IReadOnlyList<string> DescribeButtons(IReadOnlyList<string> buttons)
+        {
+            List<string> routines = buttons.Where(id => id != "setup").ToList();
+            IReadOnlyList<string> texts = null;
+            if (routines.Count != 0 && _routineTooltipOverride != null)
+                try { texts = _routineTooltipOverride(routines); }
+                catch (Exception exception)
+                {
+                    _log.Error("[KBP-HUD] casting-first tooltip failed.", exception);
+                }
+            return buttons.Select(id => id == "setup" ? SetupTooltip()
+                : texts != null ? texts[routines.IndexOf(id)] : RoutineTooltip(id)).ToList();
         }
 
         // v1.2 §5: the Setup (gear) button is the HUD's clearly labelled
@@ -735,8 +742,7 @@ namespace KingmakerBuffPlanner.UI
             string iconKind,
             float width,
             float height,
-            Action action,
-            Func<string> tooltip)
+            Action action)
         {
             // The native cell's own construction (Formation, kbpnui-facts-03):
             // the idle art on the button itself, which takes the hits, and
@@ -769,19 +775,15 @@ namespace KingmakerBuffPlanner.UI
             PlannerPointerSink sink = button.gameObject.AddComponent<PlannerPointerSink>();
             sink.Diagnostics = _diagnostics;
             sink.RoutineId = iconKind == "setup" ? string.Empty : iconKind;
-            TooltipTrigger nativeTooltip = null;
             // The sink is added first, so it hears the pointer before the
             // native trigger shows its text: the tooltip states the plan and
             // the party as they are now, not as they were at HUD install.
             sink.HoverChanged = active =>
             {
                 _nativeTooltipActive = active;
-                if (active && nativeTooltip != null && tooltip != null)
-                    nativeTooltip.SetNameAndDescription(TooltipTitle(iconKind), tooltip());
+                if (active && _tooltipText != null) _tooltipText.Enter(index);
             };
-            nativeTooltip = button.gameObject.AddComponent<TooltipTrigger>();
-            nativeTooltip.SetNameAndDescription(TooltipTitle(iconKind),
-                tooltip == null ? string.Empty : tooltip());
+            button.gameObject.AddComponent<TooltipTrigger>();
             return button;
         }
 
@@ -1094,16 +1096,6 @@ namespace KingmakerBuffPlanner.UI
 
         private string RoutineTooltip(string routineId)
         {
-            if (_routineTooltipOverride != null)
-            {
-                string casting = null;
-                try { casting = _routineTooltipOverride(routineId); }
-                catch (Exception exception)
-                {
-                    _log.Error("[KBP-HUD] casting-first tooltip failed.", exception);
-                }
-                if (casting != null) return casting;
-            }
             string name = PlannerText.Routine(routineId);
             if (_session.Model == null) return PlannerText.Get("hud.need.campaign", name);
             if (_session.IsExecuting)

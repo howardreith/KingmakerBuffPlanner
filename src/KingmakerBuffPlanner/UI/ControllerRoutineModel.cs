@@ -127,7 +127,9 @@ namespace KingmakerBuffPlanner.UI
         internal static readonly string[] RoutineIds = { "long", "important", "short" };
         private readonly CastingWorkspaceSession _session;
         // Null when the current party is not known: rows then show no count.
-        private readonly CurrentPartyPlanView _party;
+        private CurrentPartyCounts _party;
+        private object _countedPlan;
+        private readonly Func<IEnumerable<string>> _partyUnitIds;
         private readonly Func<string, bool> _run;
         private readonly Action _stop;
         private readonly Func<bool> _running;
@@ -142,11 +144,10 @@ namespace KingmakerBuffPlanner.UI
             Func<string, bool> run, Action stop, Func<bool> running, Func<string> activeRoutine, bool requiresConversion = false,
             Func<IEnumerable<string>> partyUnitIds = null)
         {
-            // Read when the menu opens, not on every drawn row; each opening
-            // builds a new model, and a press checks the party afresh.
-            if (session != null && partyUnitIds != null) _party = session.PartyViewForUnits(partyUnitIds());
             _requiresConversion = requiresConversion;
             _session = session;
+            _partyUnitIds = partyUnitIds;
+            Recount();
             _unavailable = unavailable;
             _run = run;
             _stop = stop;
@@ -200,6 +201,23 @@ namespace KingmakerBuffPlanner.UI
         {
             string id = RoutineIds[index];
             return _session == null ? PlannerText.Routine(id) : _session.RoutineDisplayName(id);
+        }
+
+        // Counted when the menu opens, after every run attempt (which can
+        // retire castings even when it is refused) and when the plan changed;
+        // never while drawing a row. A press checks the party afresh itself.
+        private void Recount()
+        {
+            _countedPlan = _session == null ? null : _session.Document;
+            _party = _session == null || _partyUnitIds == null ? null : _session.PartyCountsFor(_partyUnitIds());
+        }
+
+        // Cheap enough for every tick: one reference.
+        internal bool PlanChanged { get { return _session != null && !ReferenceEquals(_countedPlan, _session.Document); } }
+
+        internal void RecountChangedPlan()
+        {
+            if (PlanChanged) Recount();
         }
 
         internal string Row(int index)
@@ -290,14 +308,16 @@ namespace KingmakerBuffPlanner.UI
                 Message = _unavailable ?? PlannerText.Get("pad.configure.first");
                 return;
             }
-            if (!_run(RoutineIds[Focus]))
-                Message = PlannerText.Get("pad.wait.load");
+            bool answered = _run(RoutineIds[Focus]);
+            Recount();
+            if (!answered) Message = PlannerText.Get("pad.wait.load");
             if (Running) Focus = 3;
         }
 
         internal void ShowResult(string message)
         {
             Message = message ?? PlannerText.Get("pad.result.none");
+            Recount();
         }
     }
 

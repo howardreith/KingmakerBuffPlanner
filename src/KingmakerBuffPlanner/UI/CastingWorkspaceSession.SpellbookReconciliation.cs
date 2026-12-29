@@ -172,23 +172,31 @@ namespace KingmakerBuffPlanner.UI
         }
 
         internal const string SpellNoLongerKnown = "spell-no-longer-known";
+        internal const string SpellVersionUnavailable = "spell-version-unavailable";
 
         // The compiler finds no source for a forgotten spell and can only say
         // that the caster cannot cast it, or that the book does not match.
-        // Where the caster's own book proves the spell was forgotten, that is
-        // the reason every surface gives.
+        // Where the caster's own book proves that the spell was forgotten, or
+        // that only this metamagic version of it is gone, every surface gives
+        // that as the reason.
         private ExplicitCastingPlan WithForgottenSpells(ExplicitCastingPlan plan, CastingWorkspaceInputs inputs,
             CurrentPartyPlanView party)
         {
-            var forgotten = new HashSet<string>(party.Castings.Where(value =>
-                    SpellbookRemovalReconciliation.NoLongerKnown(value, inputs.SpellbookMembership))
-                .Select(value => value.CastingId), StringComparer.Ordinal);
-            if (forgotten.Count == 0) return plan;
-            return plan.WithCastings(plan.Castings.Select(value => !forgotten.Contains(value.CastingId) ? value
+            var missing = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (PlannedCasting casting in party.Castings)
+            {
+                string found = SpellbookRemovalReconciliation.MissingFromKnownBook(casting, inputs.SpellbookMembership);
+                if (found != null)
+                    missing[casting.CastingId] = found == SpellbookRemovalReconciliation.KnownVersionMissing
+                        ? SpellVersionUnavailable : SpellNoLongerKnown;
+            }
+            if (missing.Count == 0) return plan;
+            return plan.WithCastings(plan.Castings.Select(value => !missing.ContainsKey(value.CastingId) ? value
                 : value.With(value.Order, value.ReadinessReasons.Select(reason =>
                     reason.StartsWith("caster-not-capable", StringComparison.Ordinal) ||
                     reason.StartsWith("spellbook-constraint-unsatisfied", StringComparison.Ordinal)
-                        ? SpellNoLongerKnown + ":" + value.CasterUnitId : reason).ToList())));
+                        ? missing[value.CastingId] + ":" + value.CasterUnitId : reason)
+                    .Distinct(StringComparer.Ordinal).ToList())));
         }
 
         // The exact stored plan before the reconciliation's save (SaveProfile).

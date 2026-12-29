@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using KingmakerBuffPlanner.Planning;
 
 namespace KingmakerBuffPlanner.RuntimeTesting
 {
@@ -197,9 +198,18 @@ namespace KingmakerBuffPlanner.RuntimeTesting
         public List<string> RemovalStored { get; } = new List<string>();
         public string RemovalFooter { get; set; }
         public bool RemovalNoticeShown { get; set; }
-        // The forgotten spell's Long casting after the press: readiness and
-        // reason codes.
+        // "Readiness:reasons" of the forgotten spell's castings. Admission is
+        // what the Long press's own gate decided. The other two are compiled
+        // afterwards from fresh inputs, for Long and for Important, which was
+        // not pressed.
+        public string RemovalForgottenAdmission { get; set; }
         public string RemovalForgottenReadiness { get; set; }
+        public string RemovalForgottenImportantReadiness { get; set; }
+
+        internal static string StateOf(ResolvedCastingReadiness readiness, IEnumerable<string> reasons)
+        {
+            return readiness + ":" + string.Join(",", reasons.ToArray());
+        }
         // The reconciled plan the ordinary run evaluated, the exhausted
         // spell's casting still blocking, every other casting's saved intent
         // and order unchanged, and no resource pool changed by the press.
@@ -553,9 +563,9 @@ namespace KingmakerBuffPlanner.RuntimeTesting
 
         // A spontaneous caster's native removal of a known spell edits no
         // plan: every authored casting stays exactly as saved, with nothing
-        // removed, archived or announced, and the forgotten spell's own
-        // casting is blocked for that exact reason. The spell whose slots
-        // were all spent keeps its castings too.
+        // removed, archived or announced, and the forgotten spell's own two
+        // castings are blocked for exactly that reason and no other. The spell
+        // whose slots were all spent keeps its castings too.
         private IEnumerable<string> RemovalViolations()
         {
             var violations = new List<string>();
@@ -581,9 +591,13 @@ namespace KingmakerBuffPlanner.RuntimeTesting
             if (RemovalArchived) violations.Add("removal:archived");
             if (!string.IsNullOrEmpty(RemovalNotice) || RemovalNoticeShown)
                 violations.Add("removal:notice:" + (RemovalNotice ?? RemovalFooter ?? "none"));
-            if (RemovalForgottenReadiness == null ||
-                RemovalForgottenReadiness.IndexOf("spell-no-longer-known", StringComparison.Ordinal) < 0)
+            string forgotten = "Blocked:spell-no-longer-known:" + RemovalKnownCaster;
+            if (!string.Equals(RemovalForgottenAdmission, forgotten, StringComparison.Ordinal))
+                violations.Add("removal:forgotten-admission:" + (RemovalForgottenAdmission ?? "none"));
+            if (!string.Equals(RemovalForgottenReadiness, forgotten, StringComparison.Ordinal))
                 violations.Add("removal:forgotten-reason:" + (RemovalForgottenReadiness ?? "none"));
+            if (!string.Equals(RemovalForgottenImportantReadiness, forgotten, StringComparison.Ordinal))
+                violations.Add("removal:forgotten-important-reason:" + (RemovalForgottenImportantReadiness ?? "none"));
             if (!RemovalLongPlan.OrderBy(id => id, StringComparer.Ordinal).SequenceEqual(
                     SeedLongCastings.Concat(new[] { "rm-known-long" }).OrderBy(id => id, StringComparer.Ordinal)))
                 violations.Add("removal:long-plan:" + string.Join(",", RemovalLongPlan.ToArray()));

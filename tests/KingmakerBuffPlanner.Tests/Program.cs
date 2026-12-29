@@ -3782,7 +3782,7 @@ namespace KingmakerBuffPlanner.Tests
             if (!hud.Contains("NativeHudButtonStyle.Capture") ||
                 !hud.Contains("TooltipTrigger") ||
                 !hud.Contains("Color ink = Color.white") ||
-                !hud.Contains("nativeTooltip.SetNameAndDescription") ||
+                !hud.Contains("trigger.SetNameAndDescription(") ||
                 hud.Contains("KBP.InnerFrame") || hud.Contains("KBP.LowerAccent") ||
                 hud.Contains("CreateHudMessage") ||
                 hud.Contains("Color(0.961f, 0.820f, 0.420f") ||

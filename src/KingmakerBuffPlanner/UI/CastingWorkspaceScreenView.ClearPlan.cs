@@ -52,7 +52,7 @@ namespace KingmakerBuffPlanner.UI
         private void OpenClearPlan()
         {
             if (_disposed || ClearPlanOpen || _clearInput.BlocksBackground || NativeDescriptionBlocksWorkspace) return;
-            _clearConfirmation = _session.BeginClearPlan(_inputs());
+            _clearConfirmation = _session.AskClearPlan(_inputs, _currentUnitIds, ReadPartyAfresh);
             if (_clearConfirmation == null)
             { Feedback(_session.ClearPlanUnavailableReason, true); return; }
             CloseResources();
@@ -98,11 +98,23 @@ namespace KingmakerBuffPlanner.UI
         private void ConfirmClearPlan()
         {
             if (_disposed || !ClearPlanOpen || NativeDescriptionBlocksWorkspace || !_clearInput.Take(Time.frameCount)) return;
-            AuthoringEditResult result = _session.ClearPlan(_clearConfirmation, _inputs());
+            AuthoringEditResult result = _session.ConfirmClearPlan(_clearConfirmation, _inputs,
+                _currentUnitIds, ReadPartyAfresh);
             CloseClearPlan(result.Applied);
             ReportClearOutcome(result);
             RefreshView();
             RestoreClearFocus(result.Applied);
+        }
+
+        // Replaces the displayed snapshot. When the party cannot be read the
+        // earlier one stays on screen; nothing is edited either way.
+        private void ReadPartyAfresh()
+        {
+            try { _freshInputs(); }
+            catch (Exception exception)
+            {
+                _log("[KBP-WORKSPACE] Clear plan could not read the party again: " + exception.Message);
+            }
         }
 
         // Review P3: Clear is a command like any other (it does not go

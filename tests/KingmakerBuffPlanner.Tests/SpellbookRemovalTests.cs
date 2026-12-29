@@ -218,39 +218,42 @@ namespace KingmakerBuffPlanner.Tests
         // could not take the foreground): the same removal evidence plus a
         // cold press refused by the lock with nothing run or opened, and the
         // planner closed again.
+        private static PhysicalWorkspaceRecord GoodRemovalScenarioRecord()
+        {
+            var record = new PhysicalWorkspaceRecord
+            {
+                MoonExpectation = "removal", ColdSessionBeforeMoon = true, EditorNeverOpenedBeforeMoon = true,
+                MoonRunStarted = false, MoonWorkspaceStayedClosed = true, RemovalWorkspaceClosed = true,
+                MoonRefusal = "native-submission-disabled:runtime-test-session;Refused:Casting is locked."
+            };
+            record.SeedLongCastings.Add("seed-long-1");
+            record.RemovalAuthored.AddRange(new[] { "rm-known-long", "rm-known-important", "rm-other-book",
+                "rm-spent-important", "rm-unrelated-draft" });
+            record.RemovalKnownCaster = "unit-tartuccio";
+            record.RemovalSpentCaster = "unit-linzi";
+            record.RemovalKnownBefore = true;
+            record.RemovalKnownAfter = false;
+            record.RemovalSpentSlotsBefore = 2;
+            record.RemovalSpentSlotsAfter = 0;
+            record.RemovalSpentKnownAfter = true;
+            record.RemovalStatus = "Unchanged";
+            record.RemovalDurable = true;
+            record.RemovalForgottenAdmission = record.RemovalForgottenReadiness =
+                record.RemovalForgottenImportantReadiness = "Blocked:spell-no-longer-known:unit-tartuccio";
+            record.RemovalStored.AddRange(new[] { "seed-long-1", "rm-known-long", "rm-known-important", "rm-other-book", "rm-spent-important",
+                "rm-unrelated-draft" });
+            record.RemovalLongPlan.AddRange(new[] { "seed-long-1", "rm-known-long" });
+            record.RemovalBlockerReadiness = "Draft:caster-not-chosen";
+            record.RemovalIntentKept = true;
+            record.RemovalIntentDiff = string.Empty;
+            record.RemovalPoolsBefore = "unit-linzi|spellbook|book-linzi|spontaneous-1=0";
+            record.RemovalPoolsAfter = record.RemovalPoolsBefore;
+            return record;
+        }
+
         private static void TestRemovalScenarioJudgement()
         {
-            Func<PhysicalWorkspaceRecord> good = () =>
-            {
-                var record = new PhysicalWorkspaceRecord
-                {
-                    MoonExpectation = "removal", ColdSessionBeforeMoon = true, EditorNeverOpenedBeforeMoon = true,
-                    MoonRunStarted = false, MoonWorkspaceStayedClosed = true, RemovalWorkspaceClosed = true,
-                    MoonRefusal = "native-submission-disabled:runtime-test-session;Refused:Casting is locked."
-                };
-                record.SeedLongCastings.Add("seed-long-1");
-                record.RemovalAuthored.AddRange(new[] { "rm-known-long", "rm-known-important", "rm-other-book",
-                    "rm-spent-important", "rm-unrelated-draft" });
-                record.RemovalKnownCaster = "unit-tartuccio";
-                record.RemovalSpentCaster = "unit-linzi";
-                record.RemovalKnownBefore = true;
-                record.RemovalKnownAfter = false;
-                record.RemovalSpentSlotsBefore = 2;
-                record.RemovalSpentSlotsAfter = 0;
-                record.RemovalSpentKnownAfter = true;
-                record.RemovalStatus = "Unchanged";
-                record.RemovalDurable = true;
-                record.RemovalForgottenReadiness = "Blocked:spell-no-longer-known:unit";
-                record.RemovalStored.AddRange(new[] { "seed-long-1", "rm-known-long", "rm-known-important", "rm-other-book", "rm-spent-important",
-                    "rm-unrelated-draft" });
-                record.RemovalLongPlan.AddRange(new[] { "seed-long-1", "rm-known-long" });
-                record.RemovalBlockerReadiness = "Draft:caster-not-chosen";
-                record.RemovalIntentKept = true;
-                record.RemovalIntentDiff = string.Empty;
-                record.RemovalPoolsBefore = "unit-linzi|spellbook|book-linzi|spontaneous-1=0";
-                record.RemovalPoolsAfter = record.RemovalPoolsBefore;
-                return record;
-            };
+            Func<PhysicalWorkspaceRecord> good = GoodRemovalScenarioRecord;
             if (good().RemovalScenarioViolations().Count != 0)
                 throw new InvalidOperationException("A clean removal scenario was refused: " +
                     string.Join("|", good().RemovalScenarioViolations().ToArray()));
@@ -264,6 +267,8 @@ namespace KingmakerBuffPlanner.Tests
                 { "removal:workspace-not-closed", r => r.RemovalWorkspaceClosed = false },
                 { "removal:removed:rm-other-book",
                     r => r.RemovalRemoved.Add("rm-other-book") },
+                { "removal:forgotten-admission:not-omitted", r => r.RemovalForgottenAdmission = "not-omitted" },
+                { "removal:forgotten-important-reason:Ready:", r => r.RemovalForgottenImportantReadiness = "Ready:" },
                 { "removal:notice:none", r => r.RemovalNoticeShown = true },
                 { "removal:resources-changed-by-press",
                     r => r.RemovalPoolsAfter = "unit-linzi|spellbook|book-linzi|spontaneous-1=1" }
@@ -439,7 +444,8 @@ namespace KingmakerBuffPlanner.Tests
                 record.RemovalSpentKnownAfter = true;
                 record.RemovalStatus = "Unchanged";
                 record.RemovalDurable = true;
-                record.RemovalForgottenReadiness = "Blocked:spell-no-longer-known:unit";
+                record.RemovalForgottenAdmission = record.RemovalForgottenReadiness =
+                    record.RemovalForgottenImportantReadiness = "Blocked:spell-no-longer-known:unit-linzi";
                 record.RemovalStored.AddRange(record.SeedLongCastings.Concat(record.SeedImportantCastings)
                     .Concat(record.SeedShortCastings).Concat(new[] { "rm-known-long", "rm-known-important", "rm-other-book", "rm-spent-important",
                         "rm-unrelated-draft" }));
@@ -473,6 +479,8 @@ namespace KingmakerBuffPlanner.Tests
                 { "removal:notice:Removed 2", r => r.RemovalNotice = "Removed 2" },
                 { "removal:forgotten-reason:Blocked:caster-not-capable:unit",
                     r => r.RemovalForgottenReadiness = "Blocked:caster-not-capable:unit" },
+                { "removal:forgotten-admission:not-omitted", r => r.RemovalForgottenAdmission = "not-omitted" },
+                { "removal:forgotten-important-reason:Ready:", r => r.RemovalForgottenImportantReadiness = "Ready:" },
                 { "removal:notice:none", r => r.RemovalNoticeShown = true },
                 { "moon:not-refused-by-lock:none", r => r.MoonRefusal = null },
                 // The ordinary run must have evaluated the forgotten casting too.

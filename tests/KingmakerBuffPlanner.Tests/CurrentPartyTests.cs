@@ -40,6 +40,7 @@ namespace KingmakerBuffPlanner.Tests
             Run("current-party-prepared-removal-waits-for-return", () => TestCurrentPartyPrepared(root));
             Run("current-party-existing-protections-still-refuse", () => TestCurrentPartySafety(root));
             Run("current-party-text-in-both-languages", TestCurrentPartyText);
+            RunCurrentPartyReviewTests(root);
         }
 
         private const string PartyCampaign = "current-party-campaign";
@@ -588,7 +589,7 @@ namespace KingmakerBuffPlanner.Tests
                     boundary.Submissions == 0, "an unreadable party was cast for: " + refused.ReviewReason);
             }
             Expect(ProblemFiles(dir) == files && session.Document.Castings.Count == 45, "the plan was changed");
-            Expect(session.PartyViewForUnits(null) == null && session.PartyViewForUnits(new string[0]) == null,
+            Expect(session.PartyCountsFor(null) == null && session.PartyCountsFor(new string[0]) == null,
                 "a count is offered for an unreadable party");
             // Previewed with everyone, run alone: the run uses who is here.
             session.BuildGraph(full);
@@ -628,9 +629,8 @@ namespace KingmakerBuffPlanner.Tests
                 else
                 {
                     if (route == "workspace") { session.SelectRoutine("long"); session.BuildGraph(solo); }
-                    CurrentPartyPlanView party = session.PartyViewForUnits(ids());
-                    string tooltip = CastingRunPresentation.RoutineTooltip("Long", party.CountIn("long"),
-                        session.ExecutionMode, null, party.HiddenIn("long"));
+                    string tooltip = new HudRoutineTooltips(() => session, () => PartyCampaign, ids, () => false,
+                        () => false, () => null).Describe(new[] { "long" })[0];
                     Expect(tooltip.Contains("5") && !tooltip.Contains("45"), "tooltip: " + tooltip);
                     Expect(boundary.Submissions == 0 && ProblemFiles(dir) == files, "reading a tooltip did something");
                     CastingRunPolicy.Apply(session, null, "long", solo);

@@ -88,6 +88,7 @@
     <Compile Include="AutosaveLifecycleTests.cs" />
     <Compile Include="ClearPlanTests.cs" />
     <Compile Include="CurrentPartyTests.cs" />
+    <Compile Include="CurrentPartyReviewTests.cs" />
     <Compile Include="ClearPlanViewInputTests.cs" />
     <Compile Include="ClearRefreshTests.cs" />
     <Compile Include="WorkspaceFooterRefinementTests.cs" />
@@ -211,6 +212,7 @@
     <Compile Include="..\..\src\KingmakerBuffPlanner\UI\CastingWorkspaceSession.cs"><Link>UI\CastingWorkspaceSession.cs</Link></Compile>
     <Compile Include="..\..\src\KingmakerBuffPlanner\UI\CastingWorkspaceSession.ClearPlan.cs"><Link>UI\CastingWorkspaceSession.ClearPlan.cs</Link></Compile>
     <Compile Include="..\..\src\KingmakerBuffPlanner\UI\CastingWorkspaceSession.CurrentParty.cs"><Link>UI\CastingWorkspaceSession.CurrentParty.cs</Link></Compile>
+    <Compile Include="..\..\src\KingmakerBuffPlanner\UI\HudTooltips.cs"><Link>UI\HudTooltips.cs</Link></Compile>
     <Compile Include="..\..\src\KingmakerBuffPlanner\UI\CastingWorkspaceSession.Graph.cs"><Link>UI\CastingWorkspaceSession.Graph.cs</Link></Compile>
     <Compile Include="..\..\src\KingmakerBuffPlanner\UI\CastingWorkspaceResources.cs"><Link>UI\CastingWorkspaceResources.cs</Link></Compile>
     <Compile Include="..\..\src\KingmakerBuffPlanner\UI\CastingWorkspaceSession.DirectManipulation.cs"><Link>UI\CastingWorkspaceSession.DirectManipulation.cs</Link></Compile>

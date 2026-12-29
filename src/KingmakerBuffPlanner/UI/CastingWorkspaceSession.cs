@@ -1770,6 +1770,11 @@ namespace KingmakerBuffPlanner.UI
             return accepted;
         }
 
+        // What the last attempt's own gate decided, for runtime evidence: a
+        // plan compiled afterwards is not what was admitted. Null when the
+        // attempt was refused before its gate.
+        internal CastingApplyDecision LastAdmissionForRuntime { get; private set; }
+
         public WorkspaceApplyResult Apply(
             CastingApplyMode mode,
             string scopeRoutineId,
@@ -1794,6 +1799,7 @@ namespace KingmakerBuffPlanner.UI
                     "persistence-failed:" + (_autosaveStatus ?? "unknown"), null, null)
                 : ApplyCore(mode, scopeRoutineId, inputs);
             result.SpellbookReconciliation = reconciliation;
+            LastAdmissionForRuntime = result.GateDecision;
             if (!result.Allowed && result.BlockingCastings.Count != 0 &&
                 mode == CastingApplyMode.Ordinary)
             {

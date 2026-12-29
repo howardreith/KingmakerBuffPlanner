@@ -85,6 +85,13 @@ namespace KingmakerBuffPlanner.Domain.Providers
                 metamagicMask.ToString(CultureInfo.InvariantCulture);
         }
 
+        // The spell itself, with whatever metamagic.
+        public bool HoldsAnyVersion(string baseAbilityGuid)
+        {
+            return !string.IsNullOrEmpty(baseAbilityGuid) &&
+                _copies.Keys.Any(key => key.StartsWith(baseAbilityGuid + "|", StringComparison.Ordinal));
+        }
+
         public int Copies(string memberKey)
         {
             int copies;

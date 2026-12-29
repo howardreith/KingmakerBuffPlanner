@@ -1435,7 +1435,8 @@ function Assert-KbpRemovalEvidence {
         'removalSpentSlotsAfter', 'removalSpentKnownAfter', 'removalStatus', 'removalDurable', 'removalRemoved',
         'removalArchived', 'removalStored', 'removalNotice', 'removalNoticeShown', 'removalLongPlan',
         'removalBlockerReadiness', 'removalIntentKept', 'removalIntentDiff', 'removalPoolsBefore',
-        'removalPoolsAfter', 'removalForgottenReadiness')
+        'removalPoolsAfter', 'removalForgottenAdmission', 'removalForgottenReadiness',
+        'removalForgottenImportantReadiness')
     $names = @($record.PSObject.Properties | ForEach-Object Name)
     $missingRemoval = @($removalKeys | Where-Object { $names -cnotcontains $_ })
     if ($missingRemoval.Count -ne 0) {
@@ -1445,6 +1446,9 @@ function Assert-KbpRemovalEvidence {
     $stored = @($record.removalStored | ForEach-Object { [string]$_ })
     $seeds = @(@($record.seedLongCastings) + @($record.seedImportantCastings) + @($record.seedShortCastings) |
         ForEach-Object { [string]$_ })
+    # The whole state of the intended caster's casting: at the press's own gate
+    # (Long), and compiled afterwards for Long and Important.
+    $forgotten = 'Blocked:spell-no-longer-known:' + [string]$record.removalKnownCaster
     if (@($record.removalAuthored).Count -ne 5 -or
         [string]::IsNullOrEmpty([string]$record.removalKnownCaster) -or
         [string]$record.removalKnownCaster -ceq [string]$record.removalSpentCaster -or
@@ -1461,7 +1465,9 @@ function Assert-KbpRemovalEvidence {
         @($seeds | Where-Object { $stored -cnotcontains $_ }).Count -ne 0 -or
         [bool]$record.removalArchived -or
         -not [string]::IsNullOrEmpty([string]$record.removalNotice) -or [bool]$record.removalNoticeShown -or
-        ([string]$record.removalForgottenReadiness).IndexOf('spell-no-longer-known', [StringComparison]::Ordinal) -lt 0) {
+        [string]$record.removalForgottenAdmission -cne $forgotten -or
+        [string]$record.removalForgottenReadiness -cne $forgotten -or
+        [string]$record.removalForgottenImportantReadiness -cne $forgotten) {
         throw "The $Label did not keep every saved casting with the forgotten spell's own blocked for that reason: $path"
     }
     # The ordinary run evaluated the whole plan (Long holds the seed

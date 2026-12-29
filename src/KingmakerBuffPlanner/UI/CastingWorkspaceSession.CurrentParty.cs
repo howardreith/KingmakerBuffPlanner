@@ -65,6 +65,32 @@ namespace KingmakerBuffPlanner.UI
         }
     }
 
+    // The complete-plan list's own frame evidence: its rows are castings, not
+    // the resource pools the ordinary dialog counts.
+    internal static class SavedPlanEvidence
+    {
+        internal const string RowPrefix = "Saved.";
+
+        internal static bool IsRow(string rowName)
+        {
+            return rowName != null && rowName.StartsWith(RowPrefix, StringComparison.Ordinal);
+        }
+
+        // Cells are "row/column=text", only those the player can see.
+        internal static string Describe(bool open, int castings, bool rowsOnLayer, bool labelsShown,
+            string[] visibleCells)
+        {
+            if (!open) return "missing:saved-plan";
+            if (!labelsShown) return "mismatch:saved-plan-column-labels";
+            if (castings == 0) return "confirmed:saved-plan:empty";
+            if (!rowsOnLayer) return "mismatch:saved-plan-layer";
+            List<string> rows = (visibleCells ?? new string[0]).Select(value => value.Split('/')[0])
+                .Where(IsRow).Distinct(StringComparer.Ordinal).ToList();
+            return rows.Count == 0 ? "mismatch:no-visible-saved-castings"
+                : "confirmed:saved-plan:rows=" + rows.Count + ",visibleCells=" + visibleCells.Length;
+        }
+    }
+
     // The session's editing and reading boundary for the current party. Every
     // consumer (graph, forecast, gate, run, resources, clicks, moves) reads
     // the one CurrentPartyPlanView built from the inputs it was given; edits
@@ -115,10 +141,9 @@ namespace KingmakerBuffPlanner.UI
         // For surfaces that must not run discovery (HUD tooltip, controller
         // menu): counts for exactly these unit IDs, or null when the party
         // could not be read.
-        internal CurrentPartyPlanView PartyViewForUnits(IEnumerable<string> presentUnitIds)
+        internal CurrentPartyCounts PartyCountsFor(IEnumerable<string> presentUnitIds)
         {
-            CurrentPartyPlanView view = CurrentPartyPlanView.ForUnits(_authoring.Document, presentUnitIds);
-            return view.Known ? view : null;
+            return CurrentPartyCounts.For(_authoring.Document, presentUnitIds);
         }
 
         // A focused casting whose people have left is no longer the subject of
@@ -130,9 +155,8 @@ namespace KingmakerBuffPlanner.UI
             CancelGraphEditIntent();
         }
 
-        // Before a render: anything selected that names someone who left, or a
-        // buff only their castings listed, is let go. Choices about characters
-        // who are still here stay.
+        // Before a render: anything selected that names someone who left is let
+        // go. Choices about characters who are still here stay.
         private void SettleSelectionForParty(CastingWorkspaceInputs inputs)
         {
             _lastInputs = inputs;
@@ -149,16 +173,29 @@ namespace KingmakerBuffPlanner.UI
             if (Draft.Origin != null && !Draft.Origin.IsCasterCentered &&
                 !party.IsPresent(Draft.Origin.AnchorUnitId))
                 Draft.Origin = null;
-            if (party.HiddenCount == 0 || ProblemNavigation.Active || string.IsNullOrEmpty(SelectedSourceId))
-                return;
-            string selected = SelectedSourceId;
-            if (!_authoring.Document.Castings.Any(value => party.Hides(value.CastingId) &&
-                    string.Equals(value.SourceId, selected, StringComparison.Ordinal)) ||
-                BuildSourceOptions(inputs, selected).Any(value =>
-                    string.Equals(value.SourceId, selected, StringComparison.Ordinal)))
-                return;
+        }
+
+        // Before the workspace draws its buff list.
+        private void SettleBuffSelection(CastingWorkspaceInputs inputs)
+        {
+            // The buff selected must be one the list offers, whether its last
+            // provider left or its last casting was removed. Navigating a
+            // refused run keeps showing the casting it names.
+            if (!PartyView(inputs).Known || ProblemNavigation.Active || string.IsNullOrEmpty(SelectedSourceId) ||
+                SourceIsListed(inputs, SelectedSourceId)) return;
             string first = FirstSourceId(inputs);
-            if (!string.IsNullOrEmpty(first)) SelectGraphBuff(first, inputs);
+            SelectGraphBuff(!string.IsNullOrEmpty(first) && SourceIsListed(inputs, first) ? first : string.Empty, inputs);
+        }
+
+        // Whether someone here provides this buff or a casting here needs it
+        // (a repair entry): what BuildSourceOptions lists, without building it.
+        private bool SourceIsListed(CastingWorkspaceInputs inputs, string sourceId)
+        {
+            if (inputs.EffectsBySource == null || inputs.ProviderOptions == null) return true;
+            return PartyView(inputs).Castings.Any(value =>
+                    string.Equals(value.SourceId, sourceId, StringComparison.Ordinal)) ||
+                inputs.ProviderOptions.Any(option => option != null && option.Provider != null &&
+                    OptionServesSource(inputs, option, sourceId));
         }
 
         // Castings of the current party whose buff nobody here provides any

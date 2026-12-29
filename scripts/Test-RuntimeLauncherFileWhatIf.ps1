@@ -526,7 +526,9 @@ try {
             @($record.seedShortCastings) + @('rm-known-long', 'rm-known-important', 'rm-other-book',
                 'rm-spent-important', 'rm-unrelated-draft'))
         $record.removalNotice = ''; $record.removalNoticeShown = $false
+        $record.removalForgottenAdmission = 'Blocked:spell-no-longer-known:unit-linzi'
         $record.removalForgottenReadiness = 'Blocked:spell-no-longer-known:unit-linzi'
+        $record.removalForgottenImportantReadiness = 'Blocked:spell-no-longer-known:unit-linzi'
         $record.removalLongPlan = @('seed-long-1', 'rm-known-long'); $record.removalBlockerReadiness = 'Draft:caster-not-chosen'
         $record.removalIntentKept = $true; $record.removalIntentDiff = ''
         $record.removalPoolsBefore = 'unit-linzi|spontaneous|1=0'; $record.removalPoolsAfter = 'unit-linzi|spontaneous|1=0'
@@ -670,6 +672,18 @@ try {
             $r.removalBlockerReadiness = 'Ready:'; Write-KbpJsonAtomic (Join-Path $d 'physical-workspace.json') $r })
         'removal-forgotten-vague' = @('removal', { param($d) $r = Read-KbpJson (Join-Path $d 'physical-workspace.json')
             $r.removalForgottenReadiness = 'Blocked:caster-not-capable:unit-linzi'
+            Write-KbpJsonAtomic (Join-Path $d 'physical-workspace.json') $r })
+        'removal-forgotten-ready' = @('removal', { param($d) $r = Read-KbpJson (Join-Path $d 'physical-workspace.json')
+            $r.removalForgottenReadiness = 'Ready:spell-no-longer-known:unit-linzi'
+            Write-KbpJsonAtomic (Join-Path $d 'physical-workspace.json') $r })
+        'removal-forgotten-wrong-caster' = @('removal', { param($d) $r = Read-KbpJson (Join-Path $d 'physical-workspace.json')
+            $r.removalForgottenReadiness = 'Blocked:spell-no-longer-known:unit-tartuccio'
+            Write-KbpJsonAtomic (Join-Path $d 'physical-workspace.json') $r })
+        'removal-forgotten-not-admitted-so' = @('removal', { param($d) $r = Read-KbpJson (Join-Path $d 'physical-workspace.json')
+            $r.removalForgottenAdmission = 'not-omitted'
+            Write-KbpJsonAtomic (Join-Path $d 'physical-workspace.json') $r })
+        'removal-forgotten-important-ready' = @('removal', { param($d) $r = Read-KbpJson (Join-Path $d 'physical-workspace.json')
+            $r.removalForgottenImportantReadiness = 'Ready:'
             Write-KbpJsonAtomic (Join-Path $d 'physical-workspace.json') $r })
         'removal-same-caster' = @('removal', { param($d) $r = Read-KbpJson (Join-Path $d 'physical-workspace.json')
             $r.removalSpentCaster = $r.removalKnownCaster; Write-KbpJsonAtomic (Join-Path $d 'physical-workspace.json') $r })

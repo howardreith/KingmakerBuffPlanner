@@ -2143,10 +2143,10 @@ namespace KingmakerBuffPlanner.Tests
             if (!root.Contains("() => (_screen != null && _screen.IsOpen) || _castingWorkspace != null,") ||
                 !root.Contains("PlannerScreenLifecycleState.Open) || _castingWorkspace != null,"))
                 throw new InvalidOperationException("The spellbook handoff ignores the casting-first workspace.");
-            if (!root.Contains("if (session != null && !string.Equals(session.CampaignId, loadedCampaignId,") ||
-                System.Text.RegularExpressions.Regex.Matches(root, "_lastCastingPress\\[PressKey\\(session, routineId\\)\\]").Count != 2 ||
-                !root.Contains("_lastCastingPress.TryGetValue(PressKey(session, routineId), out last);") ||
-                System.Text.RegularExpressions.Regex.IsMatch(root, "_lastCastingPress\\[routineId\\]"))
+            // Whose campaign a tooltip or result belongs to is behaviour:
+            // current-party-hud-text-follows-every-change.
+            if (System.Text.RegularExpressions.Regex.Matches(root, "_hudTooltips\\.RecordPress\\(session, routineId, ").Count != 2 ||
+                !root.Contains("new HudRoutineTooltips(() => CastingSession, LoadedCampaignId,"))
                 throw new InvalidOperationException("The HUD tooltip can describe another campaign.");
         }
 

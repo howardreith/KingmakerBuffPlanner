@@ -306,6 +306,7 @@ namespace KingmakerBuffPlanner.UI
             // plan: the two budget views the addendum requires. The caster
             // lane's counts come from the one-pass plan's own ledger.
             SettleSelectionForParty(inputs);
+            SettleBuffSelection(inputs);
             CurrentPartyPlanView party = PartyView(inputs);
             ExplicitCastingPlan plan = Compile(inputs, SelectedRoutineId, false);
             CastingApplyDecision routineGate = _gate.Evaluate(

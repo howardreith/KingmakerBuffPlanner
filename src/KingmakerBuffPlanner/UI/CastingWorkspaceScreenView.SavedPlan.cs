@@ -17,6 +17,7 @@ namespace KingmakerBuffPlanner.UI
         private TMP_Text _resourcesHeading;
         private bool _savedPlanShown;
         private RectTransform _savedPlanReveal;
+        private RectTransform _savedPlanColumns;
 
         // On the routine row's free right end, under the header's ready count
         // and clear of its notice, Retry save and Close.
@@ -68,12 +69,9 @@ namespace KingmakerBuffPlanner.UI
             int total = routines.Sum(routine => routine.Castings.Count);
             int hidden = routines.Sum(routine => routine.HiddenCount);
             _resourcesSummary.text = PlannerText.Get("party.plan.summary", total, hidden);
-            _resourcesSaveStatus.text = string.Empty;
+            ShowDetailSaveStatus();
             float position = _resourcesScroll == null ? 1f : _resourcesScroll.verticalNormalizedPosition;
             KingmakerUiFactory.DestroyChildren(_resourcesContent);
-            SavedPlanRow("Columns", PlannerText.Get("party.plan.position"), PlannerText.Get("party.plan.buff"),
-                PlannerText.Get("party.plan.caster"), PlannerText.Get("party.plan.target"),
-                PlannerText.Get("party.plan.reason"), PlannerTextRole.Strong, false);
             _savedPlanReveal = null;
             foreach (WorkspaceSavedRoutine routine in routines)
             {
@@ -88,19 +86,64 @@ namespace KingmakerBuffPlanner.UI
                 if (string.Equals(routine.RoutineId, _session.SelectedRoutineId, StringComparison.Ordinal))
                     _savedPlanReveal = heading.rectTransform;
                 foreach (WorkspaceSavedCasting casting in routine.Castings)
-                    SavedPlanRow("Saved." + casting.CastingId, casting.PositionLabel, casting.Buff, casting.Caster,
-                        casting.Target, casting.Absence, PlannerTextRole.Body, casting.Hidden);
+                    KingmakerUiFactory.AddLayout(SavedPlanRow(_resourcesContent, SavedPlanEvidence.RowPrefix +
+                        casting.CastingId, casting.PositionLabel, casting.Buff, casting.Caster, casting.Target,
+                        casting.Absence, PlannerTextRole.Body, casting.Hidden), 30f);
             }
             Canvas.ForceUpdateCanvases();
             if (_resourcesScroll != null) _resourcesScroll.verticalNormalizedPosition = position;
         }
 
-        private void SavedPlanRow(string name, string position, string buff, string caster, string target,
-            string reason, PlannerTextRole role, bool hidden)
+        // The column labels stay in view above the list, over the same columns:
+        // inset by the list's margin, border and padding, and its scrollbar.
+        private void ShowSavedPlanColumns(bool shown)
         {
-            RectTransform row = KingmakerUiFactory.CreateRect(name, _resourcesContent);
+            if (_savedPlanColumns != null) _savedPlanColumns.gameObject.SetActive(shown);
+            if (!shown || _savedPlanColumns != null) return;
+            _savedPlanColumns = SavedPlanRow(_resourcesDialog, "SavedPlanColumns", PlannerText.Get("party.plan.position"),
+                PlannerText.Get("party.plan.buff"), PlannerText.Get("party.plan.caster"),
+                PlannerText.Get("party.plan.target"), PlannerText.Get("party.plan.reason"), PlannerTextRole.Strong, false);
+            KingmakerUiFactory.SetAnchors(_savedPlanColumns, 0f, 1f, 1f, 1f, 29f, 45f, 0f, 0f);
+            _savedPlanColumns.pivot = new Vector2(0.5f, 1f);
+            _savedPlanColumns.sizeDelta = new Vector2(-74f, 28f);
+            _savedPlanColumns.anchoredPosition = new Vector2(-8f, -120f);
+        }
+
+        // Rows of the list that the player can see, for runtime evidence.
+        internal string[] SavedPlanVisibleCellsForRuntime
+        {
+            get
+            {
+                if (!ResourcesOpenForRuntime || !_savedPlanShown || _resourcesContent == null ||
+                    _resourcesScroll == null || _resourcesScroll.viewport == null) return new string[0];
+                Canvas.ForceUpdateCanvases();
+                return VisibleDetailCells(IsSavedPlanCell, _resourcesScroll.viewport.rect);
+            }
+        }
+
+        private static bool IsSavedPlanCell(TMP_Text text)
+        {
+            return text != null && text.transform.parent != null &&
+                SavedPlanEvidence.IsRow(text.transform.parent.name);
+        }
+
+        private string ObserveSavedPlan()
+        {
+            if (!ResourcesOpenForRuntime || !_savedPlanShown)
+                return SavedPlanEvidence.Describe(false, 0, false, false, null);
+            TMP_Text[] rows = _resourcesContent.GetComponentsInChildren<TMP_Text>(false).Where(IsSavedPlanCell).ToArray();
+            TMP_Text[] labels = _savedPlanColumns == null ? new TMP_Text[0]
+                : _savedPlanColumns.GetComponentsInChildren<TMP_Text>(false);
+            return SavedPlanEvidence.Describe(true, _session.Document.Castings.Count, OnNativeLayer(rows), OnNativeLayer(labels) &&
+                labels.Length == 5 && labels.All(text => text.isActiveAndEnabled && !string.IsNullOrWhiteSpace(text.text)),
+                SavedPlanVisibleCellsForRuntime);
+        }
+
+        private RectTransform SavedPlanRow(RectTransform parent, string name, string position, string buff,
+            string caster, string target, string reason, PlannerTextRole role, bool hidden)
+        {
+            RectTransform row = KingmakerUiFactory.CreateRect(name, parent);
             row.gameObject.layer = _uiLayer;
-            KingmakerUiFactory.AddLayout(row, 30f);
             string[] names = { "Position", "Buff", "Caster", "Target", "Reason" };
             string[] values = { position, buff, caster, target, reason };
             float[] edges = { 0f, 0.07f, 0.33f, 0.50f, 0.68f, 1f };
@@ -118,6 +161,7 @@ namespace KingmakerBuffPlanner.UI
                 KingmakerUiFactory.SetAnchors(text.rectTransform, edges[index], 0f, edges[index + 1], 1f,
                     4f, 4f, 0f, 0f);
             }
+            return row;
         }
     }
 }

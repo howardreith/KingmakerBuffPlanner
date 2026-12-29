@@ -43,6 +43,7 @@ namespace KingmakerBuffPlanner.Planning
 
         private CurrentPartyPlanView(CastingPlanDocument saved, HashSet<string> present)
         {
+            ViewsBuilt++;
             Saved = saved;
             _present = present;
             Known = present != null;
@@ -76,15 +77,32 @@ namespace KingmakerBuffPlanner.Planning
                 : snapshot.Units.Where(unit => unit != null).Select(unit => unit.UnitId));
         }
 
-        // For a caller that knows only who is here (a HUD tooltip); null or
-        // empty means the party could not be read.
+        // For a caller that knows only who is here; null or empty means the
+        // party could not be read. A label needs CurrentPartyCounts instead.
         public static CurrentPartyPlanView ForUnits(CastingPlanDocument saved, IEnumerable<string> presentUnitIds)
         {
             if (saved == null) throw new ArgumentNullException("saved");
+            return new CurrentPartyPlanView(saved, PresentSet(presentUnitIds));
+        }
+
+        // Null: nobody could be read, so who is here is unknown.
+        internal static HashSet<string> PresentSet(IEnumerable<string> presentUnitIds)
+        {
             HashSet<string> present = presentUnitIds == null ? null : new HashSet<string>(
                 presentUnitIds.Where(id => !string.IsNullOrEmpty(id)), StringComparer.Ordinal);
-            return new CurrentPartyPlanView(saved, present == null || present.Count == 0 ? null : present);
+            return present == null || present.Count == 0 ? null : present;
         }
+
+        // The signature MembershipSignature has for exactly these units; empty
+        // when the party could not be read.
+        internal static string SignatureFor(IEnumerable<string> presentUnitIds)
+        {
+            return SignatureOf(PresentSet(presentUnitIds));
+        }
+
+        // Work a test can count: neither may grow on an idle frame.
+        internal static int ViewsBuilt;
+        internal static int TemporaryDocumentsBuilt;
 
         // False: who is here could not be established, so nothing is hidden
         // and nothing may be cast.
@@ -141,7 +159,7 @@ namespace KingmakerBuffPlanner.Planning
 
         // Only an assigned character can be absent. A casting with no caster
         // is unfinished work, not someone away.
-        private static CurrentPartyAbsence AbsenceIn(PlannedCasting casting, HashSet<string> present)
+        internal static CurrentPartyAbsence AbsenceIn(PlannedCasting casting, HashSet<string> present)
         {
             var absence = CurrentPartyAbsence.None;
             if (casting.CasterUnitId != null && !present.Contains(casting.CasterUnitId))
@@ -160,6 +178,7 @@ namespace KingmakerBuffPlanner.Planning
 
         private static CastingPlanDocument Renumbered(CastingPlanDocument saved, IEnumerable<PlannedCasting> included)
         {
+            TemporaryDocumentsBuilt++;
             var next = new Dictionary<string, int>(StringComparer.Ordinal);
             var copies = new List<PlannedCasting>();
             foreach (PlannedCasting casting in included)
@@ -177,6 +196,46 @@ namespace KingmakerBuffPlanner.Planning
         {
             return present == null ? string.Empty
                 : string.Join("\n", present.OrderBy(id => id, StringComparer.Ordinal).ToArray());
+        }
+    }
+
+    // How many castings of each routine apply now and how many are hidden, for
+    // a label: one pass over the saved plan, by the same rule as the view, with
+    // no renumbered copy of it.
+    public sealed class CurrentPartyCounts
+    {
+        private readonly Dictionary<string, int> _here = new Dictionary<string, int>(StringComparer.Ordinal);
+        private readonly Dictionary<string, int> _hidden = new Dictionary<string, int>(StringComparer.Ordinal);
+
+        // Counting passes, for the same tests as CurrentPartyPlanView.ViewsBuilt.
+        internal static int Passes;
+
+        private CurrentPartyCounts(CastingPlanDocument saved, HashSet<string> present)
+        {
+            Passes++;
+            foreach (PlannedCasting casting in saved.Castings)
+            {
+                Dictionary<string, int> counts = CurrentPartyPlanView.AbsenceIn(casting, present) ==
+                    CurrentPartyAbsence.None ? _here : _hidden;
+                counts[casting.RoutineId] = In(counts, casting.RoutineId) + 1;
+            }
+        }
+
+        // Null when the party could not be read: no count is then true.
+        public static CurrentPartyCounts For(CastingPlanDocument saved, IEnumerable<string> presentUnitIds)
+        {
+            if (saved == null) throw new ArgumentNullException("saved");
+            HashSet<string> present = CurrentPartyPlanView.PresentSet(presentUnitIds);
+            return present == null ? null : new CurrentPartyCounts(saved, present);
+        }
+
+        public int CountIn(string routineId) { return In(_here, routineId); }
+        public int HiddenIn(string routineId) { return In(_hidden, routineId); }
+
+        private static int In(Dictionary<string, int> counts, string routineId)
+        {
+            int count;
+            return routineId != null && counts.TryGetValue(routineId, out count) ? count : 0;
         }
     }
 }

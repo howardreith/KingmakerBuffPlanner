@@ -77,6 +77,7 @@ namespace KingmakerBuffPlanner.Planning
         public const string UndoRestored = "undo-restored-same-observation";
         public const string SpellUnresolved = "spell-not-in-this-game";
         public const string KnownSpellForgotten = "known-spell-forgotten";
+        public const string KnownVersionMissing = "known-spell-version-missing";
         public const string OutsideCurrentParty = "outside-current-party";
 
         public static SpellbookReconciliationDecision Decide(
@@ -108,13 +109,15 @@ namespace KingmakerBuffPlanner.Planning
             return new SpellbookReconciliationDecision(removals, kept);
         }
 
-        // Whether the casting's own spontaneous book was completely read and
-        // positively no longer holds its spell.
-        public static bool NoLongerKnown(PlannedCasting casting, PartySpellbookMembership membership)
+        // What the casting's own spontaneous book, completely read, positively
+        // no longer holds: KnownSpellForgotten (no version of the spell) or
+        // KnownVersionMissing (the spell, but not with this metamagic). Null
+        // when it holds the casting's spell or proves nothing.
+        public static string MissingFromKnownBook(PlannedCasting casting, PartySpellbookMembership membership)
         {
             string reason;
             Evaluate(casting, membership, null, out reason);
-            return reason == KnownSpellForgotten;
+            return reason == KnownSpellForgotten || reason == KnownVersionMissing ? reason : null;
         }
 
         private static SpellbookRemovalCandidate Evaluate(PlannedCasting casting,
@@ -168,7 +171,8 @@ namespace KingmakerBuffPlanner.Planning
             }
             if (book.Kind != SpellbookMembershipKind.Prepared)
             {
-                reason = KnownSpellForgotten;
+                reason = book.HoldsAnyVersion(casting.Ability.BaseAbilityGuid)
+                    ? KnownVersionMissing : KnownSpellForgotten;
                 return null;
             }
             string observation = casting.CasterUnitId + "|" + casting.SpellbookGuid + "|" +

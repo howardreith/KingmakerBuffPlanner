@@ -737,6 +737,17 @@ namespace KingmakerBuffPlanner.UI
             return PlannerText.Get("footer.save.other", value);
         }
 
+        // The save line of a dialog over the workspace: empty while the plan
+        // is on disk, else the problem and how to recover.
+        internal static string DetailSaveStatus(string saveState)
+        {
+            string problem = SaveProblem(saveState);
+            if (problem == null) return string.Empty;
+            string recovery = RecoveryAction(saveState);
+            return recovery == null ? problem : problem +
+                PlannerText.Get("workspace.notice.resourceRecovery", RecoveryCaption(recovery));
+        }
+
         // The exceptional recovery action for the save state, or null.
         public static string RecoveryAction(string saveState)
         {
@@ -835,6 +846,8 @@ namespace KingmakerBuffPlanner.UI
                 case "caster-not-capable": return PlannerText.Get("reason.caster-not-capable");
                 case CastingWorkspaceSession.SpellNoLongerKnown:
                     return PlannerText.Get("reason.spell-no-longer-known");
+                case CastingWorkspaceSession.SpellVersionUnavailable:
+                    return PlannerText.Get("reason.spell-version-unavailable");
                 case ItemSourceResolution.Missing:
                     return PlannerText.Get("reason.item.Missing");
                 case ItemSourceResolution.Ambiguous:
