@@ -270,8 +270,8 @@ the planner or press a routine, with the spellbook closed. The edit saves
 itself, and a notice at the top says what it did, for example: "Removed 2 Mind Blank
 castings: no longer prepared in Felix's and Leinna's spellbooks. Undo
 available." **Undo** brings them back, and they then stay until that
-spellbook changes again. The plan from before the first such removal is kept
-beside it (`*.pre-spellbook-removal`).
+spellbook changes again or the game is restarted. The plan from before such a
+removal is kept beside it (`*.pre-spellbook-removal.orig`, later ones numbered).
 
 A spontaneous caster who no longer knows a spell (retraining) keeps its
 castings (after 0.6.25; earlier versions removed them). They stay visible and
@@ -363,15 +363,15 @@ earlier look for that part.
   followed by visible named lines for every uncast entry, including its caster,
   recipient/group and reason. A no-op or refusal logs once even if the planner
   is already open. Availability refusals never force the planner open or steal
-  input; an open planner retains its footer/card feedback. Explicitly opening
+  input; an open planner keeps its notice and card feedback. Explicitly opening
   the planner still works. Confirmed, already-active, disabled, unavailable,
   withheld, failed/unconfirmed, interrupted and not-attempted outcomes stay
   distinct. The game still logs successful spells itself. Diagnostic evidence
   remains in the Unity Mod Manager log (`[KBP-CF-RUN]`).
-- **The footer (0.5.2)** shows the save state, one line saying what **Run**
-  will do now or exactly why it cannot (for example "Long cannot run: 1
-  casting is not ready (marked in red)."), and **Resources**, the availability
-  policy, **Mode**, **Undo** and **Run Long** / **Run Important** / **Run Short**.
+- **The footer** has **Resources**, the availability policy, **Mode**,
+  **Clear plan**, **Undo** and **Run Long** / **Run Important** / **Run Short**.
+  The tooltip of each says what a click does now or why it cannot. Save problems
+  and refusals show as a notice at the top.
   **Resources** opens an opaque, scrollable parchment table. Choose the selected
   routine or all routines without rest; rows are grouped by caster/shared owner
   and show Available now, Saved need, Would spend and Short under the current
