@@ -1433,7 +1433,7 @@ function Assert-KbpRemovalEvidence {
         [Parameter(Mandatory = $true)][string]$Label)
     $removalKeys = @('removalAuthored', 'removalKnownBefore', 'removalKnownAfter', 'removalSpentSlotsBefore',
         'removalSpentSlotsAfter', 'removalSpentKnownAfter', 'removalStatus', 'removalDurable', 'removalRemoved',
-        'removalArchived', 'removalStored', 'removalNotice', 'removalNoticeShown', 'removalLongPlan',
+        'removalArchived', 'removalStored', 'removalNotice', 'removalFooter', 'removalNoticeShown', 'removalLongPlan',
         'removalBlockerReadiness', 'removalIntentKept', 'removalIntentDiff', 'removalPoolsBefore',
         'removalPoolsAfter', 'removalForgottenAdmission', 'removalForgottenReadiness',
         'removalForgottenImportantReadiness')
@@ -1464,10 +1464,11 @@ function Assert-KbpRemovalEvidence {
         $stored -cnotcontains 'rm-unrelated-draft' -or
         @($seeds | Where-Object { $stored -cnotcontains $_ }).Count -ne 0 -or
         [bool]$record.removalArchived -or
+        $record.removalFooter -isnot [string] -or
         -not [string]::IsNullOrEmpty([string]$record.removalNotice) -or [bool]$record.removalNoticeShown -or
-        [string]$record.removalForgottenAdmission -cne $forgotten -or
-        [string]$record.removalForgottenReadiness -cne $forgotten -or
-        [string]$record.removalForgottenImportantReadiness -cne $forgotten) {
+        -not (Test-KbpEvidenceText $record.removalForgottenAdmission $forgotten) -or
+        -not (Test-KbpEvidenceText $record.removalForgottenReadiness $forgotten) -or
+        -not (Test-KbpEvidenceText $record.removalForgottenImportantReadiness $forgotten)) {
         throw "The $Label did not keep every saved casting with the forgotten spell's own blocked for that reason: $path"
     }
     # The ordinary run evaluated the whole plan (Long holds the seed
@@ -1488,11 +1489,11 @@ function Assert-KbpRemovalEvidence {
 # A field of the party record, of exactly the JSON type asked for: the text
 # "false" is not a boolean and "0" is not a count. Throws the field's name.
 # By its characters: the operators of Windows PowerShell overlook some.
-function Test-KbpPartyText([string]$Left, [string]$Right) { return [string]::Equals($Left, $Right, [StringComparison]::Ordinal) }
+function Test-KbpEvidenceText([string]$Left, [string]$Right) { return [string]::Equals($Left, $Right, [StringComparison]::Ordinal) }
 
 function Read-KbpPartyField($Owner, [string]$Name, [string]$Type, [string]$At = '') {
     $property = if ($Owner -is [Management.Automation.PSCustomObject]) { $Owner.PSObject.Properties[$Name] }
-    if ($null -eq $property -or -not (Test-KbpPartyText $property.Name $Name)) { throw "$At$Name`: missing" }
+    if ($null -eq $property -or -not (Test-KbpEvidenceText $property.Name $Name)) { throw "$At$Name`: missing" }
     $value = $property.Value
     $valid = switch ($Type) {
         'bool' { $value -is [bool] }
@@ -1529,8 +1530,8 @@ function Get-KbpPartyRecordProblem {
     }
     try {
         if ((Read-KbpPartyField $Record 'schemaVersion' 'count') -ne 2) { return 'schemaVersion' }
-        if (-not (Test-KbpPartyText (Read-KbpPartyField $Record 'runId' 'text') $RunId)) { return 'runId' }
-        if (-not (Test-KbpPartyText (Read-KbpPartyField $Record 'standIn' 'text') ('stand-in:Player.DetachPartyMember+AttachPartyMember+' +
+        if (-not (Test-KbpEvidenceText (Read-KbpPartyField $Record 'runId' 'text') $RunId)) { return 'runId' }
+        if (-not (Test-KbpEvidenceText (Read-KbpPartyField $Record 'standIn' 'text') ('stand-in:Player.DetachPartyMember+AttachPartyMember+' +
                 'InvalidateCharacterLists;not-a-capital-visit;never-saved'))) { return 'standIn' }
         foreach ($name in @('failures', 'cleanupFailures', 'unresolved', 'violations')) {
             if ((Read-KbpPartyField $Record $name 'list').Count -ne 0) { return $name }
@@ -1576,12 +1577,12 @@ function Get-KbpPartyRecordProblem {
         $before = ''
         for ($index = 0; $index -lt $order.Count; $index++) {
             $capture = $captures[$index]; $name = $order[$index]; $at = "captures.$name."
-            if (-not (Test-KbpPartyText (Read-KbpPartyField $capture 'stage' 'text' $at) $name)) { return 'captures' }
-            if (-not (Test-KbpPartyText (Read-KbpPartyField $capture 'file' 'text' $at) "party-$name.png")) { return "captures.$name.file" }
+            if (-not (Test-KbpEvidenceText (Read-KbpPartyField $capture 'stage' 'text' $at) $name)) { return 'captures' }
+            if (-not (Test-KbpEvidenceText (Read-KbpPartyField $capture 'file' 'text' $at) "party-$name.png")) { return "captures.$name.file" }
             if (-not (Read-KbpPartyField $capture 'nonBlack' 'bool' $at)) { return "captures.$name.nonBlack" }
             $sha = Read-KbpPartyField $capture 'sha256' 'text' $at
             $file = Join-Path $Directory "party-$name.png"
-            if ($sha -ceq $before -or -not (Test-Path -LiteralPath $file -PathType Leaf) -or -not (Test-KbpPartyText (Get-KbpSha256 $file) $sha)) { return "captures.$name.sha256" }
+            if ($sha -ceq $before -or -not (Test-Path -LiteralPath $file -PathType Leaf) -or -not (Test-KbpEvidenceText (Get-KbpSha256 $file) $sha)) { return "captures.$name.sha256" }
             $bytes = [IO.File]::ReadAllBytes($file)
             if ($bytes.Length -lt 8 -or [BitConverter]::ToString($bytes, 0, 8) -cne '89-50-4E-47-0D-0A-1A-0A') { return "captures.$name.png" }
             $before = $sha

@@ -86,6 +86,9 @@ namespace KingmakerBuffPlanner.RuntimeTesting
             }
             RequireSession();
             _game.Refresh();
+            // Whoever is back by now is owed no more, also when a list could
+            // not be read at the time.
+            foreach (string id in _owed.ToArray()) SeenBack(id);
         }
 
         // Safe to call at any point and any number of times.
@@ -106,16 +109,18 @@ namespace KingmakerBuffPlanner.RuntimeTesting
                 }
                 if (AnotherSession()) return false;
                 Attempt("refresh", _game.Refresh);
-                // Whoever is back by now is owed no more, also when a list
-                // could not be read at the time.
-                foreach (string id in _owed.ToArray()) SeenBack(id);
-                Compare("attached", _attached, _game.Attached());
+                if (AnotherSession()) return false;
+                // One reading for what is still owed and for the comparison.
+                string[] attached = _game.Attached().ToArray();
+                _owed.RemoveAll(attached.Contains);
+                Compare("attached", _attached, attached);
                 Compare("detached", _detached, _game.Detached());
                 Compare("present", _present, _game.Present());
             }
             catch (Exception exception)
             {
                 Unresolved.Add("party:not-read-back:" + exception.GetType().Name + ":" + exception.Message);
+                if (_owed.Count != 0) Unresolved.Add("party:not-seen-back:" + string.Join(",", _owed.ToArray()));
             }
             return Settled = Unresolved.Count == 0 && !AnotherSession();
         }

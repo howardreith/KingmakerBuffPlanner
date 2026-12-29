@@ -525,7 +525,7 @@ try {
         $record.removalStored = @(@($record.seedLongCastings) + @($record.seedImportantCastings) +
             @($record.seedShortCastings) + @('rm-known-long', 'rm-known-important', 'rm-other-book',
                 'rm-spent-important', 'rm-unrelated-draft'))
-        $record.removalNotice = ''; $record.removalNoticeShown = $false
+        $record.removalNotice = ''; $record.removalFooter = ''; $record.removalNoticeShown = $false
         $record.removalForgottenAdmission = 'Blocked:spell-no-longer-known:unit-linzi'
         $record.removalForgottenReadiness = 'Blocked:spell-no-longer-known:unit-linzi'
         $record.removalForgottenImportantReadiness = 'Blocked:spell-no-longer-known:unit-linzi'
@@ -662,6 +662,10 @@ try {
             Write-KbpJsonAtomic (Join-Path $d 'physical-workspace.json') $r })
         'removal-announced' = @('removal', { param($d) $r = Read-KbpJson (Join-Path $d 'physical-workspace.json')
             $r.removalNoticeShown = $true; Write-KbpJsonAtomic (Join-Path $d 'physical-workspace.json') $r })
+        'removal-notice-not-read' = @('removal', { param($d) $r = Read-KbpJson (Join-Path $d 'physical-workspace.json')
+            $r.removalFooter = $null; Write-KbpJsonAtomic (Join-Path $d 'physical-workspace.json') $r })
+        'removal-lookalike-caster' = @('removal', { param($d) $r = Read-KbpJson (Join-Path $d 'physical-workspace.json')
+            $r.removalForgottenReadiness += [string][char]0xAD; Write-KbpJsonAtomic (Join-Path $d 'physical-workspace.json') $r })
         'removal-archived' = @('removal', { param($d) $r = Read-KbpJson (Join-Path $d 'physical-workspace.json')
             $r.removalArchived = $true; Write-KbpJsonAtomic (Join-Path $d 'physical-workspace.json') $r })
         'removal-evidence-unread' = @('removal', { param($d) $r = Read-KbpJson (Join-Path $d 'physical-workspace.json')

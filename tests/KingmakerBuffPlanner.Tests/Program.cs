@@ -10576,8 +10576,8 @@ namespace KingmakerBuffPlanner.Tests
             string host = File.ReadAllText(Path.Combine(source, "RuntimeTesting", "RuntimeTestHost.cs"));
             int toggle = main.IndexOf("private static bool OnToggle", StringComparison.Ordinal);
             int unload = main.IndexOf("private static bool OnUnload", StringComparison.Ordinal);
-            int disabled = main.IndexOf("Shutdown(\"mod-disabled\")", StringComparison.Ordinal);
-            int unloaded = main.IndexOf("Shutdown(\"mod-unload\")", StringComparison.Ordinal);
+            int disabled = main.IndexOf("EndRuntimeTest(\"mod-disabled\")", StringComparison.Ordinal);
+            int unloaded = main.IndexOf("EndRuntimeTest(\"mod-unload\")", StringComparison.Ordinal);
             int dropped = main.IndexOf("_runtimeTest = null;", unload, StringComparison.Ordinal);
             if (disabled < toggle || disabled > main.IndexOf("}", main.IndexOf("return true;", toggle,
                     StringComparison.Ordinal), StringComparison.Ordinal) ||

@@ -3043,7 +3043,7 @@ namespace KingmakerBuffPlanner.UI
                 Line("Cost", skipped ? PlannerText.Get("workspace.inspect.ifCast", cost) : cost, PlannerTextRole.Body, 15f, null);
             if (skipped)
                 Line("SkippedSpends", PlannerText.Get("workspace.skipSpends"), PlannerTextRole.Small, 13f, null);
-            ActionButton("OpenResources", PlannerText.Get("workspace.resourceDetail"), ToggleResources, 170f);
+            ActionButton("OpenResources", PlannerText.Get("workspace.resourceDetail"), ToggleResources, 170f, true);
             // Order within the routine (compact).
             Line("RoutineLine", CastingGraphText.OrderLine(inspector), PlannerTextRole.Small, 14f, null);
             RectTransform order = Row("Order", 30f);
@@ -3173,18 +3173,20 @@ namespace KingmakerBuffPlanner.UI
             return line;
         }
 
-        private Button ActionButton(string name, string caption, Action action, float width = 0f)
+        private Button ActionButton(string name, string caption, Action action, float width = 0f, bool looks = false)
         {
+            // What only looks renews the picture by itself.
+            Action press = looks ? action : () => Command(action);
             if (width <= 0f)
             {
-                Button wide = _kit.Button(_inspectorContent, name, caption, () => Command(action),
+                Button wide = _kit.Button(_inspectorContent, name, caption, press,
                     PlannerTextRole.Button, 15f);
                 KingmakerUiFactory.AddLayout(RectOf(wide), 32f);
                 return wide;
             }
             // A compact control keeps its own width at the column's left.
             RectTransform slot = Row(name + ".Slot", 32f);
-            Button button = _kit.Button(slot, name, caption, () => Command(action), PlannerTextRole.Button, 15f);
+            Button button = _kit.Button(slot, name, caption, press, PlannerTextRole.Button, 15f);
             RectTransform rect = RectOf(button);
             rect.anchorMin = new Vector2(0f, 0f);
             rect.anchorMax = new Vector2(0f, 1f);

@@ -598,6 +598,8 @@ namespace KingmakerBuffPlanner.RuntimeTesting
                     .Any(id => !RemovalStored.Contains(id)))
                 violations.Add("removal:stored:" + string.Join(",", RemovalStored.ToArray()));
             if (RemovalArchived) violations.Add("removal:archived");
+            // Empty is what an idle notice reads; null is that nobody could.
+            if (RemovalFooter == null) violations.Add("removal:notice-not-read");
             if (!string.IsNullOrEmpty(RemovalNotice) || RemovalNoticeShown)
                 violations.Add("removal:notice:" + (RemovalNotice ?? RemovalFooter ?? "none"));
             string forgotten = "Blocked:spell-no-longer-known:" + RemovalKnownCaster;

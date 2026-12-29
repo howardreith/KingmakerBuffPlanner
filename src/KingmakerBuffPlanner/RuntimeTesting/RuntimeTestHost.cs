@@ -408,6 +408,7 @@ namespace KingmakerBuffPlanner.RuntimeTesting
                 {
                     _log.Error("[KBP-PROBE] shutdown result could not be written.", exception);
                 }
+                if (_request.ExitAfterCompletion) Application.Quit();
                 return true;
             }
             // Workspace scenario: route the planner to the casting-first

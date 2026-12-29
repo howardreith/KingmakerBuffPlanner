@@ -238,6 +238,7 @@ namespace KingmakerBuffPlanner.Tests
             record.RemovalSpentKnownAfter = true;
             record.RemovalStatus = "Unchanged";
             record.RemovalDurable = true;
+            record.RemovalFooter = string.Empty;
             record.RemovalForgottenAdmission = record.RemovalForgottenReadiness =
                 record.RemovalForgottenImportantReadiness = "Blocked:spell-no-longer-known:unit-tartuccio";
             record.RemovalStored.AddRange(new[] { "seed-long-1", "rm-known-long", "rm-known-important", "rm-other-book", "rm-spent-important",
@@ -269,7 +270,8 @@ namespace KingmakerBuffPlanner.Tests
                     r => r.RemovalRemoved.Add("rm-other-book") },
                 { "removal:forgotten-admission:not-omitted", r => r.RemovalForgottenAdmission = "not-omitted" },
                 { "removal:forgotten-important-reason:Ready:", r => r.RemovalForgottenImportantReadiness = "Ready:" },
-                { "removal:notice:none", r => r.RemovalNoticeShown = true },
+                { "removal:notice:", r => r.RemovalNoticeShown = true },
+                { "removal:notice-not-read", r => r.RemovalFooter = null },
                 { "removal:resources-changed-by-press",
                     r => r.RemovalPoolsAfter = "unit-linzi|spellbook|book-linzi|spontaneous-1=1" }
             };
@@ -450,6 +452,7 @@ namespace KingmakerBuffPlanner.Tests
                 record.RemovalSpentKnownAfter = true;
                 record.RemovalStatus = "Unchanged";
                 record.RemovalDurable = true;
+                record.RemovalFooter = string.Empty;
                 record.RemovalForgottenAdmission = record.RemovalForgottenReadiness =
                     record.RemovalForgottenImportantReadiness = "Blocked:spell-no-longer-known:unit-linzi";
                 record.RemovalStored.AddRange(record.SeedLongCastings.Concat(record.SeedImportantCastings)
@@ -487,7 +490,8 @@ namespace KingmakerBuffPlanner.Tests
                     r => r.RemovalForgottenReadiness = "Blocked:caster-not-capable:unit" },
                 { "removal:forgotten-admission:not-omitted", r => r.RemovalForgottenAdmission = "not-omitted" },
                 { "removal:forgotten-important-reason:Ready:", r => r.RemovalForgottenImportantReadiness = "Ready:" },
-                { "removal:notice:none", r => r.RemovalNoticeShown = true },
+                { "removal:notice:", r => r.RemovalNoticeShown = true },
+                { "removal:notice-not-read", r => r.RemovalFooter = null },
                 { "moon:not-refused-by-lock:none", r => r.MoonRefusal = null },
                 // The ordinary run must have evaluated the forgotten casting too.
                 { "removal:long-plan:seed-long-1", r => r.RemovalLongPlan.Remove("rm-known-long") },

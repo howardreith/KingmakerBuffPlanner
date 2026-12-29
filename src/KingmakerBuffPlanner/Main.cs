@@ -114,14 +114,21 @@ namespace KingmakerBuffPlanner
                 ";modEntry.Enabled=" + (modEntry != null && modEntry.Enabled) + ".");
             // Review M3: disabling the mod must not leave a runtime probe run
             // able to continue on its own; its owner terminates and cleans up.
-            if (!value && _runtimeTest != null)
-            {
-                try { _runtimeTest.Shutdown("mod-disabled"); }
-                catch (Exception exception) { _log.Error("[KBP-PROBE] disable shutdown failed.", exception); }
-            }
+            if (!value) EndRuntimeTest("mod-disabled");
             BuffPlannerUiRoot.SetEnabled(value);
             if (value) EnsureUpdateDriver();
             return true;
+        }
+
+        // Neither a disabled nor an unloaded mod gets another update, so the
+        // failed result is written now. Update alone knows whether it may.
+        private static void EndRuntimeTest(string reason)
+        {
+            if (_runtimeTest == null) return;
+            try { _runtimeTest.Shutdown(reason); }
+            catch (Exception exception) { _log.Error("[KBP-PROBE] shutdown failed:" + reason, exception); }
+            try { _runtimeTest.Update(); }
+            catch (Exception exception) { _log.Error("[KBP-PROBE] shutdown result failed:" + reason, exception); }
         }
 
         // UMM's UI MonoBehaviour normally dispatches OnUpdate. Some valid
@@ -319,14 +326,7 @@ namespace KingmakerBuffPlanner
         {
             _enabled = false;
             _managerEnabled = false;
-            if (_runtimeTest != null)
-            {
-                try { _runtimeTest.Shutdown("mod-unload"); }
-                catch (Exception exception) { _log.Error("[KBP-PROBE] unload shutdown failed.", exception); }
-                // No update follows: the failed result is written now.
-                try { _runtimeTest.Update(); }
-                catch (Exception exception) { _log.Error("[KBP-PROBE] unload result failed.", exception); }
-            }
+            EndRuntimeTest("mod-unload");
             _runtimeTest = null;
             if (_updateDriver != null) UnityEngine.Object.Destroy(_updateDriver.gameObject);
             _updateDriver = null;

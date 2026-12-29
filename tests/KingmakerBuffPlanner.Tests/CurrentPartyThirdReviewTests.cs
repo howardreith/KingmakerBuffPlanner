@@ -34,7 +34,7 @@ namespace KingmakerBuffPlanner.Tests
             Run("current-party-stand-in-sees-back-late", TestStandInSeenBackLate);
             Run("current-party-resources-after-a-party-change", () => TestResourcesAfterPartyChange(root));
             Run("current-party-failing-reader-costs-only-the-count", () => TestFailingReader(root));
-            Run("spellbook-removal-announcement-is-read-from-the-footer", TestRemovalAnnouncement);
+            Run("spellbook-removal-announcement-is-read-from-the-notice", TestRemovalAnnouncement);
         }
 
         // What the member reader can say, and what discovery can return,
@@ -188,7 +188,12 @@ namespace KingmakerBuffPlanner.Tests
                 if (Unreadable) throw new InvalidOperationException("no list");
                 return In;
             }
-            public IEnumerable<string> Detached() { return Out; }
+            internal bool OutUnreadable;
+            public IEnumerable<string> Detached()
+            {
+                if (OutUnreadable) throw new InvalidOperationException("no other list");
+                return Out;
+            }
             // The ranger's pet comes and goes with the ranger.
             public IEnumerable<string> Present() { return _cache; }
             public void Detach(string id) { Move("detach", id, In, Out); }
@@ -534,22 +539,34 @@ namespace KingmakerBuffPlanner.Tests
         // Seen back only at the end, because the list could not be read before.
         private static void TestStandInSeenBackLate()
         {
-            var game = new FakeParty();
-            var change = new StandInPartyChange(game);
-            change.Take(Leaving);
-            game.Cached = false;
-            game.Breaks = call =>
+            foreach (bool step in new[] { false, true })
             {
-                if (call == "attach:cleric") game.Unreadable = true;
-                if (call == "attach:ranger" || call == "refresh") game.Unreadable = false;
-                return false;
-            };
-            Expect(!change.Restore() && game.In.Contains("cleric") && game.In.Contains("ranger"), "fixture");
-            // Somebody else's change is not undone.
-            game.In.Remove("cleric");
-            game.Out.Add("cleric");
-            Expect(!change.Restore() && game.Count("attach:cleric") == 1 && change.Unresolved.Contains("party:attached:missing:cleric"),
-                "attached again: " + string.Join("|", change.Unresolved.ToArray()));
+                var game = new FakeParty();
+                var change = new StandInPartyChange(game);
+                change.Take(Leaving);
+                game.Cached = false;
+                game.Breaks = call =>
+                {
+                    if (call == "attach:cleric") game.Unreadable = true;
+                    if (call == "attach:ranger" || call == "refresh") game.Unreadable = false;
+                    return false;
+                };
+                if (step) change.Return();
+                else Expect(!change.Restore(), "fixture");
+                Expect(game.In.Contains("cleric") && game.In.Contains("ranger"), "fixture");
+                // Somebody else's change is not undone.
+                game.In.Remove("cleric");
+                game.Out.Add("cleric");
+                Expect(!change.Restore() && game.Count("attach:cleric") == 1 && change.Unresolved.Contains("party:attached:missing:cleric"),
+                    "step=" + step + ": attached again: " + string.Join("|", change.Unresolved.ToArray()));
+            }
+            // With no list at all, those who are missing are still named.
+            var blind = new FakeParty();
+            var lost = new StandInPartyChange(blind);
+            lost.Take(Leaving);
+            blind.OutUnreadable = true;
+            var end = new PartyScenarioEnd(new PartyChangeRecord(), () => null, () => { }) { Party = lost };
+            Expect(!end.EndNow("shutdown") && end.Outstanding.Contains("party:not-seen-back:cleric,ranger"), "unnamed: " + end.Outstanding);
         }
 
         // Looking at Resources needs no second click, only the new party.
@@ -581,10 +598,14 @@ namespace KingmakerBuffPlanner.Tests
             }
             string looks = MemberBody(view, "private void RenewPictureToLookAt()");
             Expect(looks.Contains("_shown.AllowsCommand(_currentUnitIds") && looks.Contains("RefreshView();"), "renews nothing");
-            string unload = MemberBody(WithoutComments(ProductionSource("Main.cs")), "private static bool OnUnload(");
-            int shutdown = unload.IndexOf("_runtimeTest.Shutdown(", StringComparison.Ordinal), told = unload.IndexOf("_runtimeTest.Update();", StringComparison.Ordinal);
-            Expect(shutdown >= 0 && shutdown < told && told < unload.IndexOf("_runtimeTest = null;", StringComparison.Ordinal),
-                "an unloaded run leaves no result");
+            Expect(view.Contains("ToggleResources, 170f, true)") &&
+                MemberBody(view, "private Button ActionButton(").Contains("looks ? action :"), "the inspector's button needs a second click");
+            // Neither a disabled nor an unloaded mod gets another update.
+            string main = WithoutComments(ProductionSource("Main.cs")), over = MemberBody(main, "private static void EndRuntimeTest(");
+            int shutdown = over.IndexOf("_runtimeTest.Shutdown(reason);", StringComparison.Ordinal);
+            Expect(shutdown >= 0 && shutdown < over.IndexOf("_runtimeTest.Update();", StringComparison.Ordinal) &&
+                MemberBody(main, "private static bool OnToggle(").Contains("if (!value) EndRuntimeTest(") &&
+                MemberBody(main, "private static bool OnUnload(").Contains("EndRuntimeTest("), "a run that was switched off leaves no result");
         }
 
         // The host asks again until it is done or the tries are used up, and
@@ -639,8 +660,8 @@ namespace KingmakerBuffPlanner.Tests
         {
             foreach (string key in new[] { "spellbook.removal.durable", "spellbook.removal.unsaved" })
                 Expect(PhysicalWorkspaceRecord.AnnouncesRemoval(PlannerText.Get(key, "Two castings removed.", "disk")), key);
-            foreach (string footer in new[] { null, "", PlannerText.Get("workspace.added"), PlannerText.Get("clear.done") })
-                Expect(!PhysicalWorkspaceRecord.AnnouncesRemoval(footer), "announced by: " + footer);
+            foreach (string notice in new[] { null, "", PlannerText.Get("workspace.added"), PlannerText.Get("clear.done") })
+                Expect(!PhysicalWorkspaceRecord.AnnouncesRemoval(notice), "announced by: " + notice);
         }
     }
 }
