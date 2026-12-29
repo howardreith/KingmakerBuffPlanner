@@ -1,12 +1,14 @@
 using System;
+using KingmakerBuffPlanner.Planning;
 
 namespace KingmakerBuffPlanner.UI
 {
     // The party snapshot the open workspace shows. The view draws from it, and
     // what a click does is decided by the snapshot that is drawn: a portrait
     // never does anything else than it says. A newer snapshot takes effect
-    // only by being drawn. When the party cannot be read the last picture
-    // stays, for looking at only, until a fresh read succeeds.
+    // only by being drawn. When nobody can tell who is in the party (no
+    // answer, an error, an empty party, a loading game) the last picture
+    // stays, for looking at only, until a read that can.
     internal sealed class WorkspaceDisplaySnapshot
     {
         private readonly Func<CastingWorkspaceInputs> _display;
@@ -26,50 +28,66 @@ namespace KingmakerBuffPlanner.UI
         internal CastingWorkspaceInputs Drawn { get; private set; }
         internal bool NeedsRedraw { get { return !ReferenceEquals(Current, Drawn); } }
 
-        // The last attempt to read the party failed.
+        // Who is here is not known: found out by a read of this snapshot, or
+        // by a lighter one elsewhere (LostSight).
         internal bool Unread { get; private set; }
 
+        // The member list could not be read, so the picture may be of another
+        // party. Nothing is discovered here.
+        internal void LostSight(string reason)
+        {
+            Unread = true;
+            _log("[KBP-WORKSPACE] The party could not be read: " + reason);
+        }
+
         // For the redraw alone. Without a readable party the last good
-        // snapshot is drawn again; with none yet, the open fails.
+        // snapshot is drawn again; with none yet, the open fails, or shows
+        // the plan as it is when there is a snapshot that knows nobody.
         internal CastingWorkspaceInputs Draw()
         {
             try
             {
                 CastingWorkspaceInputs value = _display();
                 if (value == null) throw new InvalidOperationException("No party snapshot.");
-                if (!ReferenceEquals(value, Current))
-                {
-                    Current = value;
-                    Unread = false;
-                }
+                if (!ReferenceEquals(value, Current)) Take(value);
             }
             catch (Exception exception)
             {
                 if (Current == null) throw;
-                Fail(exception);
+                LostSight(exception.Message);
             }
             return Drawn = Current;
         }
 
+        // What discovery found, also when it does not say who is here: a run
+        // refuses that by itself. The picture only moves on to a known party.
         internal CastingWorkspaceInputs ReadAfresh()
         {
             try
             {
                 CastingWorkspaceInputs value = _fresh();
                 if (value == null) throw new InvalidOperationException("No party snapshot.");
-                Unread = false;
-                return Current = value;
+                Take(value);
+                return value;
             }
             catch (Exception exception)
             {
-                Fail(exception);
+                LostSight(exception.Message);
                 throw;
             }
         }
 
+        private void Take(CastingWorkspaceInputs value)
+        {
+            bool known = CurrentPartyPlanView.Knows(value.Snapshot, value.SpellbookMembership);
+            if (known || Current == null) Current = value;
+            if (known) Unread = false;
+            else LostSight("the snapshot names nobody, or the game is loading.");
+        }
+
         internal bool TryReadAfresh()
         {
-            try { ReadAfresh(); return true; }
+            try { ReadAfresh(); return !Unread; }
             catch (Exception) { return false; }
         }
 
@@ -84,12 +102,6 @@ namespace KingmakerBuffPlanner.UI
             notice = PlannerText.Get(TryReadAfresh() ? "workspace.notice.partyReadAgain"
                 : "workspace.notice.partyUnreadable");
             return false;
-        }
-
-        private void Fail(Exception exception)
-        {
-            Unread = true;
-            _log("[KBP-WORKSPACE] The party could not be read: " + exception.Message);
         }
     }
 }

@@ -69,12 +69,23 @@ namespace KingmakerBuffPlanner.Planning
         public static CurrentPartyPlanView For(CastingPlanDocument saved, PartyProviderSnapshot snapshot,
             PartySpellbookMembership membership = null)
         {
-            if (saved == null) throw new ArgumentNullException("saved");
+            return ForUnits(saved, MembersOf(snapshot, membership));
+        }
+
+        // Whether a snapshot says who is here: the one rule for hiding,
+        // casting, and editing from what it shows.
+        internal static bool Knows(PartyProviderSnapshot snapshot, PartySpellbookMembership membership)
+        {
+            return PresentSet(MembersOf(snapshot, membership)) != null;
+        }
+
+        private static IEnumerable<string> MembersOf(PartyProviderSnapshot snapshot, PartySpellbookMembership membership)
+        {
             bool transitional = membership != null && !membership.Stable &&
                 (membership.InstabilityReason == PartySpellbookMembership.PlayerStateUnavailable ||
                  membership.InstabilityReason == PartySpellbookMembership.LoadingInProcess);
-            return ForUnits(saved, snapshot == null || transitional ? null
-                : snapshot.Units.Where(unit => unit != null).Select(unit => unit.UnitId));
+            return snapshot == null || transitional ? null
+                : snapshot.Units.Where(unit => unit != null).Select(unit => unit.UnitId);
         }
 
         // For a caller that knows only who is here; null or empty means the

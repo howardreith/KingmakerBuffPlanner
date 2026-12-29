@@ -42,6 +42,7 @@ namespace KingmakerBuffPlanner.Tests
             Run("current-party-text-in-both-languages", TestCurrentPartyText);
             RunCurrentPartyReviewTests(root);
             RunCurrentPartySecondReviewTests(root);
+            RunCurrentPartyThirdReviewTests(root);
         }
 
         private const string PartyCampaign = "current-party-campaign";

@@ -42,7 +42,9 @@ namespace KingmakerBuffPlanner.Tests
             internal readonly CastingWorkspaceSession Session;
             internal string[] Here;
             internal string[] Listed;       // what the party reader says; null follows Here
+            internal bool ListsNobody;      // the party reader returns null
             internal bool DiscoveryFails;
+            internal string Untrusted;      // "nobody", "loading" or "no-player": read, but not known
             internal int Discoveries;
             internal readonly WorkspaceDisplaySnapshot Shown;
             internal CastingGraphView Drawn;
@@ -76,11 +78,12 @@ namespace KingmakerBuffPlanner.Tests
                 Discoveries++;
                 _model = !DiscoveryFails;
                 if (DiscoveryFails) throw new InvalidOperationException("discovery failed");
-                return _cached = PartyOf(Here);
+                return _cached = Untrusted == null ? PartyOf(Here) : UntrustedParty(Untrusted);
             }
 
             private IEnumerable<string> Live()
             {
+                if (ListsNobody) return null;
                 string[] listed = Listed ?? Here;
                 if (listed.Length == 1 && listed[0] == "throws") throw new InvalidOperationException("no party");
                 return listed;

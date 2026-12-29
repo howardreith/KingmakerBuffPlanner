@@ -86,7 +86,7 @@ namespace KingmakerBuffPlanner.UI
             CancelClearPlan();
             refusal = ClearPlanUnavailableReason;
             if (refusal != null) return null;
-            string here = CurrentMembership(currentUnitIds);
+            string here = CurrentMembership(currentUnitIds, shown);
             if (here.Length == 0 || ((shown.Unread || here != PartyView(shown.Current).MembershipSignature) &&
                 !shown.TryReadAfresh()))
             {
@@ -106,7 +106,7 @@ namespace KingmakerBuffPlanner.UI
             WorkspaceDisplaySnapshot shown, Func<IEnumerable<string>> currentUnitIds)
         {
             if (!CanClearPlan) return ClearPlan(confirmation, shown.Current);
-            string here = CurrentMembership(currentUnitIds);
+            string here = CurrentMembership(currentUnitIds, shown);
             if (confirmation == null || shown.Unread || here.Length == 0 || here != confirmation.Membership)
             {
                 CancelClearPlan();
@@ -116,11 +116,15 @@ namespace KingmakerBuffPlanner.UI
             return ClearPlan(confirmation, shown.Current);
         }
 
-        // Empty when it cannot be established.
-        private static string CurrentMembership(Func<IEnumerable<string>> currentUnitIds)
+        // Empty when it cannot be established. The picture is then no better
+        // known than the list, so it can no longer be edited from either.
+        private static string CurrentMembership(Func<IEnumerable<string>> currentUnitIds, WorkspaceDisplaySnapshot shown)
         {
-            try { return CurrentPartyPlanView.SignatureFor(currentUnitIds()); }
-            catch (Exception) { return string.Empty; }
+            string here = string.Empty, reason = "the party lists nobody.";
+            try { here = CurrentPartyPlanView.SignatureFor(currentUnitIds()); }
+            catch (Exception exception) { reason = exception.Message; }
+            if (here.Length == 0) shown.LostSight(reason);
+            return here;
         }
 
         public AuthoringEditResult ClearPlan(ClearPlanConfirmation confirmation,

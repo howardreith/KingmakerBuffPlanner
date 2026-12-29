@@ -90,6 +90,7 @@
     <Compile Include="CurrentPartyTests.cs" />
     <Compile Include="CurrentPartyReviewTests.cs" />
     <Compile Include="CurrentPartySecondReviewTests.cs" />
+    <Compile Include="CurrentPartyThirdReviewTests.cs" />
     <Compile Include="ClearPlanViewInputTests.cs" />
     <Compile Include="ClearRefreshTests.cs" />
     <Compile Include="WorkspaceFooterRefinementTests.cs" />
