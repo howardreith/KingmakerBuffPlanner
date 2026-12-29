@@ -1454,7 +1454,8 @@ function Get-KbpTransactionPaths([string]$RunId, [string]$StateRoot, [string]$St
 
 # Neither a folder of the run nor any folder above it leads somewhere else.
 function Assert-KbpNoLink($Paths) {
-    $link = Find-KbpLinkedPath @($Paths.transactionRoot, $Paths.stagedQuarantine, $Paths.originalBackup, $Paths.stagingRunRoot, $Paths.modsPath)
+    $link = Find-KbpLinkedPath @($Paths.transactionRoot, $Paths.stagedQuarantine, $Paths.originalBackup,
+        (Join-Path $Paths.stagingRunRoot 'Mods'), $Paths.modsPath)
     if ($link) { throw "A run-owned folder is a link to somewhere else: $link" }
 }
 
@@ -1510,10 +1511,12 @@ function Read-KbpTransactionRecord([string]$RunId, $Paths) {
             $null -eq $entry.PSObject.Properties['kind'] -or $entry.path -isnot [string] -or $entry.kind -isnot [string]) {
             throw 'Runtime transaction originalManifest is invalid.'
         }
+        # Where there was no Mods folder, nothing of it can be listed.
+        if (-not $state.originalExisted) { throw 'Runtime transaction originalManifest is invalid.' }
         if ($entry.path -ceq '.' -and $entry.kind -ceq 'directory') { $rootListed = $true }
     }
-    # Even an empty Mods folder lists itself; where there was none, nothing is listed.
-    if ($state.originalExisted -ne $rootListed) {
+    # Even an empty Mods folder lists itself.
+    if ($state.originalExisted -and -not $rootListed) {
         throw 'Runtime transaction originalManifest is invalid.'
     }
     Assert-KbpTransactionPaths $state $Paths
@@ -1573,6 +1576,16 @@ function Restore-KbpRuntimeTransaction {
     if (-not $FixtureMode) { Wait-KbpNoForeignRuntimeLease }
     $mods = $own.modsPath
     $preActivationNoOp = $false
+    # A candidate still in staging is this run's too. Its sentinel is written
+    # before its manifest is recorded, so only a preparation interrupted before
+    # that has none. Refused before the phase is rewritten: a second attempt
+    # must find the same record.
+    $stagedCandidate = Join-Path $own.stagingRunRoot 'Mods'
+    $stagedSentinel = Join-Path $stagedCandidate '.kbp-runtime-sentinel.json'
+    if ((Test-Path -LiteralPath $stagedCandidate) -and @(Get-ChildItem -LiteralPath $stagedCandidate -Force).Count -ne 0 -and
+        ((Test-Path -LiteralPath $stagedSentinel) -or $state.status -cnotin 'Preparing', 'RestorationFailed' -or
+            $null -ne $state.PSObject.Properties['stagedManifest']) -and
+        -not (Test-KbpOwnSentinel $stagedCandidate $RunId $state.token $statePath)) { throw 'Staged candidate ownership is ambiguous.' }
     try {
         if (-not $state.originalExisted -and (Test-Path -LiteralPath $own.originalBackup)) {
             throw 'A backup of the original Mods contradicts the record that there was none.'
@@ -1593,15 +1606,6 @@ function Restore-KbpRuntimeTransaction {
                 $state.observedStagedManifest = $setAside
             }
         }
-        # A candidate still in staging is this run's too. Its sentinel is
-        # written before its manifest is recorded, so only a preparation
-        # interrupted before that has none.
-        $stagedCandidate = Join-Path $own.stagingRunRoot 'Mods'
-        $stagedSentinel = Join-Path $stagedCandidate '.kbp-runtime-sentinel.json'
-        if ((Test-Path -LiteralPath $stagedCandidate) -and @(Get-ChildItem -LiteralPath $stagedCandidate -Force).Count -ne 0 -and
-            ((Test-Path -LiteralPath $stagedSentinel) -or $state.status -cnotin 'Preparing', 'RestorationFailed' -or
-                $null -ne $state.PSObject.Properties['stagedManifest']) -and
-            -not (Test-KbpOwnSentinel $stagedCandidate $RunId $state.token $statePath)) { throw 'Staged candidate ownership is ambiguous.' }
         if (Test-Path -LiteralPath $mods -PathType Container) {
             $sentinelPath = Join-Path $mods '.kbp-runtime-sentinel.json'
             if (-not (Test-Path -LiteralPath $sentinelPath -PathType Leaf)) {

@@ -277,6 +277,11 @@ try {
             Assert-That ($lost.Count -eq 0 -and @(Get-ChildItem -LiteralPath "$lab\evidence\run-b" -Force).Count -eq $written.Count) "written into another run's evidence: $($lost -join ', ')" }
     }
 
+    # The candidate this run set aside as evidence, seen once more through staging.
+    Test-Refused 'staged-mods-are-a-link' '*is a link to somewhere else*' {
+        New-File "$game\Mods\changed.txt" 'by another lab'; [IO.Directory]::Move("$game\Mods", "$lab\backups\$id\Mods.staged")
+        Set-Link "$lab\staging\$id\Mods" "$lab\backups\$id\Mods.staged" }
+
     # Records of another run, or damaged ones.
     foreach ($case in @(
             @('another-run', '*identity is invalid*', { param($v) $v.runId = 'run-b' }), @('run-lookalike', '*identity is invalid*', { param($v) $v.runId = $lookalike }),
@@ -290,6 +295,8 @@ try {
             @('manifest-empty-object', '*originalManifest is invalid*', { param($v) $v.originalManifest = [pscustomobject]@{} }),
             @('manifest-empty', '*originalManifest is invalid*', { param($v) $v.originalManifest = @() }),
             @('manifest-although-there-was-none', '*originalManifest is invalid*', { param($v) $v.originalExisted = $false }),
+            @('manifest-of-files-although-there-was-none', '*originalManifest is invalid*', { param($v) $v.originalExisted = $false
+                $v.originalManifest = @($v.originalManifest | Where-Object { $_.kind -ceq 'file' }) }),
             @('manifest-list-of-null', '*originalManifest is invalid*', { param($v) $v.originalManifest = @($null, $null) }),
             @('manifest-list-of-empty', '*originalManifest is invalid*', { param($v) $v.originalManifest = @([pscustomobject]@{}, [pscustomobject]@{}) }),
             @('manifest-of-numbers', '*originalManifest is invalid*', { param($v) $v.originalManifest = @(1, 2) }),
@@ -348,6 +355,7 @@ try {
         $refusal = Invoke-Manual; Assert-That (-not $refusal) "refused: $refusal"; Assert-Recovered
         Assert-That ([IO.File]::ReadAllText("$saves\$working") -ceq 'by the run') 'A finished preparation was undone.' }
     foreach ($case in @(@('of-another-run', '*preparation record does not belong*', { Edit-Json $preparation { param($v) $v.runId = 'run-b'; $v.status = 'RolledBack' } }),
+            @('compared-as-text', '*does not say whether it was compared*', { Edit-Json $baselinePath { param($v) $v.compared = 'false' } }),
             @('in-an-unknown-state', '*preparation has an unknown state*', { Edit-Json $preparation { param($v) $v.status = 'Restored' } }),
             @('behind-a-link', '*is not in the save folder*', { [IO.Directory]::Move($saves, "$lab\elsewhere\saves"); Set-Link $saves "$lab\elsewhere\saves" }),
             @('in-another-folder', '*is not in the save folder*', { Edit-Json $baselinePath { param($v) $v.saveRoot = [IO.Path]::GetTempPath() } }),
@@ -355,7 +363,7 @@ try {
         Test-Case "preparation-$($case[0])" {
             & $prepare; & $case[2]; $refusal = Invoke-Manual
             Assert-That ($refusal -like $case[1] -and $refusal -like '*lock*is kept*') "refusal: $refusal"
-            Assert-That ([IO.File]::ReadAllText("$saves\$working") -ceq 'by the run' -and -not (Read-KbpJson $baselinePath).compared) 'A save was replaced or compared.' }
+            Assert-That ([IO.File]::ReadAllText("$saves\$working") -ceq 'by the run' -and -not (Test-KbpTrue (Read-KbpJson $baselinePath).compared)) 'A save was replaced or compared.' }
     }
     foreach ($lock in @('gone', 'of-another-run', 'of-a-list')) {
         Test-Case "lock-$lock-automatic" {
@@ -513,8 +521,8 @@ try {
         Test-Case $case[0] {
             & $case[2]
             $live = @(Get-KbpDirectoryManifest $game); $backups = @(Get-KbpDirectoryManifest "$lab\backups"); $staging = @(Get-KbpDirectoryManifest "$lab\staging")
-            $refusal = Invoke-Manual
-            Assert-That ($refusal -like $case[1]) "refusal: $refusal"
+            # What was refused is refused again.
+            foreach ($attempt in 1..2) { $refusal = Invoke-Manual; Assert-That ($refusal -like $case[1]) "refusal ${attempt}: $refusal" }
             Assert-That ((Test-KbpManifestEqual $live @(Get-KbpDirectoryManifest $game)) -and (Test-KbpManifestEqual $backups @(Get-KbpDirectoryManifest "$lab\backups")) -and
                 (Test-KbpManifestEqual $staging @(Get-KbpDirectoryManifest "$lab\staging"))) 'A folder was moved.'
             Assert-That (Test-Path -LiteralPath "$lab\state\deployment.lock") 'The lock was released.'

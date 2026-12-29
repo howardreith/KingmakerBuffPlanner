@@ -427,7 +427,9 @@ function Restore-KbpPendingFixturePreparation([string]$BaselinePath, [string]$Ru
     if (-not (Test-Path -LiteralPath $recordPath -PathType Leaf)) { return }
     $baseline = Get-KbpProtectedSaveBaseline $BaselinePath $RunId
     if ($null -eq $baseline) { throw "The protected-save baseline of run $RunId cannot be read: $BaselinePath" }
-    if ((Test-KbpTrue $baseline.compared) -or [string]$baseline.scenario -cne 'live-heroism-fixture-prepare') { return }
+    # Whoever asks next refuses a flag that is no yes or no; until then nothing is put back.
+    if ($baseline.compared -isnot [bool]) { throw "The protected-save baseline does not say whether it was compared: $BaselinePath" }
+    if ($baseline.compared -or [string]$baseline.scenario -cne 'live-heroism-fixture-prepare') { return }
     $record = Read-KbpJson $recordPath
     foreach ($name in @('schemaVersion', 'runId', 'status')) {
         if ($record -isnot [Management.Automation.PSCustomObject] -or $null -eq $record.PSObject.Properties[$name]) { throw "The fixture preparation record is invalid: $recordPath" }
