@@ -364,6 +364,9 @@ try {
     foreach ($case in @(@('of-another-run', '*preparation record does not belong*', { Edit-Json $preparation { param($v) $v.runId = 'run-b'; $v.status = 'RolledBack' } }),
             @('compared-as-text', '*does not say whether it was compared*', { Edit-Json $baselinePath { param($v) $v.compared = 'false' } }),
             @('without-a-family', '*is not that of a fixture preparation*', { Edit-Json $baselinePath { param($v) $v.PSObject.Properties.Remove('fixtureFamily') } }),
+            @('with-the-intent-of-another-run', '*temporary save ownership is unproven*', {
+                Write-KbpJsonAtomic "$evidence\heroism-fixture-preparation.json" ([ordered]@{ schemaVersion = 1; runId = 'run-b'
+                    workingSha256Before = (Read-KbpJson $preparation).originalSha256; nativeTemporaryFileName = 'Manual_3_KBP_AUTOMATION_WORKING.zks' }) }),
             @('in-an-unknown-state', '*preparation has an unknown state*', { Edit-Json $preparation { param($v) $v.status = 'Restored' } }),
             @('behind-a-link', '*is not in the save folder*', { [IO.Directory]::Move($saves, "$lab\elsewhere\saves"); Set-Link $saves "$lab\elsewhere\saves" }),
             @('in-another-folder', '*is not in the save folder*', { Edit-Json $baselinePath { param($v) $v.saveRoot = [IO.Path]::GetTempPath() } }),
@@ -500,6 +503,14 @@ try {
         Assert-That (Test-Path -LiteralPath "$lab\backups\$id\Mods.staged\changed.txt") 'The changed candidate was deleted.'
         $state = Read-KbpJson $statePath
         Assert-That ($state.status -ceq 'Restored' -and $state.stagedQuarantineKept -and $state.stagedMutationObserved) "status $($state.status)"
+        Assert-That (Test-KbpManifestEqual $ownerMods @(Get-KbpDirectoryManifest "$game\Mods")) 'The owner''s Mods are not back.' }
+    # A link that leads nowhere from the quarantine must not keep the owner's Mods away.
+    Test-Case 'interrupted-with-a-link-in-the-candidate' {
+        [void][IO.Directory]::CreateDirectory("$lab\gone"); Set-Link "$game\Mods\link" "$lab\gone"; [IO.Directory]::Delete("$lab\gone")
+        [IO.Directory]::Move("$game\Mods", "$lab\backups\$id\Mods.staged")
+        $refusal = Invoke-Manual; Assert-That (-not $refusal) "refused: $refusal"
+        $state = Read-KbpJson $statePath
+        Assert-That ($state.status -ceq 'Restored' -and $state.stagedQuarantineKept -and (Test-Path -LiteralPath "$lab\backups\$id\Mods.staged\KingmakerBuffPlanner")) "status $($state.status)"
         Assert-That (Test-KbpManifestEqual $ownerMods @(Get-KbpDirectoryManifest "$game\Mods")) 'The owner''s Mods are not back.' }
     Test-Case 'settings-left-after-the-mods' {
         $registry = [IO.File]::ReadAllText($registryPath)

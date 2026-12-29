@@ -1452,6 +1452,10 @@ function Get-KbpTransactionPaths([string]$RunId, [string]$StateRoot, [string]$St
     }
 }
 
+function Test-KbpContainsLink([string]$Folder) {
+    return @(Get-ChildItem -LiteralPath $Folder -Recurse -Force | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint }).Count -ne 0
+}
+
 # Neither a folder of the run nor any folder above it leads somewhere else.
 function Assert-KbpNoLink($Paths) {
     $link = Find-KbpLinkedPath @($Paths.transactionRoot, $Paths.stagedQuarantine, $Paths.originalBackup,
@@ -1594,7 +1598,7 @@ function Restore-KbpRuntimeTransaction {
         # links in it only after it is back: a relative one leads to its own
         # file only from there.
         if ($state.originalExisted -and (Test-Path -LiteralPath $own.originalBackup) -and
-            @(Get-ChildItem -LiteralPath $own.originalBackup -Recurse -Force | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint }).Count -eq 0 -and
+            -not (Test-KbpContainsLink $own.originalBackup) -and
             -not (Test-KbpManifestEqual @($state.originalManifest) @(Get-KbpDirectoryManifest $own.originalBackup))) {
             throw 'Original Mods backup does not match its manifest.'
         }
@@ -1602,8 +1606,12 @@ function Restore-KbpRuntimeTransaction {
             if (-not (Test-KbpOwnSentinel $own.stagedQuarantine $RunId $state.token $statePath)) { throw 'Staged quarantine ownership is ambiguous.' }
             # Set aside by an earlier attempt, which may not have come to
             # writing down that it had changed.
-            $setAside = @(Get-KbpDirectoryManifest $own.stagedQuarantine)
-            if (-not $state.stagedMutationObserved -and ($null -eq $state.PSObject.Properties['stagedManifest'] -or
+            # A package has no links: with one it has changed, and from here
+            # it may lead nowhere, so it is kept without being read.
+            $setAsideLinks = Test-KbpContainsLink $own.stagedQuarantine
+            $setAside = @(if (-not $setAsideLinks) { Get-KbpDirectoryManifest $own.stagedQuarantine })
+            if ($setAsideLinks) { $state.stagedMutationObserved = $true }
+            elseif (-not $state.stagedMutationObserved -and ($null -eq $state.PSObject.Properties['stagedManifest'] -or
                     -not (Test-KbpManifestEqual @($state.stagedManifest) $setAside))) {
                 $state.stagedMutationObserved = $true
                 $state.observedStagedManifest = $setAside
