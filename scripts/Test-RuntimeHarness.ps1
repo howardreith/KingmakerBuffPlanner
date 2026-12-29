@@ -48,6 +48,13 @@ try {
         -StateRoot $stateRoot -StagingRoot $stagingRoot -BackupRoot $backupRoot `
         -RunId 'success' -FixtureMode -KnownKingmakerProcessIds @()
     if (-not (Test-Path -LiteralPath (Join-Path $game 'Mods\KingmakerBuffPlanner\Info.json'))) { throw 'Product was not staged.' }
+    # A status that is no text is not Restored.
+    $entered = [IO.File]::ReadAllText($statePath)
+    $damaged = Read-KbpJson $statePath; $damaged.status = $true; Write-KbpJsonAtomic $statePath $damaged
+    $refusal = ''
+    try { Restore-KbpRuntimeTransaction -RunId 'success' -StateRoot $stateRoot -FixtureMode -KnownKingmakerProcessIds @() | Out-Null } catch { $refusal = $_.Exception.Message }
+    if ($refusal -notlike '*has no status*') { throw "A transaction without a status counted as restored: $refusal" }
+    [IO.File]::WriteAllText($statePath, $entered)
     $restored = Restore-KbpRuntimeTransaction -RunId 'success' -StateRoot $stateRoot -FixtureMode -KnownKingmakerProcessIds @()
     if (-not $restored.restorationVerified -or
         -not (Test-KbpManifestEqual $before @(Get-KbpDirectoryManifest (Join-Path $game 'Mods')))) {
@@ -1406,6 +1413,13 @@ try {
         $reg.SetValue('M', [string[]]@('a', 'b'), [Microsoft.Win32.RegistryValueKind]::MultiString)
         $reg.SetValue('Q', [long]5000000000, [Microsoft.Win32.RegistryValueKind]::QWord)
         $reg.SetValue('S', 'x', [Microsoft.Win32.RegistryValueKind]::String)
+        # Two names, and two values, that only the language finds equal.
+        $sharpName = 'Stra' + [char]0xDF + 'e'
+        $reg.SetValue('Strasse', 'one', [Microsoft.Win32.RegistryValueKind]::String)
+        $reg.SetValue($sharpName, 'two', [Microsoft.Win32.RegistryValueKind]::String)
+        $reg.SetValue('L', 'enGB', [Microsoft.Win32.RegistryValueKind]::String)
+        $reg.SetValue('Keys', 'k', [Microsoft.Win32.RegistryValueKind]::String)
+        $reg.SetValue('N', [byte[]](1, 2), [Microsoft.Win32.RegistryValueKind]::None)
         $guardRoot = Join-Path $root 'registry-guard'
         $snapshotDirectory = Join-Path $guardRoot 'transactions\display-run'
         New-Item -ItemType Directory -Path $snapshotDirectory -Force | Out-Null
@@ -1415,16 +1429,47 @@ try {
         $guarded = $false
         try { Assert-KbpNoUnresolvedTransaction $guardRoot }
         catch { $guarded = $_.Exception.Message -like '*Unrestored game registry snapshot*' }
+        # Names that could not be read back: refused while nothing is changed.
+        foreach ($name in @('', 'PSBase')) {
+            $reg.SetValue($name, 'x', [Microsoft.Win32.RegistryValueKind]::String)
+            $unkept = Join-Path $root 'unkept-registry.json'
+            $refusal = ''
+            try { Save-KbpRegistrySnapshotFile -Path $unkept -KeyPath $regKey -Snapshot (Get-KbpRegistryValueSnapshot -KeyPath $regKey) -RunId 'unkept' }
+            catch { $refusal = $_.Exception.Message }
+            $reg.DeleteValue($name)
+            if ($refusal -notlike '*cannot be kept in a snapshot*' -or @(Get-ChildItem -LiteralPath $root -Filter 'unkept-registry*' -Force).Count -ne 0) {
+                throw "A snapshot with the value '$name' was kept: $refusal"
+            }
+        }
         $reg.SetValue('W', 1600, [Microsoft.Win32.RegistryValueKind]::DWord)
         $reg.DeleteValue('S')
         $reg.SetValue('A', 'new', [Microsoft.Win32.RegistryValueKind]::String)
         $reg.SetValue('M', [string[]]@('c'), [Microsoft.Win32.RegistryValueKind]::MultiString)
+        $reg.SetValue('L', ('en' + [char]0xAD + 'GB'), [Microsoft.Win32.RegistryValueKind]::String)
+        $reg.SetValue('N', 'n', [Microsoft.Win32.RegistryValueKind]::String)
+        # A flag that is only a text neither puts old values back nor says it is done.
+        $intact = [IO.File]::ReadAllText($snapshotPath)
+        foreach ($word in @('"false"', '"true"')) {
+            [IO.File]::WriteAllText($snapshotPath, ($intact -creplace '("restored":\s*)false', ('$1' + $word)))
+            $refusal = ''
+            try { Restore-KbpRegistrySnapshotFile -Path $snapshotPath -KnownKingmakerProcessIds @() | Out-Null } catch { $refusal = $_.Exception.Message }
+            if ($refusal -notlike 'Registry snapshot file is invalid*' -or [int]$reg.GetValue('W') -ne 1600) { throw "A snapshot marked $word was used: $refusal" }
+        }
+        # Nor does a kind that only looks right leave the values before it restored.
+        [IO.File]::WriteAllText($snapshotPath, ($intact -creplace '("kind":\s*)"MultiString"', ('$1"Multi' + [char]0xAD + 'String"')))
+        $refusal = ''
+        try { Restore-KbpRegistrySnapshotFile -Path $snapshotPath -KnownKingmakerProcessIds @() | Out-Null } catch { $refusal = $_.Exception.Message }
+        if ($refusal -notlike '*cannot be restored: M' -or [int]$reg.GetValue('W') -ne 1600 -or $null -ne $reg.GetValue('S')) { throw "A snapshot with an unknown kind was used: $refusal" }
+        [IO.File]::WriteAllText($snapshotPath, $intact)
         $restoredValues = @(Restore-KbpRegistrySnapshotFile -Path $snapshotPath -KnownKingmakerProcessIds @())
         $again = @(Restore-KbpRegistrySnapshotFile -Path $snapshotPath -KnownKingmakerProcessIds @())
         Assert-KbpNoUnresolvedTransaction $guardRoot
-        if (-not $guarded -or $restoredValues.Count -ne 4 -or $again.Count -ne 0 -or
+        if (-not $guarded -or $restoredValues.Count -ne 6 -or $again.Count -ne 0 -or
             [int]$reg.GetValue('W') -ne 1920 -or (@($reg.GetValue('M')) -join ',') -cne 'a,b' -or
             $null -ne $reg.GetValue('A') -or [string]$reg.GetValue('S') -cne 'x' -or
+            [string]$reg.GetValue('Strasse') -cne 'one' -or [string]$reg.GetValue($sharpName) -cne 'two' -or
+            ([string]$reg.GetValue('L')).Length -ne 4 -or
+            [string]$reg.GetValueKind('N') -cne 'None' -or (@($reg.GetValue('N')) -join ',') -cne '1,2' -or
             [long]$reg.GetValue('Q') -ne 5000000000 -or (@($reg.GetValue('B')) -join ',') -cne '1,2,0' -or
             -not [bool](Read-KbpJson $snapshotPath).restored) {
             throw "The saved registry snapshot was not guarded and restored exactly once: $($restoredValues -join ', ')"
@@ -1882,6 +1927,35 @@ try {
         (Test-Path -LiteralPath (Join-Path $saveState 'protected-save-violations\clean-run.json'))) {
         throw 'A clean comparison recorded a violation.'
     }
+    # Two saves that only the language finds equal stay two, and the WORKING
+    # save's permission does not reach its lookalike.
+    $namesFolder = Join-Path $savesRoot 'names'
+    $namesTransaction = Join-Path $saveState 'transactions\names-run'
+    foreach ($directory in @($namesFolder, $namesTransaction)) { New-Item -ItemType Directory -Path $directory -Force | Out-Null }
+    $sharp = 'Stra' + [char]0xDF + 'e.zks'
+    $lookalike = 'Manual_2_WOR' + [char]0xAD + 'KING.zks'
+    foreach ($name in @('Strasse.zks', $sharp, 'Manual_2_WORKING.zks', $lookalike)) { [IO.File]::WriteAllText((Join-Path $namesFolder $name), 'before') }
+    $namesBaseline = Save-KbpProtectedSaveBaseline -TransactionDirectory $namesTransaction -RunId 'names-run' `
+        -Scenario 'live-ui' -FixtureFamily 'Automation' -WorkingFileName 'Manual_2_WORKING.zks' `
+        -SaveRoot $namesFolder -Snapshot (Get-KbpSaveFolderSnapshot -SaveRoot $namesFolder)
+    $intact = [IO.File]::ReadAllText($namesBaseline)
+    [IO.File]::WriteAllText($namesBaseline, ($intact -creplace '("compared":\s*)false', '$1"true"'))
+    $refusal = ''
+    try { Complete-KbpProtectedSaveComparison -BaselinePath $namesBaseline -EvidenceDirectory (Join-Path $savesRoot 'none') -StateRoot (Join-Path $savesRoot 'names-state') -KnownProcessIds @() | Out-Null }
+    catch { $refusal = $_.Exception.Message }
+    if ($refusal -notlike '*does not say whether it was compared*') { throw "A baseline that only says so counted as compared: $refusal" }
+    [IO.File]::WriteAllText($namesBaseline, $intact)
+    Remove-Item -LiteralPath (Join-Path $namesFolder 'Strasse.zks')
+    # A file of this name must not stand for the list of names.
+    [IO.File]::WriteAllText((Join-Path $namesFolder 'Keys'), 'new')
+    foreach ($name in @('Manual_2_WORKING.zks', $lookalike)) { [IO.File]::WriteAllText((Join-Path $namesFolder $name), 'after') }
+    $namesState = Join-Path $savesRoot 'names-state'
+    $namesComparison = Complete-KbpProtectedSaveComparison -BaselinePath $namesBaseline -EvidenceDirectory (Join-Path $savesRoot 'none') `
+        -StateRoot $namesState -KnownProcessIds @()
+    $expectedNames = @("changed:$lookalike", 'new:Keys', 'removed:Strasse.zks')
+    if (-not (Test-KbpSameText ((Get-KbpOrdinalSorted @($namesComparison.violations)) -join '|') ((Get-KbpOrdinalSorted $expectedNames) -join '|'))) {
+        throw "Saves with similar names were mixed up: $(@($namesComparison.violations) -join ', ')"
+    }
     $fixtureLock = Join-Path $savesRoot 'fixture.lock'
     [IO.File]::WriteAllText($fixtureLock, 'lock')
     $fixtureBlocks = $false
@@ -2048,6 +2122,15 @@ try {
     if (-not $skipRefused -or [bool](Read-KbpJson $skipBaseline).compared) {
         throw 'Restore-Local skipped a pending protected-save comparison.'
     }
+    # A status that only reads like one, over a held lock and a pending comparison.
+    $listBaseline = New-RlTransaction 'rl-list' 'Deployed' $saveFolder -HoldLock
+    $listState = Join-Path $rlState 'transactions\rl-list\transaction.json'
+    $damaged = Read-KbpJson $listState; $damaged.status = @('Restored'); Write-KbpJsonAtomic $listState $damaged
+    $kept = Get-KbpSha256 $listBaseline
+    $refusal = ''
+    try { & $restoreScript -RunId 'rl-list' -StateRoot $rlState -EvidenceRoot $rlEvidence -Confirm:$false } catch { $refusal = $_.Exception.Message }
+    if ($refusal -notlike '*has no status*' -or (Get-KbpSha256 $listBaseline) -cne $kept -or
+        (Test-Path -LiteralPath (Join-Path $rlState 'protected-save-violations\rl-list.json'))) { throw "Restore-Local used a transaction without a status: $refusal" }
     $failBaseline = New-RlTransaction 'rl-fail' 'Deployed' (Join-Path $rlRoot 'missing-saves') -HoldLock
     $failKept = $false
     try { & $restoreScript -RunId 'rl-fail' -StateRoot $rlState -EvidenceRoot $rlEvidence -Confirm:$false }
