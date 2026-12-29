@@ -39,7 +39,7 @@ all of this and writes nothing. Every line must hold.
 | Missing evidence | Listed as missing. If a receipt or the kept candidate reappears, it must be the recorded one, otherwise it is a conflict |
 | Installation | The transaction's game folder is the one in `GamePath.props`, with no link in its path. If that cannot be established, nothing is closed |
 | Layout | No original Mods backup waiting, no staged files, no test candidate in the live Mods folder |
-| Live Mods | Every recorded file, no others. Only `Settings.xml`, `Settings.json` and `loaded_blueprints.txt` may differ, and only if written after the recovery |
+| Live Mods | Every recorded file, no others. Only `Settings.xml`, `Settings.json` and `loaded_blueprints.txt` may differ, and only if written after 15:55 UTC on 19 November, the end of the minute in which the recovery put the folder back |
 | Protected saves | All recorded saves byte-identical. Saves made after the run are allowed and counted |
 | Game registry | Snapshot restored. Only the game's own window size and session counters may differ |
 | Everything else, before the comparison, after it, and just before the record appears | No game, lock, fixture lock, foreign lease, pending save comparison, unreviewed save change, other unfinished run, other display or registry snapshot, or install rollback |
@@ -59,9 +59,10 @@ Only the owner does this, after reading a preview:
 
 The digest covers what was seen, not only its summary. Besides the lists in the
 preview it binds digests of the live Mods manifest (paths, sizes, times,
-contents), the recorded and the newer saves, every value of the game's
-registry key, the display, each receipt, the kept candidate, the installation
-and the harness commit. A second change of an already reported kind therefore
+contents), the recorded and the newer saves (names, sizes, times, contents),
+every value of the game's registry key, the display, each receipt, the kept
+candidate, the installation and the harness commit. It does not depend on the
+Windows language. A second change of an already reported kind therefore
 needs a new preview. The preview prints these digests and no contents.
 
 The run id must be typed at the keyboard; redirected input is refused. After
@@ -75,10 +76,13 @@ nothing.
 
 The comparison takes a while. Two things guard it:
 
-- Every check for other activity is asked again after the comparison, and once
-  more between writing the unfinished record and renaming it.
+- The identity and every check for other activity are asked again after the
+  comparison, and once more between writing the unfinished record and renaming
+  it. The search through the lab's history comes first; the locks, the lease and
+  the game, which are read at once, come last.
 - At the same moments a light signature is taken: names, sizes and times of the
-  live Mods, the saves and `runtime-state`, the registry values, the display,
+  live Mods, the saves, `runtime-state` and this run's own receipts, backups and
+  staged files, the registry values, the display,
   and the other project's lease, state folder and running games
   (`Get-KbpForeignActivitySignature`). It shows most work that came and went.
 
@@ -86,9 +90,9 @@ If either finds something, the unfinished record is deleted and nothing is
 closed.
 
 This is not a lock. The closure takes no deployment lock, because the run's own
-lock is lost and must not be replaced. Somebody can still start in the moment
-between the last look and the rename. The comparison is then already finished,
-and what they do is ordinary later activity. A game that started and ended
+lock is lost and must not be replaced. Somebody can still start while the last
+three of these checks and the rename follow one another. The comparison is then
+already finished, and what they do is ordinary later activity. A game that started and ended
 between two looks without changing any of the places above goes unnoticed.
 
 ## What admission does with it
@@ -99,12 +103,17 @@ complete, unaltered and acknowledged. The five evidence files must still have
 the hashes it names, and everything under Identity, Installation and Layout
 above must still hold. Otherwise nothing starts.
 
+Paths, names and digests are compared by their characters. The operators of
+Windows PowerShell would take a name with an invisible character for the same
+one. Files marked hidden count like any other, and a folder under
+`runtime-state` that cannot be read refuses.
+
 | After the closure | Admission |
 | --- | --- |
 | The transaction folder, or any of the five evidence files, is removed, moved, changed or marked as restored | Refuses |
 | Only the record is left | Refuses |
 | A record names a run that is not closable | Refuses |
-| `GamePath.props`, or the target of a deployment, install or rollback, is another installation | Refuses. The closure says nothing about that one |
+| `GamePath.props`, or the target of a deployment, install or rollback, is another installation | Refuses. The closure says nothing about that one. A rollback whose record names any other `Mods` folder than its target's is refused as well |
 | `Mods.staged` reappears empty, changed, from another run or as a file | Refuses |
 | `Mods.staged` reappears exactly as recorded | Accepts. This reads the whole candidate each time; while it is absent nothing is read |
 | Mods settings, newer saves, registry counters or the display change | Accepts. That is ordinary play; the digests record what was seen on that day |
@@ -219,4 +228,6 @@ closing, admission and a complete following transaction. It never uses the lab.
 Every refusal is checked to leave the fixture byte-identical, or, where the
 test itself changes the fixture during the closing, to leave no record. Those
 tests start other activity at four moments: the first look at the display, the
-last comparison, the look after it, and the look just before the record.
+last comparison, the look after it, and the look just before the record, and
+once more during the last search of the history. Each must have happened, and
+must be refused for its own reason.
