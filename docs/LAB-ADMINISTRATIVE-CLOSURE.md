@@ -34,7 +34,7 @@ all of this and writes nothing. Every line must hold.
 
 | Subject | Requirement |
 | --- | --- |
-| Identity | Exact run, lab roots, recorded paths and phase, no links in the lab paths or among the surviving evidence |
+| Identity | Exact run, lab roots, recorded paths and phase, no symbolic links or junctions in the lab paths or among the surviving evidence |
 | Surviving evidence | Transaction, both copies of the display snapshot, registry snapshot and save baseline are present and carry the recorded hashes. Both manifests are recomputed from their entries |
 | Missing evidence | Listed as missing. If a receipt or the kept candidate reappears, it must be the recorded one, otherwise it is a conflict |
 | Installation | The transaction's game folder is the one in `GamePath.props`, with no link in its path. If that cannot be established, nothing is closed |
