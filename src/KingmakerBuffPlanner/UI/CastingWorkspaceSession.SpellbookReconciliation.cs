@@ -72,7 +72,7 @@ namespace KingmakerBuffPlanner.UI
         private bool _spellbookArchivePending;
 
         // The last applied reconciliation's player notice (nonmodal, shown
-        // in the planner footer until Undo or the next reconciliation).
+        // in the planner header until Undo or the next reconciliation).
         public string SpellbookReconciliationNotice { get; private set; }
         public SpellbookReconciliationOutcome LastSpellbookReconciliation { get; private set; }
         // Where the pre-reconciliation plan was archived, once it was.
