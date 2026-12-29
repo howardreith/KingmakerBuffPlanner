@@ -1140,20 +1140,20 @@ namespace KingmakerBuffPlanner.RuntimeTesting
                 else if (RuntimeTestProtocol.IsRemovalScenario(_request.Scenario))
                 {
                     // Removal acceptance (Unity-free rules in
-                    // PhysicalWorkspaceRecord.RemovalScenarioViolations): the
-                    // reconciliation retired exactly the removed spell's
-                    // castings, the press was refused by the lock, nothing
+                    // PhysicalWorkspaceRecord.RemovalScenarioViolations): every
+                    // casting stayed as saved, the forgotten spell's own
+                    // blocked for that reason, the press was refused by the lock, nothing
                     // ran, and the planner closed with its lease released.
                     IList<string> violations = _physicalRecord.RemovalScenarioViolations();
                     bool noSubmission = UI.NativeCastingSessionPolicy.Locked &&
                         BuffPlannerUiRoot.CastingRunsStartedForRuntime == 0;
                     result.Assertions.Add(_removalScenarioWritten && violations.Count == 0
                         ? RuntimeTestAssertion.Pass("removal-reconcile",
-                            "removed castings of the natively removed spell only; archived, saved, notice shown",
+                            "every casting kept as saved; the forgotten spell's own blocked for that reason",
                             "removed=" + string.Join(",", _physicalRecord.RemovalRemoved.ToArray()) +
                                 ";stored=" + _physicalRecord.RemovalStored.Count)
                         : RuntimeTestAssertion.Fail("removal-reconcile",
-                            "removed castings of the natively removed spell only; archived, saved, notice shown",
+                            "every casting kept as saved; the forgotten spell's own blocked for that reason",
                             (_removalScenarioWritten ? string.Empty : "record-not-written|") +
                                 string.Join("|", violations.ToArray())));
                     result.Assertions.Add(noSubmission

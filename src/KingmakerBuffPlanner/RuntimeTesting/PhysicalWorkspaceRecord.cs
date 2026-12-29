@@ -197,6 +197,9 @@ namespace KingmakerBuffPlanner.RuntimeTesting
         public List<string> RemovalStored { get; } = new List<string>();
         public string RemovalFooter { get; set; }
         public bool RemovalNoticeShown { get; set; }
+        // The forgotten spell's Long casting after the press: readiness and
+        // reason codes.
+        public string RemovalForgottenReadiness { get; set; }
         // The reconciled plan the ordinary run evaluated, the exhausted
         // spell's casting still blocking, every other casting's saved intent
         // and order unchanged, and no resource pool changed by the press.
@@ -548,14 +551,16 @@ namespace KingmakerBuffPlanner.RuntimeTesting
             return violations;
         }
 
-        // 0.4.2 (B): the native removal took exactly the removed spell's
-        // castings (one archived, saved edit with its notice, shown in the
-        // planner) while the spell whose slots were all spent kept its own.
+        // A spontaneous caster's native removal of a known spell edits no
+        // plan: every authored casting stays exactly as saved, with nothing
+        // removed, archived or announced, and the forgotten spell's own
+        // casting is blocked for that exact reason. The spell whose slots
+        // were all spent keeps its castings too.
         private IEnumerable<string> RemovalViolations()
         {
             var violations = new List<string>();
-            var expectedRemoved = new[] { "rm-known-important", "rm-known-long" };
-            var expectedKept = new[] { "rm-other-book", "rm-spent-important", "rm-unrelated-draft" };
+            var expectedKept = new[] { "rm-known-important", "rm-known-long", "rm-other-book", "rm-spent-important",
+                "rm-unrelated-draft" };
             if (RemovalAuthored.Count != 5) violations.Add("removal:authored:" + RemovalAuthored.Count);
             if (string.IsNullOrEmpty(RemovalKnownCaster) || RemovalKnownCaster == RemovalSpentCaster)
                 violations.Add("removal:other-book-not-another-caster");
@@ -565,21 +570,22 @@ namespace KingmakerBuffPlanner.RuntimeTesting
                 RemovalSpentKnownAfter != true)
                 violations.Add("removal:native-spend:" + RemovalSpentSlotsBefore + ">" + RemovalSpentSlotsAfter +
                     ";known=" + RemovalSpentKnownAfter);
-            if (RemovalStatus != "Applied" || !RemovalDurable)
+            if (RemovalStatus != "Unchanged" || !RemovalDurable)
                 violations.Add("removal:outcome:" + (RemovalStatus ?? "none") + ";durable=" + RemovalDurable);
-            if (!RemovalRemoved.SequenceEqual(expectedRemoved))
+            if (RemovalRemoved.Count != 0)
                 violations.Add("removal:removed:" + string.Join(",", RemovalRemoved.ToArray()));
-            if (RemovalStored.Any(id => expectedRemoved.Contains(id)) || expectedKept.Any(id => !RemovalStored.Contains(id)) ||
+            if (expectedKept.Any(id => !RemovalStored.Contains(id)) ||
                 SeedLongCastings.Concat(SeedImportantCastings).Concat(SeedShortCastings)
                     .Any(id => !RemovalStored.Contains(id)))
                 violations.Add("removal:stored:" + string.Join(",", RemovalStored.ToArray()));
-            if (!RemovalArchived) violations.Add("removal:not-archived");
-            if (RemovalNotice == null || RemovalNotice.IndexOf("no longer known", StringComparison.Ordinal) < 0 ||
-                RemovalNotice.IndexOf("Undo available.", StringComparison.Ordinal) < 0)
-                violations.Add("removal:notice:" + (RemovalNotice ?? "none"));
-            if (!RemovalNoticeShown) violations.Add("removal:notice-not-shown:" + (RemovalFooter ?? "none"));
+            if (RemovalArchived) violations.Add("removal:archived");
+            if (!string.IsNullOrEmpty(RemovalNotice) || RemovalNoticeShown)
+                violations.Add("removal:notice:" + (RemovalNotice ?? RemovalFooter ?? "none"));
+            if (RemovalForgottenReadiness == null ||
+                RemovalForgottenReadiness.IndexOf("spell-no-longer-known", StringComparison.Ordinal) < 0)
+                violations.Add("removal:forgotten-reason:" + (RemovalForgottenReadiness ?? "none"));
             if (!RemovalLongPlan.OrderBy(id => id, StringComparer.Ordinal).SequenceEqual(
-                    SeedLongCastings.OrderBy(id => id, StringComparer.Ordinal)))
+                    SeedLongCastings.Concat(new[] { "rm-known-long" }).OrderBy(id => id, StringComparer.Ordinal)))
                 violations.Add("removal:long-plan:" + string.Join(",", RemovalLongPlan.ToArray()));
             if (RemovalBlockerReadiness == null ||
                 !RemovalBlockerReadiness.StartsWith("Draft:", StringComparison.Ordinal))

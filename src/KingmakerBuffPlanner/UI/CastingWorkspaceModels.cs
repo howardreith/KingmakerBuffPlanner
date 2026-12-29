@@ -833,6 +833,8 @@ namespace KingmakerBuffPlanner.UI
                 case "caster-unresolved": return PlannerText.Get("reason.caster-unresolved");
                 case "caster-not-in-party": return PlannerText.Get("reason.caster-not-in-party");
                 case "caster-not-capable": return PlannerText.Get("reason.caster-not-capable");
+                case CastingWorkspaceSession.SpellNoLongerKnown:
+                    return PlannerText.Get("reason.spell-no-longer-known");
                 case ItemSourceResolution.Missing:
                     return PlannerText.Get("reason.item.Missing");
                 case ItemSourceResolution.Ambiguous:

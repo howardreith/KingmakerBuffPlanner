@@ -520,13 +520,14 @@ try {
         $record.removalKnownCaster = 'unit-linzi'; $record.removalSpentCaster = 'unit-tartuccio'
         $record.removalKnownBefore = $true; $record.removalKnownAfter = $false
         $record.removalSpentSlotsBefore = 4; $record.removalSpentSlotsAfter = 0; $record.removalSpentKnownAfter = $true
-        $record.removalStatus = 'Applied'; $record.removalDurable = $true
-        $record.removalRemoved = @('rm-known-important', 'rm-known-long'); $record.removalArchived = $true
+        $record.removalStatus = 'Unchanged'; $record.removalDurable = $true
+        $record.removalRemoved = @(); $record.removalArchived = $false
         $record.removalStored = @(@($record.seedLongCastings) + @($record.seedImportantCastings) +
-            @($record.seedShortCastings) + @('rm-other-book', 'rm-spent-important', 'rm-unrelated-draft'))
-        $record.removalNotice = "Removed 2 Light castings: no longer known in Linzi's spellbook. Undo available."
-        $record.removalNoticeShown = $true
-        $record.removalLongPlan = @('seed-long-1'); $record.removalBlockerReadiness = 'Draft:caster-not-chosen'
+            @($record.seedShortCastings) + @('rm-known-long', 'rm-known-important', 'rm-other-book',
+                'rm-spent-important', 'rm-unrelated-draft'))
+        $record.removalNotice = ''; $record.removalNoticeShown = $false
+        $record.removalForgottenReadiness = 'Blocked:spell-no-longer-known:unit-linzi'
+        $record.removalLongPlan = @('seed-long-1', 'rm-known-long'); $record.removalBlockerReadiness = 'Draft:caster-not-chosen'
         $record.removalIntentKept = $true; $record.removalIntentDiff = ''
         $record.removalPoolsBefore = 'unit-linzi|spontaneous|1=0'; $record.removalPoolsAfter = 'unit-linzi|spontaneous|1=0'
     }
@@ -643,7 +644,7 @@ try {
             $r.authoringCountAfter = 18; Write-KbpJsonAtomic (Join-Path $d 'physical-workspace.json') $r })
         # 0.4.2 (B): the native removal run.
         'removal-spent-removed' = @('removal', { param($d) $r = Read-KbpJson (Join-Path $d 'physical-workspace.json')
-            $r.removalRemoved = @('rm-known-important', 'rm-known-long', 'rm-other-book')
+            $r.removalRemoved = @('rm-other-book')
             Write-KbpJsonAtomic (Join-Path $d 'physical-workspace.json') $r })
         'removal-not-native' = @('removal', { param($d) $r = Read-KbpJson (Join-Path $d 'physical-workspace.json')
             $r.removalKnownAfter = $true; Write-KbpJsonAtomic (Join-Path $d 'physical-workspace.json') $r })
@@ -654,19 +655,22 @@ try {
         'removal-seed-lost' = @('removal', { param($d) $r = Read-KbpJson (Join-Path $d 'physical-workspace.json')
             $r.removalStored = @($r.removalStored | Where-Object { $_ -cne 'seed-short-3' })
             Write-KbpJsonAtomic (Join-Path $d 'physical-workspace.json') $r })
-        'removal-still-stored' = @('removal', { param($d) $r = Read-KbpJson (Join-Path $d 'physical-workspace.json')
-            $r.removalStored = @($r.removalStored) + @('rm-known-long')
+        'removal-forgotten-lost' = @('removal', { param($d) $r = Read-KbpJson (Join-Path $d 'physical-workspace.json')
+            $r.removalStored = @($r.removalStored | Where-Object { $_ -cne 'rm-known-long' })
             Write-KbpJsonAtomic (Join-Path $d 'physical-workspace.json') $r })
-        'removal-notice-hidden' = @('removal', { param($d) $r = Read-KbpJson (Join-Path $d 'physical-workspace.json')
-            $r.removalNoticeShown = $false; Write-KbpJsonAtomic (Join-Path $d 'physical-workspace.json') $r })
-        'removal-unarchived' = @('removal', { param($d) $r = Read-KbpJson (Join-Path $d 'physical-workspace.json')
-            $r.removalArchived = $false; Write-KbpJsonAtomic (Join-Path $d 'physical-workspace.json') $r })
+        'removal-announced' = @('removal', { param($d) $r = Read-KbpJson (Join-Path $d 'physical-workspace.json')
+            $r.removalNoticeShown = $true; Write-KbpJsonAtomic (Join-Path $d 'physical-workspace.json') $r })
+        'removal-archived' = @('removal', { param($d) $r = Read-KbpJson (Join-Path $d 'physical-workspace.json')
+            $r.removalArchived = $true; Write-KbpJsonAtomic (Join-Path $d 'physical-workspace.json') $r })
         'removal-evidence-unread' = @('removal', { param($d) $r = Read-KbpJson (Join-Path $d 'physical-workspace.json')
             $r.PSObject.Properties.Remove('removalStored'); Write-KbpJsonAtomic (Join-Path $d 'physical-workspace.json') $r })
-        'removal-unreconciled-plan' = @('removal', { param($d) $r = Read-KbpJson (Join-Path $d 'physical-workspace.json')
-            $r.removalLongPlan = @('seed-long-1', 'rm-known-long'); Write-KbpJsonAtomic (Join-Path $d 'physical-workspace.json') $r })
+        'removal-forgotten-not-evaluated' = @('removal', { param($d) $r = Read-KbpJson (Join-Path $d 'physical-workspace.json')
+            $r.removalLongPlan = @('seed-long-1'); Write-KbpJsonAtomic (Join-Path $d 'physical-workspace.json') $r })
         'removal-blocker-waived' = @('removal', { param($d) $r = Read-KbpJson (Join-Path $d 'physical-workspace.json')
             $r.removalBlockerReadiness = 'Ready:'; Write-KbpJsonAtomic (Join-Path $d 'physical-workspace.json') $r })
+        'removal-forgotten-vague' = @('removal', { param($d) $r = Read-KbpJson (Join-Path $d 'physical-workspace.json')
+            $r.removalForgottenReadiness = 'Blocked:caster-not-capable:unit-linzi'
+            Write-KbpJsonAtomic (Join-Path $d 'physical-workspace.json') $r })
         'removal-same-caster' = @('removal', { param($d) $r = Read-KbpJson (Join-Path $d 'physical-workspace.json')
             $r.removalSpentCaster = $r.removalKnownCaster; Write-KbpJsonAtomic (Join-Path $d 'physical-workspace.json') $r })
         'removal-intent-changed' = @('removal', { param($d) $r = Read-KbpJson (Join-Path $d 'physical-workspace.json')
@@ -797,7 +801,7 @@ try {
         'removal-scenario-left-open' = { param($d) $r = Read-KbpJson (Join-Path $d 'removal-reconcile.json')
             $r.removalWorkspaceClosed = $false; Write-KbpJsonAtomic (Join-Path $d 'removal-reconcile.json') $r }
         'removal-scenario-other-book-removed' = { param($d) $r = Read-KbpJson (Join-Path $d 'removal-reconcile.json')
-            $r.removalRemoved = @('rm-known-important', 'rm-known-long', 'rm-other-book')
+            $r.removalRemoved = @('rm-other-book')
             Write-KbpJsonAtomic (Join-Path $d 'removal-reconcile.json') $r }
         'removal-scenario-resources-spent' = { param($d) $r = Read-KbpJson (Join-Path $d 'removal-reconcile.json')
             $r.removalPoolsAfter = 'unit-linzi|spontaneous|1=1'; Write-KbpJsonAtomic (Join-Path $d 'removal-reconcile.json') $r }

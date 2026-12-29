@@ -69,7 +69,7 @@ param(
     # spell from its caster's book through the game's own RemoveSpell and
     # spends every slot of another spell's level through the game's own
     # spend (in memory; nothing is saved to the game): the press must
-    # retire exactly the removed spell's castings and keep the spent one's.
+    # keep every casting, the forgotten spell's own blocked for that reason.
     # Only valid with -Scenario live-workspace-physical.
     [ValidateSet('cast', 'select', 'problems', 'spellbook', 'combat', 'authoring', 'removal')][string]$PhysicalExpectation = 'cast',
     # Fixture family: the approved automation pair (default) or the

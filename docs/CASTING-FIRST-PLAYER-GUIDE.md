@@ -220,6 +220,33 @@ either is short the casting is blocked as a whole. Turning Share off on a
 casting keeps its ally target visible and blocked (so you can repair it or
 Undo); it does not change castings you already made.
 
+## Characters outside the current party
+
+*After 0.6.25.* You keep one saved plan for the campaign. The planner shows,
+counts and casts only what applies to the characters who are with you now,
+for example when one of them is alone in the capital.
+
+- A casting is hidden while its caster, its target (a pet included) or the
+  character its group spell is centred on is outside the party. It is never
+  given to someone else. It keeps its place, uses no slots or charges, and is
+  not reported as a problem. When everyone it needs is back, it applies again.
+- A group spell centred on its own caster stays. Its reach is worked out for
+  the characters who are here.
+- **40 hidden (outside party)**, at the right of the routine tabs, opens the
+  complete saved plan, starting at the selected routine. The list says who each
+  hidden casting is waiting for as far as the planner knows. It is for reading
+  only.
+- A line's **#13** is its place in the saved plan, so numbers can skip. While
+  something is hidden, the casting details also give its place among the lines
+  you can see. **Earlier** and **Later** move past the next visible line.
+- If a whole routine is hidden, the planner says **No castings for the current
+  party**, and running it casts nothing. You can still add castings.
+- **Clear plan** clears every routine and says how many hidden castings that
+  includes. One **Undo** restores them all.
+- **Needs a caster** now means only that no caster was ever chosen. Someone
+  who is here but cannot cast (no slots left, spell not known, target
+  unconscious) is still shown with the real reason.
+
 ## Everything saves itself
 
 Every deliberate edit - adding, moving, retargeting, changing a caster or
@@ -235,19 +262,26 @@ plan itself could not be read).
 
 ## When a spell leaves a spellbook
 
-If you remove a spell from a caster's spellbook, the castings that depended
-on it are removed too (0.4.2). Removing means retraining it away for a
-spontaneous caster, or un-preparing the last prepared copy for a prepared
-caster. This happens the next time you open the planner or press a routine,
-with the spellbook closed. The edit saves itself, and the footer says what
-it did, for example: "Removed 2 Mind Blank castings: no longer prepared in
-Felix's and Leinna's spellbooks. Undo available." **Undo** brings them back,
-and they then stay until that spellbook changes again. The plan from before
-the first such removal is kept beside it (`*.pre-spellbook-removal`).
+If you un-prepare the last prepared copy of a spell, the castings that
+depended on it are removed too (0.4.2). This happens the next time you open
+the planner or press a routine, with the spellbook closed. The edit saves
+itself, and the footer says what it did, for example: "Removed 2 Mind Blank
+castings: no longer prepared in Felix's and Leinna's spellbooks. Undo
+available." **Undo** brings them back, and they then stay until that
+spellbook changes again. The plan from before the first such removal is kept
+beside it (`*.pre-spellbook-removal`).
+
+A spontaneous caster who no longer knows a spell (retraining) keeps its
+castings (after 0.6.25; earlier versions removed them). They stay visible and
+say that the caster no longer knows the spell. Choose another caster or
+source, or remove them. If the caster learns the spell again, they work as
+before.
 
 Nothing is ever removed for:
 - a spent slot or a caster with no uses left (the spell is still in the book);
-- a caster who is dead, unconscious or out of the party;
+- a caster who is dead or unconscious;
+- a casting hidden because someone it needs is outside the party. It is
+  checked afresh when they return;
 - loading;
 - a spellbook the planner could not read with certainty;
 - combat, or a running routine.

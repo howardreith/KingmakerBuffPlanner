@@ -150,8 +150,9 @@ namespace KingmakerBuffPlanner.Planning
         public IReadOnlyList<CastingCostLine> Cost { get; private set; }
 
         // The same result at the casting's saved position (a plan compiled
-        // for part of the saved document numbers its castings temporarily).
-        internal ResolvedCasting WithOrder(int order)
+        // for part of the saved document numbers its castings temporarily),
+        // or with a reason the caller knows more exactly.
+        internal ResolvedCasting With(int order, IReadOnlyList<string> readinessReasons)
         {
             return new ResolvedCasting(
                 CastingId, RoutineId, order, SourceId, Ability, CasterUnitId,
@@ -159,7 +160,7 @@ namespace KingmakerBuffPlanner.Planning
                 RequiredCoverageUnitIds, PredictedBeneficiaryUnitIds, CoverageGaps,
                 TargetingModifiers, Enhancements, AppliedEnhancementIds,
                 OmittedEnhancementIds, ExistingEffectPolicy, IgnoredPresenceMarkers,
-                Readiness, ReadinessReasons, CapableCasterUnitIds, Provenance, Cost,
+                Readiness, readinessReasons, CapableCasterUnitIds, Provenance, Cost,
                 ExistingEffectNotes, CostShape, PreCoveredUnitIds,
                 ExecutionStrategy, ExecutionStrategyReason, RequiredItemSelector, NativeDirectTargetUnitId);
         }
@@ -246,10 +247,9 @@ namespace KingmakerBuffPlanner.Planning
             Capacity = capacity;
         }
 
-        internal ExplicitCastingPlan WithOrders(IReadOnlyDictionary<string, int> orders)
+        internal ExplicitCastingPlan WithCastings(IEnumerable<ResolvedCasting> castings)
         {
-            return new ExplicitCastingPlan(Castings.Select(value => value.WithOrder(orders[value.CastingId])),
-                Diagnostics, BudgetLines, PendingImportNotices, Capacity);
+            return new ExplicitCastingPlan(castings, Diagnostics, BudgetLines, PendingImportNotices, Capacity);
         }
 
         // What this plan can still fund after all of its reservations, by

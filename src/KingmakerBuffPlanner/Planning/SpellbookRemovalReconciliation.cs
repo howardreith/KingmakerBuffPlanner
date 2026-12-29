@@ -10,8 +10,7 @@ namespace KingmakerBuffPlanner.Planning
 {
     public enum SpellbookRemovalReason
     {
-        NoLongerPrepared,
-        NoLongerKnown
+        NoLongerPrepared
     }
 
     // One saved casting whose exact spell the caster's own identifiable book
@@ -64,7 +63,9 @@ namespace KingmakerBuffPlanner.Planning
     // no copy of the casting's exact spell (base ability, the parent of a
     // variant, and metamagic). Spent or exhausted slots, absent or
     // incapacitated casters, unreadable or unproven books, unstable reads
-    // and classifier rejections all keep the casting; nothing is matched by
+    // and classifier rejections all keep the casting. So does a spontaneous
+    // caster who no longer knows the spell: that casting stays in the plan,
+    // blocked for exactly that reason, until the player changes or removes it; nothing is matched by
     // name, effect, catalogue presence or spendable providers.
     public static class SpellbookRemovalReconciliation
     {
@@ -75,6 +76,7 @@ namespace KingmakerBuffPlanner.Planning
         public const string StillMember = "still-held-by-the-book";
         public const string UndoRestored = "undo-restored-same-observation";
         public const string SpellUnresolved = "spell-not-in-this-game";
+        public const string KnownSpellForgotten = "known-spell-forgotten";
         public const string OutsideCurrentParty = "outside-current-party";
 
         public static SpellbookReconciliationDecision Decide(
@@ -104,6 +106,15 @@ namespace KingmakerBuffPlanner.Planning
                     kept.Add(new KeyValuePair<string, string>(casting.CastingId, reason));
             }
             return new SpellbookReconciliationDecision(removals, kept);
+        }
+
+        // Whether the casting's own spontaneous book was completely read and
+        // positively no longer holds its spell.
+        public static bool NoLongerKnown(PlannedCasting casting, PartySpellbookMembership membership)
+        {
+            string reason;
+            Evaluate(casting, membership, null, out reason);
+            return reason == KnownSpellForgotten;
         }
 
         private static SpellbookRemovalCandidate Evaluate(PlannedCasting casting,
@@ -155,6 +166,11 @@ namespace KingmakerBuffPlanner.Planning
                 reason = SpellUnresolved;
                 return null;
             }
+            if (book.Kind != SpellbookMembershipKind.Prepared)
+            {
+                reason = KnownSpellForgotten;
+                return null;
+            }
             string observation = casting.CasterUnitId + "|" + casting.SpellbookGuid + "|" +
                 member + "|" + book.Digest;
             string restored;
@@ -166,9 +182,7 @@ namespace KingmakerBuffPlanner.Planning
                 return null;
             }
             return new SpellbookRemovalCandidate(casting,
-                book.Kind == SpellbookMembershipKind.Prepared
-                    ? SpellbookRemovalReason.NoLongerPrepared
-                    : SpellbookRemovalReason.NoLongerKnown, observation);
+                SpellbookRemovalReason.NoLongerPrepared, observation);
         }
     }
 }

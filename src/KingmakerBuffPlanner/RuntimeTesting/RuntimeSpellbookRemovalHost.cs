@@ -37,9 +37,10 @@ namespace KingmakerBuffPlanner.RuntimeTesting
     // - every slot of book B's lowest slotted level is spent through the
     //   game's own AbilityData.SpendFromSpellbook (a real resource spend on
     //   the book whose castings must stay).
-    // The cold HUD moon press then reconciles before its gate: exactly book
-    // A's two S castings go (one archived, saved, undoable edit with its
-    // notice); book B's castings, the Draft and every seed stay. Nothing is
+    // The cold HUD moon press then reconciles before its gate: nothing is
+    // removed, archived or announced. Book A's two S castings stay as saved,
+    // blocked because their caster no longer knows S; book B's castings, the
+    // Draft and every seed stay. Nothing is
     // saved to the game; the in-memory book changes end with the session.
     internal sealed partial class RuntimeTestHost
     {
@@ -309,7 +310,7 @@ namespace KingmakerBuffPlanner.RuntimeTesting
             return false;
         }
 
-        // The planner is open: its footer must name the removal; then the
+        // The planner is open: its footer must announce no removal; then the
         // production close releases the input lease.
         private bool UpdateRemovalScenarioOpened()
         {
@@ -395,6 +396,7 @@ namespace KingmakerBuffPlanner.RuntimeTesting
             target["removalStored"] = new JArray(record.RemovalStored.Cast<object>().ToArray());
             target["removalFooter"] = record.RemovalFooter;
             target["removalNoticeShown"] = record.RemovalNoticeShown;
+            target["removalForgottenReadiness"] = record.RemovalForgottenReadiness;
             target["removalLongPlan"] = new JArray(record.RemovalLongPlan.Cast<object>().ToArray());
             target["removalBlockerReadiness"] = record.RemovalBlockerReadiness;
             target["removalIntentKept"] = record.RemovalIntentKept;
@@ -445,7 +447,8 @@ namespace KingmakerBuffPlanner.RuntimeTesting
                     new HashSet<string>(_physicalRecord.RemovalRemoved, StringComparer.Ordinal));
             _physicalRecord.RemovalIntentKept = _physicalRecord.RemovalIntentDiff.Length == 0;
             // The ordinary run evaluates the reconciled plan: Long holds
-            // exactly what is left (the lock refused it after its gate), and
+            // the seed and the forgotten casting (the lock refused it after its
+            // gate), and
             // the unrelated Draft still blocks in its own routine.
             CastingWorkspaceInputs after = BuffPlannerUiRoot.CastingWorkspaceFreshInputsForRuntime();
             if (after == null || session == null)
@@ -458,6 +461,10 @@ namespace KingmakerBuffPlanner.RuntimeTesting
                     .Where(value => value.RoutineId == "long")
                     .OrderBy(value => value.CastingId, StringComparer.Ordinal))
                 _physicalRecord.RemovalLongPlan.Add(casting.CastingId);
+            ResolvedCasting forgotten = session.CompileForRuntime(after, "long").Castings
+                .FirstOrDefault(value => value.CastingId == RemovalKnownLong);
+            _physicalRecord.RemovalForgottenReadiness = forgotten == null ? "absent"
+                : forgotten.Readiness + ":" + string.Join(",", forgotten.ReadinessReasons.ToArray());
             ResolvedCasting blocker = session.CompileForRuntime(after, "important").Castings
                 .FirstOrDefault(value => value.CastingId == RemovalUnrelatedDraft);
             _physicalRecord.RemovalBlockerReadiness = blocker == null ? "absent"
@@ -532,8 +539,8 @@ namespace KingmakerBuffPlanner.RuntimeTesting
             return string.Empty;
         }
 
-        // The planner opened after the press: its footer names the removal
-        // with its Undo, read from the view the player sees.
+        // The planner opened after the press: whether its footer announces a
+        // removal, read from the view the player sees.
         private void RecordRemovalNotice(CastingWorkspaceScreenView view)
         {
             string footer = view == null ? null : view.FooterResultTextForRuntime;

@@ -133,8 +133,10 @@ namespace KingmakerBuffPlanner.Planning
         internal ExplicitCastingPlan WithSavedPositions(ExplicitCastingPlan plan)
         {
             if (plan == null || ReferenceEquals(Document, Saved)) return plan;
-            return plan.WithOrders(Castings.ToDictionary(value => value.CastingId, value => value.Order,
-                StringComparer.Ordinal));
+            Dictionary<string, int> saved = Castings.ToDictionary(value => value.CastingId, value => value.Order,
+                StringComparer.Ordinal);
+            return plan.WithCastings(plan.Castings.Select(value =>
+                value.With(saved[value.CastingId], value.ReadinessReasons)));
         }
 
         // Only an assigned character can be absent. A casting with no caster

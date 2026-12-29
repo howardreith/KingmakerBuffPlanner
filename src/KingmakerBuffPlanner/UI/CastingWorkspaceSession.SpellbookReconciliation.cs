@@ -135,10 +135,8 @@ namespace KingmakerBuffPlanner.UI
             CastingWorkspaceInputs inputs)
         {
             var parts = new List<string>();
-            foreach (var group in removals.GroupBy(value =>
-                    new { value.Ability.BaseAbilityGuid, value.Reason })
-                .OrderBy(value => SpellName(value.Key.BaseAbilityGuid, inputs),
-                    StringComparer.OrdinalIgnoreCase))
+            foreach (var group in removals.GroupBy(value => value.Ability.BaseAbilityGuid, StringComparer.Ordinal)
+                .OrderBy(value => SpellName(value.Key, inputs), StringComparer.OrdinalIgnoreCase))
             {
                 int count = group.Count();
                 List<string> casters = group.Select(value => UnitDisplayName(inputs,
@@ -149,10 +147,8 @@ namespace KingmakerBuffPlanner.UI
                     : PlannerText.Get("spellbook.removal.manyBooks",
                         string.Join(PlannerText.Get("spellbook.removal.ownerSeparator"), possessive.Take(possessive.Count - 1).ToArray()),
                         possessive[possessive.Count - 1]);
-                string key = group.Key.Reason == SpellbookRemovalReason.NoLongerPrepared
-                    ? (count == 1 ? "spellbook.removal.prepared.one" : "spellbook.removal.prepared.many")
-                    : (count == 1 ? "spellbook.removal.known.one" : "spellbook.removal.known.many");
-                parts.Add(PlannerText.Get(key, count, SpellName(group.Key.BaseAbilityGuid, inputs), owners));
+                parts.Add(PlannerText.Get(count == 1 ? "spellbook.removal.prepared.one" : "spellbook.removal.prepared.many",
+                    count, SpellName(group.Key, inputs), owners));
             }
             return PlannerText.Get("spellbook.removal.sentence", string.Join(PlannerText.Get("spellbook.removal.sentenceSeparator"), parts.ToArray()));
         }
@@ -173,6 +169,26 @@ namespace KingmakerBuffPlanner.UI
                 SpellbookReconciliationNotice = null;
                 _spellbookReconciliationRevision = -1;
             }
+        }
+
+        internal const string SpellNoLongerKnown = "spell-no-longer-known";
+
+        // The compiler finds no source for a forgotten spell and can only say
+        // that the caster cannot cast it, or that the book does not match.
+        // Where the caster's own book proves the spell was forgotten, that is
+        // the reason every surface gives.
+        private ExplicitCastingPlan WithForgottenSpells(ExplicitCastingPlan plan, CastingWorkspaceInputs inputs,
+            CurrentPartyPlanView party)
+        {
+            var forgotten = new HashSet<string>(party.Castings.Where(value =>
+                    SpellbookRemovalReconciliation.NoLongerKnown(value, inputs.SpellbookMembership))
+                .Select(value => value.CastingId), StringComparer.Ordinal);
+            if (forgotten.Count == 0) return plan;
+            return plan.WithCastings(plan.Castings.Select(value => !forgotten.Contains(value.CastingId) ? value
+                : value.With(value.Order, value.ReadinessReasons.Select(reason =>
+                    reason.StartsWith("caster-not-capable", StringComparison.Ordinal) ||
+                    reason.StartsWith("spellbook-constraint-unsatisfied", StringComparison.Ordinal)
+                        ? SpellNoLongerKnown + ":" + value.CasterUnitId : reason).ToList())));
         }
 
         // The exact stored plan before the reconciliation's save (SaveProfile).

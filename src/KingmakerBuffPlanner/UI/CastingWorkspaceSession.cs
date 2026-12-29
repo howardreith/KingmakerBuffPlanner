@@ -2934,11 +2934,11 @@ namespace KingmakerBuffPlanner.UI
             // Only the current party's castings take part: a hidden one
             // reserves nothing, projects nothing and blocks nothing.
             CurrentPartyPlanView party = PartyView(inputs);
-            ExplicitCastingPlan plan = party.WithSavedPositions(_compiler.Compile(
+            ExplicitCastingPlan plan = WithForgottenSpells(party.WithSavedPositions(_compiler.Compile(
                 party.Document, inputs.Snapshot, inputs.ProviderOptions,
                 inputs.EffectsBySource, inputs.Enhancements,
                 routineScope, inputs.TargetingModifiers, projectEffects,
-                inputs.LiveEffects, StrictInstant));
+                inputs.LiveEffects, StrictInstant)), inputs, party);
             _compiledPlans[key] = plan;
             CompilationCountForRuntime++;
             LogItemSourceResolutions(plan, inputs);
@@ -2985,7 +2985,7 @@ namespace KingmakerBuffPlanner.UI
                 inputs.EffectsBySource, inputs.Enhancements,
                 inputs.TargetingModifiers, StrictInstant);
             _cachedOnePassForecast = new CastingForecast(forecast.ScopeRoutineId, forecast.RoutineSequence,
-                party.WithSavedPositions(forecast.Plan), forecast.Assumptions);
+                WithForgottenSpells(party.WithSavedPositions(forecast.Plan), inputs, party), forecast.Assumptions);
             ForecastCountForRuntime++;
             return _cachedOnePassForecast;
         }
