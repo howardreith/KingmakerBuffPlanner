@@ -139,11 +139,12 @@ function Get-KbpRegistryValueSnapshot {
 function Compare-KbpRegistrySnapshot {
     param([Parameter(Mandatory = $true)]$Before, [Parameter(Mandatory = $true)]$After)
     $differences = New-Object System.Collections.Generic.List[string]
-    foreach ($name in @($Before.Keys)) {
+    # psbase: a value called Keys would otherwise answer for the names.
+    foreach ($name in @($Before.psbase.Keys)) {
         if (-not $After.Contains($name)) { $differences.Add('removed:' + $name) }
         elseif (-not (Test-KbpSameText $After[$name].canonical $Before[$name].canonical)) { $differences.Add('changed:' + $name) }
     }
-    foreach ($name in @($After.Keys)) { if (-not $Before.Contains($name)) { $differences.Add('added:' + $name) } }
+    foreach ($name in @($After.psbase.Keys)) { if (-not $Before.Contains($name)) { $differences.Add('added:' + $name) } }
     # Plain output: callers wrap it in @() (an empty result is no output).
     return $differences.ToArray()
 }
@@ -184,7 +185,7 @@ function Save-KbpRegistrySnapshotFile {
     param([Parameter(Mandatory = $true)][string]$Path, [Parameter(Mandatory = $true)][string]$KeyPath,
         [Parameter(Mandatory = $true)]$Snapshot, [Parameter(Mandatory = $true)][string]$RunId)
     $values = New-KbpNameMap
-    foreach ($name in @($Snapshot.Keys)) {
+    foreach ($name in @($Snapshot.psbase.Keys)) {
         $entry = $Snapshot[$name]
         $data = if ($entry.value -is [byte[]]) { [Convert]::ToBase64String([byte[]]$entry.value) }
             elseif ($entry.value -is [string[]]) { ,@($entry.value) }
@@ -945,13 +946,13 @@ function Get-KbpClosureIdentityProblems([string]$StateRoot, [string]$RunId, [str
         if ((Get-KbpSha256 (Join-Path $directory $name)) -cne $pin.displaySha256) { return "$name is not the recorded physical snapshot" }
     }
     foreach ($pair in @(@('display-registry.json', 'registry'), @('protected-saves-before.json', 'saveBaseline'))) {
-        if ((Get-KbpSha256 (Join-Path $directory $pair[0])) -cne (Get-KbpJsonValue $state ('modsRecovery.proof.' + $pair[1]))) { return "$($pair[0]) is not the file the recovery was proved with" }
+        if (-not (Test-KbpSameText (Get-KbpSha256 (Join-Path $directory $pair[0])) (Get-KbpJsonValue $state ('modsRecovery.proof.' + $pair[1])))) { return "$($pair[0]) is not the file the recovery was proved with" }
     }
     # What was lost stays lost; should it reappear, it must be the original.
     foreach ($pair in @(@('run-completion.json', $pin.completionSha256), @('mods-recovery.json', $pin.recoveryReceiptSha256),
             @('protected-saves.json', (Get-KbpJsonValue $state 'modsRecovery.proof.saveComparison')))) {
         $path = Join-Path $evidence $pair[0]
-        if ((Test-Path -LiteralPath $path) -and (Get-KbpSha256 $path) -cne $pair[1]) { return "$($pair[0]) contradicts the recorded recovery" }
+        if ((Test-Path -LiteralPath $path) -and -not (Test-KbpSameText (Get-KbpSha256 $path) $pair[1])) { return "$($pair[0]) contradicts the recorded recovery" }
     }
     if (Test-Path -LiteralPath $state.originalBackup) { return 'a backup of the original Mods folder still waits to be put back' }
     if (Test-Path -LiteralPath (Join-Path $state.modsPath '.kbp-runtime-sentinel.json')) { return 'a test candidate is active in the live Mods folder' }

@@ -87,7 +87,7 @@ function Get-KbpClosureIdentityBlocker([string]$RunId) {
 }
 
 function Get-KbpClosureRegistryDigest($Snapshot) {
-    return (Get-KbpTextSha256 ((Get-KbpOrdinalSorted @($Snapshot.Keys | ForEach-Object { $_ + '=' + $Snapshot[$_].canonical })) -join "`n"))
+    return (Get-KbpTextSha256 ((Get-KbpOrdinalSorted @($Snapshot.psbase.Keys | ForEach-Object { $_ + '=' + $Snapshot[$_].canonical })) -join "`n"))
 }
 
 function Get-KbpClosureDisplayDigest($Snapshot) {
@@ -162,7 +162,7 @@ function Get-KbpClosureAssessment([string]$RunId) {
             $before = New-KbpNameMap; foreach ($entry in $state.originalManifest) { $before.Add([string]$entry.path, $entry) }
             $after = New-KbpNameMap; foreach ($entry in $live) { $after.Add([string]$entry['path'], $entry) }
             $ordinary = 0
-            foreach ($path in @(Get-KbpOrdinalSorted @(@($before.Keys) + @($after.Keys | Where-Object { -not $before.Contains($_) })))) {
+            foreach ($path in @(Get-KbpOrdinalSorted @(@($before.psbase.Keys) + @($after.psbase.Keys | Where-Object { -not $before.Contains($_) })))) {
                 if (-not $after.Contains($path)) { $blockers.Add("Live Mods lacks $path."); continue }
                 if (-not $before.Contains($path)) { $blockers.Add("Live Mods has an unrecorded $path."); continue }
                 $old = $before[$path]; $new = $after[$path]
@@ -180,10 +180,10 @@ function Get-KbpClosureAssessment([string]$RunId) {
 
             if (-not $baseline.compared -or @($baseline.blocking).Count -ne 0 -or @($baseline.files).Count -ne $pin.protectedSaves) { $blockers.Add('The protected-save comparison of the run was not clean.') }
             $recorded = New-KbpNameMap; foreach ($file in $baseline.files) { $recorded.Add([string]$file.name, $file) }
-            $newSaves = 0; $sameSaves = $recorded.Count
+            $newSaves = 0; $sameSaves = $recorded.psbase.Count
             $saves = Get-KbpSaveFolderSnapshot $baseline.saveRoot
             foreach ($kind in @('protectedSaves', 'newerSaves')) {
-                $observed[$kind] = Get-KbpTextSha256 ((Get-KbpOrdinalSorted @($saves.Keys | Where-Object { $recorded.Contains($_) -eq ($kind -ceq 'protectedSaves') } |
+                $observed[$kind] = Get-KbpTextSha256 ((Get-KbpOrdinalSorted @($saves.psbase.Keys | Where-Object { $recorded.Contains($_) -eq ($kind -ceq 'protectedSaves') } |
                     ForEach-Object { $_ + '|' + $saves[$_].length + '|' + $saves[$_].sha256 + '|' +
                         (Get-Item -LiteralPath (Join-Path $baseline.saveRoot $_) -Force).LastWriteTimeUtc.Ticks })) -join "`n")
             }
@@ -194,7 +194,7 @@ function Get-KbpClosureAssessment([string]$RunId) {
                 else { if ($kind -cne 'new') { $sameSaves-- }; $blockers.Add("A protected save is unresolved ($kind).") }
             }
             if ($newSaves) { $differences.Add("saves: $newSaves made after the run") }
-            $comparisons['saves'] = "$sameSaves of $($recorded.Count) protected saves are byte-identical, $newSaves newer files"
+            $comparisons['saves'] = "$sameSaves of $($recorded.psbase.Count) protected saves are byte-identical, $newSaves newer files"
 
             $values = Get-KbpRegistryValueSnapshot $registry.keyPath
             $observed['registry'] = Get-KbpClosureRegistryDigest $values
@@ -204,7 +204,7 @@ function Get-KbpClosureAssessment([string]$RunId) {
                 if ($change.StartsWith('changed:') -and $name -cmatch $script:KbpClosureOrdinaryRegistry) { $differences.Add("registry: $($name -replace '_h[0-9]+$', '') written by a later start of the game") }
                 else { $blockers.Add("The game registry has an unexplained change: $($name -replace '_h[0-9]+$', '').") }
             }
-            $comparisons['registry'] = "$(@($changes).Count) of $($registry.snapshot.Count) values differ now"
+            $comparisons['registry'] = "$(@($changes).Count) of $($registry.snapshot.psbase.Count) values differ now"
 
             $now = Get-KbpSessionDisplaySnapshot
             $observed['display'] = Get-KbpClosureDisplayDigest $now

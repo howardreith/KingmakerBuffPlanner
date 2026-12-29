@@ -118,7 +118,7 @@ function New-Fixture([string]$Name, [string]$PriorFormat) {
         version = '9.9.9-rc1'; expectedPriorVersion = '9.9.8'
         modsPath = $f.mods; backupPlanner = $f.prior
         beforeOtherModsManifest = $manifest
-    } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $f.installDir 'install.json')
+    } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $f.installDir 'install.json') -Encoding UTF8
     $f.arguments = @{ InstallId = 'test-install'; GameRoot = $f.game; StateRoot = $f.state
                       BackupRoot = $f.backup; StagingRoot = $f.staging; EvidenceRoot = $f.evidence
                       Confirm = $false }
@@ -163,7 +163,7 @@ try {
         $record = Read-Record $f
         if ($kind -ceq 'inside-the-game-folder') { Copy-Item -LiteralPath $f.mods -Destination $other -Recurse; $record.modsPath = $other }
         else { $record | Add-Member -NotePropertyName gameRoot -NotePropertyValue (Join-Path $f.game 'OtherGame') }
-        $record | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $f.installDir 'install.json')
+        $record | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $f.installDir 'install.json') -Encoding UTF8
         $before = Get-Identity $f.game
         $arguments = $f.arguments
         $refusal = ''
@@ -178,7 +178,7 @@ try {
     $b = New-Fixture 'relative-reached' ''
     $record = Read-Record $a
     $record.modsPath = '.\Mods'
-    $record | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $a.installDir 'install.json')
+    $record | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $a.installDir 'install.json') -Encoding UTF8
     $before = (Get-Identity $a.game) + (Get-Identity $b.game)
     $arguments = $a.arguments
     $refusal = ''

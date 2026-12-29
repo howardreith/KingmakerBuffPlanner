@@ -304,12 +304,13 @@ function Compare-KbpSaveFolderSnapshot {
         [string[]]$AllowedChangedFileNames = @()
     )
     $violations = New-Object System.Collections.Generic.List[string]
-    foreach ($name in @($After.Keys)) {
+    # psbase: a file called Keys would otherwise answer for the names.
+    foreach ($name in @($After.psbase.Keys)) {
         if (-not $Before.Contains($name)) { $violations.Add("new:$name"); continue }
         if ($Before[$name].sha256 -cne $After[$name].sha256 -and
             @($AllowedChangedFileNames | Where-Object { Test-KbpSameText $_ $name }).Count -eq 0) { $violations.Add("changed:$name") }
     }
-    foreach ($name in @($Before.Keys)) {
+    foreach ($name in @($Before.psbase.Keys)) {
         if (-not $After.Contains($name)) { $violations.Add("removed:$name") }
     }
     return ,$violations.ToArray()
@@ -330,7 +331,7 @@ function Save-KbpProtectedSaveBaseline {
         [Parameter(Mandatory = $true)][string]$WorkingFileName,
         [Parameter(Mandatory = $true)][string]$SaveRoot,
         [Parameter(Mandatory = $true)]$Snapshot)
-    $files = @(foreach ($name in @($Snapshot.Keys)) {
+    $files = @(foreach ($name in @($Snapshot.psbase.Keys)) {
         [ordered]@{ name = [string]$name; length = [long]$Snapshot[$name].length; sha256 = [string]$Snapshot[$name].sha256 }
     })
     $path = Join-Path $TransactionDirectory 'protected-saves-before.json'

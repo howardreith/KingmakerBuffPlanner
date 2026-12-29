@@ -420,8 +420,12 @@ try {
     Test-Refusal 'lookalike-run-id' '*not a named closable transaction*' {} {
         $failure = Get-KbpClosureIdentityProblems $script:KbpRuntimeStateRoot ($id + $shy); if ($failure) { throw $failure } }
     Test-Refusal 'lookalike-preview-digest' '*not the one that was previewed*' {} { Close ((Preview).previewSha256 + $shy) }
+    foreach ($proof in @('registry', 'saveBaseline')) {
+        Test-Refusal "lookalike-proof-$proof" '*is not the file the recovery was proved with*' { Edit-Json $statePath { param($v) $v.modsRecovery.proof.$proof += $shy } }
+    }
     Test-Refusal 'lookalike-registry-value' '*registry has an unexplained change: Language.*' { $script:registry['Language_h11'] = "en${shy}GB" }
-    # A file can only be made a link by an administrator; the look is asked.
+    # A symbolic link to a file needs an administrator; so only whether these
+    # files are looked at.
     foreach ($file in $script:KbpClosureEvidenceFiles) {
         Test-Refusal "linked-evidence-$file" "*ambiguous link in a lab path: *$file*" {} {
             function Find-KbpLinkedPath([string[]]$Paths) { $Paths | Where-Object { $_ -ceq "$script:dir\$file" } }

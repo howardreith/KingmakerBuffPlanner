@@ -1411,6 +1411,7 @@ try {
         $reg.SetValue('Strasse', 'one', [Microsoft.Win32.RegistryValueKind]::String)
         $reg.SetValue($sharpName, 'two', [Microsoft.Win32.RegistryValueKind]::String)
         $reg.SetValue('L', 'enGB', [Microsoft.Win32.RegistryValueKind]::String)
+        $reg.SetValue('Keys', 'k', [Microsoft.Win32.RegistryValueKind]::String)
         $guardRoot = Join-Path $root 'registry-guard'
         $snapshotDirectory = Join-Path $guardRoot 'transactions\display-run'
         New-Item -ItemType Directory -Path $snapshotDirectory -Force | Out-Null
@@ -1901,13 +1902,15 @@ try {
         -Scenario 'live-ui' -FixtureFamily 'Automation' -WorkingFileName 'Manual_2_WORKING.zks' `
         -SaveRoot $namesFolder -Snapshot (Get-KbpSaveFolderSnapshot -SaveRoot $namesFolder)
     Remove-Item -LiteralPath (Join-Path $namesFolder 'Strasse.zks')
+    # A file of this name must not stand for the list of names.
+    [IO.File]::WriteAllText((Join-Path $namesFolder 'Keys'), 'new')
     foreach ($name in @('Manual_2_WORKING.zks', $lookalike)) { [IO.File]::WriteAllText((Join-Path $namesFolder $name), 'after') }
     $namesState = Join-Path $savesRoot 'names-state'
     $namesComparison = Complete-KbpProtectedSaveComparison -BaselinePath $namesBaseline -EvidenceDirectory (Join-Path $savesRoot 'none') `
         -StateRoot $namesState -KnownProcessIds @()
-    $expectedNames = @("changed:$lookalike", 'removed:Strasse.zks')
-    if (-not (Test-KbpSameText ((Get-KbpOrdinalSorted @($namesComparison.blocking)) -join '|') ((Get-KbpOrdinalSorted $expectedNames) -join '|'))) {
-        throw "Saves with similar names were mixed up: $(@($namesComparison.blocking) -join ', ')"
+    $expectedNames = @("changed:$lookalike", 'new:Keys', 'removed:Strasse.zks')
+    if (-not (Test-KbpSameText ((Get-KbpOrdinalSorted @($namesComparison.violations)) -join '|') ((Get-KbpOrdinalSorted $expectedNames) -join '|'))) {
+        throw "Saves with similar names were mixed up: $(@($namesComparison.violations) -join ', ')"
     }
     $fixtureLock = Join-Path $savesRoot 'fixture.lock'
     [IO.File]::WriteAllText($fixtureLock, 'lock')
