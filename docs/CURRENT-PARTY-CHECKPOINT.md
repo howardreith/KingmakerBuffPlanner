@@ -166,11 +166,16 @@ the party records 1/87. The merge was not pushed and the pull requests stay
 separate. The same check of `e784d68` with `a540750`: 983/0, 188/0, 20/0, 10/0,
 18/0, 1/90 and runtime harness 38/0.
 
-The order, each step needing the one before and none of it authorized yet:
-independent review of #37; the owner's separate authorization to merge it; its
-harness taken into this branch; a new eligible read-only preview; the owner's
-separate approval of the live disposition; that closure alone; checking
-admission; the three skipped launcher layers; the guarded runs below.
+After the independent review the owner authorized the merge. #37 is in `main`
+as `853489b` and in this branch as `2184bf4`. On that tree, on DATA: offline
+suite 983/0, closure suite 190/0, runtime harness 38/0, source 47/0, launcher
+arguments 40/0, display transaction 10/0, Mods recovery 18/0, local-install
+restore 20/0, party records 1 accepted and 90 refused.
+
+What follows, each step needing the one before: a new eligible read-only
+preview; the owner's separate approval of the live disposition; that closure
+alone; checking admission; the skipped launcher layers and loader suites; the
+guarded runs below.
 
 ## Evidence for the second review (offline, on DATA)
 
@@ -220,9 +225,9 @@ Clean build at `07d84ae`: DLL
 
 Admission refuses every guarded run while it is `ModsRestoredPendingDisplay`,
 and it can no longer be completed: its deployment lock, receipts and retained
-candidate are gone. Who removed them is not recorded. Draft PR #37 proposes a
-reviewed administrative closure and holds the full comparison
-(`docs/LAB-ADMINISTRATIVE-CLOSURE.md` on that branch). Nothing was closed,
+candidate are gone. Who removed them is not recorded. The merged PR #37 adds a
+reviewed administrative closure and holds the
+[full comparison](LAB-ADMINISTRATIVE-CLOSURE.md). Nothing was closed,
 restored or deleted.
 
 ## Not verified in the game
@@ -262,5 +267,6 @@ staying caster, they stay too.
 
 ## Next action
 
-Owner review of draft PRs #36 and #37. Then a separate owner decision on
-closing `zhcn19-zh-auto-01`, and the game checks above.
+PR #36 is accepted for guarded runtime validation and stays a draft. Next is the
+owner's separate decision on closing `zhcn19-zh-auto-01`, then the game checks
+above.
