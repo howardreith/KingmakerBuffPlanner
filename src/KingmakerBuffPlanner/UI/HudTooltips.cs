@@ -165,7 +165,7 @@ namespace KingmakerBuffPlanner.UI
                     .ToList();
             // One read of the party and one count of the plan, however many
             // routines are asked for. No count when the party is unreadable.
-            CurrentPartyCounts party = session.PartyCountsFor(_partyUnitIds());
+            CurrentPartyCounts party = session.PartyCountsFrom(_partyUnitIds);
             return routineIds.Select(id =>
             {
                 string last;

@@ -198,6 +198,15 @@ namespace KingmakerBuffPlanner.RuntimeTesting
         public List<string> RemovalStored { get; } = new List<string>();
         public string RemovalFooter { get; set; }
         public bool RemovalNoticeShown { get; set; }
+
+        // Whether a footer tells the player that castings were removed, by the
+        // fixed end of either removal message; whatever the session itself says.
+        internal static bool AnnouncesRemoval(string footer)
+        {
+            return !string.IsNullOrEmpty(footer) && new[] { "spellbook.removal.durable", "spellbook.removal.unsaved" }
+                .Select(key => PlannerText.Get(key, "\n", "\n")).Select(text => text.Substring(text.LastIndexOf('\n') + 1).Trim())
+                .Any(end => footer.IndexOf(end, StringComparison.Ordinal) >= 0);
+        }
         // "Readiness:reasons" of the forgotten spell's castings. Admission is
         // what the Long press's own gate decided. The other two are compiled
         // afterwards from fresh inputs, for Long and for Important, which was

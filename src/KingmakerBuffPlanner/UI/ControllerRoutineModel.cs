@@ -209,7 +209,7 @@ namespace KingmakerBuffPlanner.UI
         private void Recount()
         {
             _countedPlan = _session == null ? null : _session.Document;
-            _party = _session == null || _partyUnitIds == null ? null : _session.PartyCountsFor(_partyUnitIds());
+            _party = _session == null ? null : _session.PartyCountsFrom(_partyUnitIds);
         }
 
         // Cheap enough for every tick: one reference.

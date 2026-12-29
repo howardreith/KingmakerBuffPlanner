@@ -141,7 +141,7 @@ namespace KingmakerBuffPlanner.Tests
             internal void Command(Action action, bool readsParty = true)
             {
                 string unread = null;
-                if (readsParty && !Shown.AllowsCommand(out unread)) Notice = unread;
+                if (readsParty && !Shown.AllowsCommand(Live, out unread)) Notice = unread;
                 else action();
                 Draw();
             }
@@ -289,12 +289,13 @@ namespace KingmakerBuffPlanner.Tests
             Expect(open.Click("unit-bard").Outcome == CastingGraphClickOutcome.Removed && open.Discoveries == 3, "the next click");
             Expect(open.Session.Undo() && PartyIntent(open.Session.Document) == plan, "Undo");
             open.Draw();
-            // A snapshot replaced unseen decides nothing before it is drawn.
+            // A party that changed unseen: the portrait still says what the old
+            // picture means, so the click does nothing but renew it.
             open.Here = new[] { "unit-bard" };
             open.Forget();
-            Expect(open.Portrait("unit-bard") == "Remove" && open.Click("unit-bard").Outcome ==
-                CastingGraphClickOutcome.Removed && !open.Session.Document.Castings.Any(value => value.CastingId == "cast-12"),
-                "the click did something else than the portrait said");
+            Expect(open.Portrait("unit-bard") == "Remove" && open.Click("unit-bard") == null &&
+                PartyIntent(open.Session.Document) == plan && open.Portrait("unit-bard") == "Add" && !open.Draws("cast-12"),
+                "the click acted on people who had left");
             // Nothing was ever read: opening still fails.
             var never = new WorkspaceDisplaySnapshot(() => { throw new InvalidOperationException("none"); }, () => null);
             bool threw = false;
@@ -601,9 +602,16 @@ namespace KingmakerBuffPlanner.Tests
                 if (host.IndexOf(route, StringComparison.Ordinal) < 0)
                     throw new InvalidOperationException("The host does not route the party scenario: " + route);
             // Whatever ends the run, and no picture taken while the next step runs.
-            if (host.IndexOf("EndPartyScenarioAtShutdown(reason);", StringComparison.Ordinal) <
-                host.IndexOf("internal void Shutdown(string reason)", StringComparison.Ordinal))
+            if (!MemberBody(host, "internal void Shutdown(").Contains("EndPartyScenarioAtShutdown(reason);") ||
+                !MemberBody(party, "private void EndPartyScenarioAtShutdown(").Contains("_partyEnd.EndNow(") ||
+                !MemberBody(host, "private void TryWriteFailure(").Contains("_partyEnd.Outstanding"))
                 throw new InvalidOperationException("The host's terminal does not end the party scenario.");
+            foreach (string step in new[] { "private bool UpdatePartyScenarioBeforeOpen(", "private bool UpdatePartyScenarioOpened(" })
+                if (MemberBody(party, step).IndexOf("_partyEnd.Ending) return RetryPartyEnd();", StringComparison.Ordinal) < 0)
+                    throw new InvalidOperationException("A step can follow an unfinished cleanup.");
+            if (!MemberBody(party, "private bool PartyCaptured(").Contains("failure = capture.Problem ??") ||
+                !MemberBody(party, "private bool PartyCaptured(").Contains("shown.IsStill("))
+                throw new InvalidOperationException("The scenario goes on without a usable picture.");
             foreach (string forbidden in new[]
                 { " CaptureScreenshot(", "SaveGame", "RequestPhysical(", "ArmCastingFirstGrant", "PressRoutineForRuntime", "PressPartyControl(\"Clear\")" })
                 if (party.IndexOf(forbidden, StringComparison.Ordinal) >= 0)

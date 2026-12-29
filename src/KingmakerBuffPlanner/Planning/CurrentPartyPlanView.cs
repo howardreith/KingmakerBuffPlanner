@@ -111,6 +111,11 @@ namespace KingmakerBuffPlanner.Planning
             return SignatureOf(PresentSet(presentUnitIds));
         }
 
+        internal static string SignatureFor(PartyProviderSnapshot snapshot, PartySpellbookMembership membership)
+        {
+            return SignatureFor(MembersOf(snapshot, membership));
+        }
+
         // Work a test can count: neither may grow on an idle frame.
         internal static int ViewsBuilt;
         internal static int TemporaryDocumentsBuilt;

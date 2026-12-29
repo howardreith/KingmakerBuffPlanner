@@ -1510,7 +1510,14 @@ function Read-KbpPartyField($Owner, [string]$Name, [string]$Type, [string]$At = 
 # to the files themselves; party-change-cases.json holds both to the same.
 function Get-KbpPartyRecordProblem {
     param($Record, [string]$RunId, [string]$Directory)
-    $same = { param($Left, $Right) (@($Left | Sort-Object -CaseSensitive) -join "`n") -ceq (@($Right | Sort-Object -CaseSensitive) -join "`n") }
+    # The same texts, in any order; one text never stands for several.
+    $same = { param($Left, $Right)
+        $a = [string[]]@($Left); $b = [string[]]@($Right)
+        if ($a.Length -ne $b.Length) { return $false }
+        [Array]::Sort($a, [StringComparer]::Ordinal); [Array]::Sort($b, [StringComparer]::Ordinal)
+        for ($at = 0; $at -lt $a.Length; $at++) { if (-not [string]::Equals($a[$at], $b[$at], [StringComparison]::Ordinal)) { return $false } }
+        return $true
+    }
     try {
         if ((Read-KbpPartyField $Record 'schemaVersion' 'count') -ne 2) { return 'schemaVersion' }
         if ((Read-KbpPartyField $Record 'runId' 'text') -cne $RunId) { return 'runId' }

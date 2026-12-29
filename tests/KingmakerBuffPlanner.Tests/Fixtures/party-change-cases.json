@@ -10,7 +10,7 @@
       "a party of one, unless literalSolo is true",
       "the HUD tooltip a player had on screen",
       "a physical click on a portrait",
-      "that the screenshots look right: they are only finished, distinct and not black",
+      "that the screenshots look right: they are only finished, not black and each unlike the one before",
       "controller navigation and focus",
       "a successful cast with hidden castings"
     ],
@@ -160,6 +160,14 @@
     "violations": []
   },
   "refusedByBoth": {
+    "several-detached-in-one-text": {
+      "launcher": "detached",
+      "set": {
+        "detached": [
+          "b\nb-pet\nc"
+        ]
+      }
+    },
     "nobody-left": {
       "launcher": "detached",
       "set": {

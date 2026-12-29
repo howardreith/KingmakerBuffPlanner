@@ -16,9 +16,9 @@ using KingmakerBuffPlanner.UI;
 
 namespace KingmakerBuffPlanner.Tests
 {
-    // 0.4.2 (B): removing a spell from a caster's spellbook (or prepared
-    // loadout) retires the saved castings that depend on it - and nothing
-    // else does. Real authoring, compiler, gate, session, repository and
+    // 0.4.2 (B): removing a spell from a caster's prepared loadout retires
+    // the saved castings that depend on it - and nothing else does. A
+    // spontaneous caster who forgets a spell keeps its castings, blocked. Real authoring, compiler, gate, session, repository and
     // temporary files; only the native observations (the party snapshot
     // and the spellbook membership facts) are fixtures. The spell is the
     // vanilla Mind Blank (MindBlank df2a0ba6..., 0.4.1 catalogue export);
@@ -423,8 +423,8 @@ namespace KingmakerBuffPlanner.Tests
         }
 
         // The native "removal" run's Unity-free judgement: a selection press
-        // (refused by the lock) whose reconciliation took exactly the
-        // natively removed spell's castings and kept the fully spent one's.
+        // (refused by the lock) whose reconciliation took nothing: the
+        // natively forgotten spell's castings stay, blocked for that reason.
         private static void TestPhysicalRemovalJudgement()
         {
             Func<PhysicalWorkspaceRecord> good = () =>

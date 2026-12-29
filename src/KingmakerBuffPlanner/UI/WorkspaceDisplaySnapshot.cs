@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using KingmakerBuffPlanner.Planning;
 
 namespace KingmakerBuffPlanner.UI
@@ -91,14 +92,30 @@ namespace KingmakerBuffPlanner.UI
             catch (Exception) { return false; }
         }
 
+        // Who is here now, by a light read of the member list. Empty when it
+        // cannot be established; the picture is then no better known.
+        internal string MembershipNow(Func<IEnumerable<string>> currentUnitIds)
+        {
+            string here = string.Empty, reason = "the party lists nobody.";
+            try { here = CurrentPartyPlanView.SignatureFor(currentUnitIds()); }
+            catch (Exception exception) { reason = exception.Message; }
+            if (here.Length == 0) LostSight(reason);
+            return here;
+        }
+
         // Before a command that acts on the party: nothing is changed on the
-        // strength of a picture that could not be renewed. The command that
-        // finds the party readable again only renews the picture, because it
-        // was chosen from the old one.
-        internal bool AllowsCommand(out string notice)
+        // strength of a picture that could not be renewed, or that shows other
+        // people than are here. The command that finds either out only renews
+        // the picture, because it was chosen from the old one.
+        internal bool AllowsCommand(Func<IEnumerable<string>> currentUnitIds, out string notice)
         {
             notice = null;
-            if (!Unread) return true;
+            if (!Unread)
+            {
+                string here = MembershipNow(currentUnitIds);
+                if (here.Length != 0 && Drawn != null &&
+                    here == CurrentPartyPlanView.SignatureFor(Drawn.Snapshot, Drawn.SpellbookMembership)) return true;
+            }
             notice = PlannerText.Get(TryReadAfresh() ? "workspace.notice.partyReadAgain"
                 : "workspace.notice.partyUnreadable");
             return false;

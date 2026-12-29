@@ -22,8 +22,10 @@ namespace KingmakerBuffPlanner.RuntimeTesting
 
     // Takes members out of the loaded party and is answerable for bringing
     // them back, whatever happens in between. It touches only the members it
-    // was told to take, only in the session it started in, and calls itself
-    // settled only after reading back the party it found at the start.
+    // was told to take, only in the session it started in, each once: a member
+    // seen back in the party is owed no more, whatever happens to them later.
+    // It calls itself settled only after reading back the party it found at
+    // the start.
     internal sealed class StandInPartyChange
     {
         private readonly IStandInPartyGame _game;
@@ -32,8 +34,9 @@ namespace KingmakerBuffPlanner.RuntimeTesting
         private readonly List<string> _attached;
         private readonly List<string> _detached;
         private readonly List<string> _present;
-        // Asked of the game, whether or not the call succeeded.
+        // Whom the game was ever asked to move, and who is still to come back.
         private readonly List<string> _taken = new List<string>();
+        private readonly List<string> _owed = new List<string>();
 
         internal StandInPartyChange(IStandInPartyGame game)
         {
@@ -62,8 +65,9 @@ namespace KingmakerBuffPlanner.RuntimeTesting
                 RequireSession();
                 if (!_game.Attached().Contains(id)) throw new InvalidOperationException("party:not-a-member:" + id);
                 _taken.Add(id);
+                _owed.Add(id);
                 try { _game.Detach(id); }
-                finally { if (!_game.Attached().Contains(id)) Moved.Add(id); }
+                finally { if (!SeenBack(id)) Moved.Add(id); }
                 if (!Moved.Contains(id)) throw new InvalidOperationException("party:not-detached:" + id);
             }
             _game.Refresh();
@@ -72,11 +76,14 @@ namespace KingmakerBuffPlanner.RuntimeTesting
         // The scenario's own step. Restore still reads the result back.
         internal void Return()
         {
-            foreach (string id in _taken)
+            foreach (string id in _owed.ToArray())
             {
                 RequireSession();
-                if (!_game.Attached().Contains(id)) _game.Attach(id);
+                if (SeenBack(id)) continue;
+                try { _game.Attach(id); }
+                finally { SeenBack(id); }
             }
+            RequireSession();
             _game.Refresh();
         }
 
@@ -88,13 +95,15 @@ namespace KingmakerBuffPlanner.RuntimeTesting
             try
             {
                 if (_taken.Count == 0) return Settled = true;
-                if (!SameSession())
+                foreach (string id in _owed.ToArray())
                 {
-                    // Another campaign's party is nobody's to change.
-                    Unresolved.Add("party:another-session:not-returned-here:" + string.Join(",", _taken.ToArray()));
-                    return false;
+                    // Asked before every call: returning one member runs the
+                    // game's own handlers. Another campaign's party is
+                    // nobody's to change.
+                    if (AnotherSession()) return false;
+                    Return(id);
                 }
-                foreach (string id in _taken) Return(id);
+                if (AnotherSession()) return false;
                 Attempt("refresh", _game.Refresh);
                 Compare("attached", _attached, _game.Attached());
                 Compare("detached", _detached, _game.Detached());
@@ -104,14 +113,37 @@ namespace KingmakerBuffPlanner.RuntimeTesting
             {
                 Unresolved.Add("party:not-read-back:" + exception.GetType().Name + ":" + exception.Message);
             }
-            return Settled = Unresolved.Count == 0;
+            return Settled = Unresolved.Count == 0 && !AnotherSession();
         }
 
         private void Return(string id)
         {
-            if (_game.Attached().Contains(id)) return;
+            if (SeenBack(id)) return;
             // The game attaches only from its own detached list.
             if (_game.Detached().Contains(id)) Attempt("attach:" + id, () => _game.Attach(id));
+            SeenBack(id);
+        }
+
+        // In the party, so owed no more. A list that cannot be read shows
+        // nobody and never hides the error of the call before it.
+        private bool SeenBack(string id)
+        {
+            try { if (!_game.Attached().Contains(id)) return false; }
+            catch (Exception exception)
+            {
+                Errors.Add("party:not-read:" + id + ":" + exception.GetType().Name + ":" + exception.Message);
+                return false;
+            }
+            _owed.Remove(id);
+            return true;
+        }
+
+        private bool AnotherSession()
+        {
+            if (SameSession()) return false;
+            Unresolved.Add(_owed.Count == 0 ? "party:another-session:not-read-back"
+                : "party:another-session:not-returned-here:" + string.Join(",", _owed.ToArray()));
+            return true;
         }
 
         private void Attempt(string what, Action action)
@@ -147,10 +179,12 @@ namespace KingmakerBuffPlanner.RuntimeTesting
     // The one end of live-workspace-party: success, a failed step, an
     // exception, the deadline, the launcher's abort, disable and unload all
     // come here. It closes the planner it opened, brings the members back and
-    // writes the record; what is left unfinished is tried again by the next
-    // call and named in the record until then.
+    // writes the record. What is left unfinished is tried again a bounded
+    // number of times before the host lets go, and is then named in the record
+    // and in the run's result.
     internal sealed class PartyScenarioEnd
     {
+        internal const int Tries = 5;
         private readonly PartyChangeRecord _record;
         private readonly Func<string> _closeWorkspace;
         private readonly Action _write;
@@ -167,32 +201,69 @@ namespace KingmakerBuffPlanner.RuntimeTesting
         internal StandInPartyChange Party { get; set; }
         internal bool Written { get; private set; }
         internal bool Done { get; private set; }
+        // Tried at least once: no step of the scenario may follow.
+        internal bool Ending { get { return _tries != 0; } }
+        private int _tries;
+
+        // What the host's own result says when the record cannot; null when done.
+        internal string Outstanding
+        {
+            get
+            {
+                return Done ? null : !Ending ? "party:not-ended"
+                    : "record-written=" + Written + ";" + string.Join("|", _record.Unresolved.ToArray());
+            }
+        }
+
+        // One try, from the host's update. True when there is nothing more to
+        // wait for: finished, or given up.
+        internal bool EndOrGiveUp(string failure)
+        {
+            return End(failure) || _tries >= Tries;
+        }
+
+        // The host is going away and no update follows: every try now.
+        internal bool EndNow(string failure)
+        {
+            bool done = End(failure);
+            for (int more = 1; !done && more < Tries; more++) done = End(null);
+            return done;
+        }
 
         internal bool End(string failure)
         {
             if (Done) return true;
+            _tries++;
             if (failure != null) _record.Failures.Add(failure);
             _record.Unresolved.Clear();
             string open;
             try { open = _closeWorkspace(); }
             catch (Exception exception) { open = exception.GetType().Name + ":" + exception.Message; }
             _record.WorkspaceClosed = open == null;
-            if (open != null)
-            {
-                _record.Unresolved.Add("workspace:" + open);
-                _record.CleanupFailures.Add("workspace:" + open);
-            }
+            if (open != null) _record.Unresolved.Add("workspace:" + open);
             int errors = Party == null ? 0 : Party.Errors.Count;
             _record.PartyRestored = Party == null || Party.Restore();
             if (Party != null)
             {
                 _record.Unresolved.AddRange(Party.Unresolved);
-                _record.CleanupFailures.AddRange(Party.Errors.Skip(errors));
-                _record.CleanupFailures.AddRange(Party.Unresolved);
+                foreach (string error in Party.Errors.Skip(errors)) Remember(error);
             }
-            _write();
-            Written = true;
+            foreach (string left in _record.Unresolved) Remember(left);
+            Written = false;
+            try { _write(); Written = true; }
+            catch (Exception exception)
+            {
+                string unwritten = "record:" + exception.GetType().Name + ":" + exception.Message;
+                _record.Unresolved.Add(unwritten);
+                Remember(unwritten);
+            }
             return Done = _record.Unresolved.Count == 0;
+        }
+
+        // Once, however often it is tried.
+        private void Remember(string failure)
+        {
+            if (!_record.CleanupFailures.Contains(failure)) _record.CleanupFailures.Add(failure);
         }
     }
 }

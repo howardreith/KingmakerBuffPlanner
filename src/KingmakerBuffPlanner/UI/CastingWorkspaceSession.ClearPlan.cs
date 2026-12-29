@@ -86,7 +86,7 @@ namespace KingmakerBuffPlanner.UI
             CancelClearPlan();
             refusal = ClearPlanUnavailableReason;
             if (refusal != null) return null;
-            string here = CurrentMembership(currentUnitIds, shown);
+            string here = shown.MembershipNow(currentUnitIds);
             if (here.Length == 0 || ((shown.Unread || here != PartyView(shown.Current).MembershipSignature) &&
                 !shown.TryReadAfresh()))
             {
@@ -106,7 +106,7 @@ namespace KingmakerBuffPlanner.UI
             WorkspaceDisplaySnapshot shown, Func<IEnumerable<string>> currentUnitIds)
         {
             if (!CanClearPlan) return ClearPlan(confirmation, shown.Current);
-            string here = CurrentMembership(currentUnitIds, shown);
+            string here = shown.MembershipNow(currentUnitIds);
             if (confirmation == null || shown.Unread || here.Length == 0 || here != confirmation.Membership)
             {
                 CancelClearPlan();
@@ -114,17 +114,6 @@ namespace KingmakerBuffPlanner.UI
                 return AuthoringEditResult.Refuse(PlannerText.Get(read ? "clear.partyChanged" : "clear.partyUnreadable"));
             }
             return ClearPlan(confirmation, shown.Current);
-        }
-
-        // Empty when it cannot be established. The picture is then no better
-        // known than the list, so it can no longer be edited from either.
-        private static string CurrentMembership(Func<IEnumerable<string>> currentUnitIds, WorkspaceDisplaySnapshot shown)
-        {
-            string here = string.Empty, reason = "the party lists nobody.";
-            try { here = CurrentPartyPlanView.SignatureFor(currentUnitIds()); }
-            catch (Exception exception) { reason = exception.Message; }
-            if (here.Length == 0) shown.LostSight(reason);
-            return here;
         }
 
         public AuthoringEditResult ClearPlan(ClearPlanConfirmation confirmation,

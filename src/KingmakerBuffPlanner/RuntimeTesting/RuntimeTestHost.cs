@@ -1172,7 +1172,7 @@ namespace KingmakerBuffPlanner.RuntimeTesting
                 {
                     // PartyChangeRecord.Violations holds the rules.
                     IList<string> violations = _partyRecord.Violations();
-                    const string claim = "the open planner follows a stand-in party change;the saved plan never changes";
+                    const string claim = "the open planner follows a stand-in party change;the saved castings and their order never change";
                     bool noSubmission = UI.NativeCastingSessionPolicy.Locked &&
                         BuffPlannerUiRoot.CastingRunsStartedForRuntime == 0;
                     result.Assertions.Add(_partyEnd.Written && violations.Count == 0
@@ -7867,6 +7867,11 @@ namespace KingmakerBuffPlanner.RuntimeTesting
                         RuntimeTestAssertion.Fail("scenario-precondition", "available", exception.Message)
                     }
                 };
+                // Who is still missing, also when party-change.json could not
+                // be written.
+                if (_partyEnd != null && !_partyEnd.Done)
+                    result.Assertions.Add(RuntimeTestAssertion.Fail("party-cleanup",
+                        "planner closed;members back;record written", _partyEnd.Outstanding));
                 AtomicFile.WriteUtf8(
                     Path.Combine(_request.EvidenceDirectory, "runtime-result.json"),
                     Serialize(result));

@@ -31,6 +31,7 @@ namespace KingmakerBuffPlanner.RuntimeTesting
         private readonly PartyChangeRecord _partyRecord = new PartyChangeRecord();
         private const int PartyCaptureMilliseconds = 10000;
         private const int PartyBlackRecaptures = 3;
+        private const int PartyRetryMilliseconds = 500;
         private readonly List<string> _partyLeaving = new List<string>();
         private NativeStandInParty _partyGame;
         private PartyScenarioEnd _partyEnd;
@@ -43,6 +44,7 @@ namespace KingmakerBuffPlanner.RuntimeTesting
 
         private bool UpdatePartyScenarioBeforeOpen()
         {
+            if (_partyEnd != null && _partyEnd.Ending) return RetryPartyEnd();
             _partyEnd = new PartyScenarioEnd(_partyRecord, ClosePartyWorkspace, WritePartyRecord);
             string campaign = Game.Instance == null || Game.Instance.Player == null
                 ? null : Game.Instance.Player.GameId;
@@ -110,6 +112,7 @@ namespace KingmakerBuffPlanner.RuntimeTesting
 
         private bool UpdatePartyScenarioOpened()
         {
+            if (_partyEnd.Ending) return RetryPartyEnd();
             CastingWorkspaceScreenView view = BuffPlannerUiRoot.CastingWorkspaceViewForRuntime;
             if (view == null || !BuffPlannerUiRoot.IsCastingWorkspaceOpen)
                 return FinishPartyScenario("party:workspace-closed-at-step-" + _partyStep);
@@ -130,7 +133,7 @@ namespace KingmakerBuffPlanner.RuntimeTesting
                     BeginPartyCapture("full");
                     break;
                 case 2:
-                    if (!PartyCaptured("full", _partyRecord.Full.GraphTargets, view, ref failure)) return false;
+                    if (!PartyCaptured("full", _partyRecord.Full, view, ref failure)) return false;
                     break;
                 case 3:
                     TakePartyAway();
@@ -148,7 +151,7 @@ namespace KingmakerBuffPlanner.RuntimeTesting
                     BeginPartyCapture("away");
                     break;
                 case 6:
-                    if (!PartyCaptured("away", _partyRecord.Away.GraphTargets, view, ref failure)) return false;
+                    if (!PartyCaptured("away", _partyRecord.Away, view, ref failure)) return false;
                     break;
                 case 7:
                     failure = PressPartyControl("HiddenPlan");
@@ -159,7 +162,7 @@ namespace KingmakerBuffPlanner.RuntimeTesting
                     BeginPartyCapture("saved-plan");
                     break;
                 case 9:
-                    if (!PartyCaptured("saved-plan", _partyRecord.Away.GraphTargets, view, ref failure)) return false;
+                    if (!PartyCaptured("saved-plan", _partyRecord.Away, view, ref failure)) return false;
                     if (failure == null && !SavedPlanRows(view).SequenceEqual(_partyRecord.SavedPlanRows))
                         failure = "capture:saved-plan:the list changed meanwhile";
                     break;
@@ -184,7 +187,7 @@ namespace KingmakerBuffPlanner.RuntimeTesting
                     BeginPartyCapture("back");
                     break;
                 case 14:
-                    if (!PartyCaptured("back", _partyRecord.Back.GraphTargets, view, ref failure)) return false;
+                    if (!PartyCaptured("back", _partyRecord.Back, view, ref failure)) return false;
                     break;
                 default:
                     _liveInitialCatalogEvidence = "party-scenario;workspaceRoot=active;legacyScreen=closed";
@@ -209,7 +212,7 @@ namespace KingmakerBuffPlanner.RuntimeTesting
 
         // False while the capture is on its way. The state it was taken of
         // must still be there when it is read back.
-        private bool PartyCaptured(string stage, IEnumerable<string> targets, CastingWorkspaceScreenView view,
+        private bool PartyCaptured(string stage, PartyChangeStage shown, CastingWorkspaceScreenView view,
             ref string failure)
         {
             string file = PartyChangeCapture.FileFor(stage);
@@ -229,11 +232,14 @@ namespace KingmakerBuffPlanner.RuntimeTesting
                 return false;
             }
             string path = Path.Combine(_request.EvidenceDirectory, file);
-            _partyRecord.Captures.Add(new PartyChangeCapture(stage, File.Exists(path) ? Hashing.Sha256(path) : null,
-                nonBlack, luma == null ? null : luma.Describe()));
-            if (view.ClearPlanOpen || view.ResourcesOpenForRuntime != (stage == "saved-plan") ||
-                !GraphTargets(view).SequenceEqual(targets))
-                failure = "capture:" + stage + ":the planner changed meanwhile";
+            var capture = new PartyChangeCapture(stage, File.Exists(path) ? Hashing.Sha256(path) : null,
+                nonBlack, luma == null ? null : luma.Describe());
+            _partyRecord.Captures.Add(capture);
+            // Without its picture the scenario ends here, before the next step.
+            CastingGraphView graph = view.LastGraphForRuntime;
+            failure = capture.Problem ?? (view.ClearPlanOpen || view.ResourcesOpenForRuntime != (stage == "saved-plan") ||
+                graph == null || !shown.IsStill(GraphTargets(view), graph.Castings.Select(casting => casting.CastingId),
+                    graph.RoutineHiddenCount) ? "capture:" + stage + ":the planner changed meanwhile" : null);
             return true;
         }
 
@@ -270,8 +276,14 @@ namespace KingmakerBuffPlanner.RuntimeTesting
                 foreach (string id in change.Moved)
                 {
                     _partyRecord.Detached.Add(id);
-                    // The native call takes the member's pet along.
-                    string pet = _partyGame.PetOf(id);
+                    // The native call takes the member's pet along. Failing to
+                    // name it must not hide why the detachment failed.
+                    string pet = null;
+                    try { pet = _partyGame.PetOf(id); }
+                    catch (Exception exception)
+                    {
+                        _partyRecord.Failures.Add("party:pet-not-read:" + exception.GetType().Name + ":" + exception.Message);
+                    }
                     if (pet != null) _partyRecord.Detached.Add(pet);
                 }
             }
@@ -354,18 +366,33 @@ namespace KingmakerBuffPlanner.RuntimeTesting
 
         private bool FinishPartyScenario(string failure)
         {
-            if (!_partyEnd.End(failure))
-                _log.Error("[KBP-PARTY] cleanup unfinished:" + string.Join("|", _partyRecord.Unresolved.ToArray()),
-                    new InvalidOperationException("party-cleanup-unfinished"));
+            _partyClock = System.Diagnostics.Stopwatch.StartNew();
+            if (!_partyEnd.EndOrGiveUp(failure)) return false;
+            LogPartyOutstanding();
             _completed = true;
             return true;
+        }
+
+        // Only the cleanup is tried again, never a step.
+        private bool RetryPartyEnd()
+        {
+            return _partyClock.ElapsedMilliseconds >= PartyRetryMilliseconds && FinishPartyScenario(null);
         }
 
         // Every ending that is not a step's own: exception, deadline, abort,
         // disable, unload. Again after an unfinished one; nothing once done.
         private void EndPartyScenarioAtShutdown(string reason)
         {
-            if (_partyEnd != null) _partyEnd.End("shutdown:" + reason);
+            if (_partyEnd == null) return;
+            _partyEnd.EndNow("shutdown:" + reason);
+            LogPartyOutstanding();
+        }
+
+        private void LogPartyOutstanding()
+        {
+            if (!_partyEnd.Done)
+                _log.Error("[KBP-PARTY] cleanup unfinished:" + _partyEnd.Outstanding,
+                    new InvalidOperationException("party-cleanup-unfinished"));
         }
 
         private void WritePartyRecord()

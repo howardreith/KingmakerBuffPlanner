@@ -3220,7 +3220,7 @@ namespace KingmakerBuffPlanner.UI
             string unread = null;
             try
             {
-                if (readsParty && !_shown.AllowsCommand(out unread)) Feedback(unread, true);
+                if (readsParty && !_shown.AllowsCommand(_currentUnitIds, out unread)) Feedback(unread, true);
                 else action();
             }
             catch (Exception exception)

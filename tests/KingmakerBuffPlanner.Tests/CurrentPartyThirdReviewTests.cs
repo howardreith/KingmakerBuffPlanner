@@ -25,6 +25,13 @@ namespace KingmakerBuffPlanner.Tests
             Run("current-party-stand-in-brings-everybody-back-from-any-failure", TestStandInRestores);
             Run("current-party-stand-in-touches-no-other-session", TestStandInOtherSession);
             Run("current-party-scenario-has-one-end", TestPartyScenarioEnd);
+            Run("current-party-stand-in-owes-each-member-once", TestStandInOwesOnce);
+            Run("current-party-stand-in-keeps-the-first-error", TestStandInFirstError);
+            Run("current-party-scenario-end-tries-again-within-bounds", TestPartyScenarioRetries);
+            Run("current-party-scenario-stops-without-its-picture", TestPartyPictures);
+            Run("current-party-first-stale-click-only-renews", () => TestFirstStaleClick(root));
+            Run("current-party-failing-reader-costs-only-the-count", () => TestFailingReader(root));
+            Run("spellbook-removal-announcement-is-read-from-the-footer", TestRemovalAnnouncement);
         }
 
         // What the member reader can say, and what discovery can return,
@@ -145,12 +152,12 @@ namespace KingmakerBuffPlanner.Tests
                     () => shown = untrusted == null ? PartyOf("unit-bard") : UntrustedParty(untrusted));
                 CastingGraphView view = session.BuildGraph(snapshot.Draw());
                 string notice;
-                Expect(view.RoutineHiddenCount == 0 && snapshot.Unread && !snapshot.AllowsCommand(out notice) &&
+                Expect(view.RoutineHiddenCount == 0 && snapshot.Unread && !snapshot.AllowsCommand(() => new[] { "unit-bard" }, out notice) &&
                     notice == PlannerText.Get("workspace.notice.partyUnreadable"), kind + ": opened for editing");
                 session.BuildGraph(snapshot.Draw());
                 untrusted = null;
-                Expect(!snapshot.AllowsCommand(out notice) && notice == PlannerText.Get("workspace.notice.partyReadAgain") &&
-                    session.BuildGraph(snapshot.Draw()).RoutineHiddenCount != 0 && snapshot.AllowsCommand(out notice),
+                Expect(!snapshot.AllowsCommand(() => new[] { "unit-bard" }, out notice) && notice == PlannerText.Get("workspace.notice.partyReadAgain") &&
+                    session.BuildGraph(snapshot.Draw()).RoutineHiddenCount != 0 && snapshot.AllowsCommand(() => new[] { "unit-bard" }, out notice),
                     kind + ": did not recover");
                 Expect(PartyIntent(session.Document) == plan && ProblemFiles(dir) == files && !session.CanUndo, kind + ": edited");
             }
@@ -172,7 +179,12 @@ namespace KingmakerBuffPlanner.Tests
 
             public object Player { get; set; } = new object();
             public string Campaign { get; set; } = "campaign";
-            public IEnumerable<string> Attached() { return In; }
+            internal bool Unreadable;
+            public IEnumerable<string> Attached()
+            {
+                if (Unreadable) throw new InvalidOperationException("no list");
+                return In;
+            }
             public IEnumerable<string> Detached() { return Out; }
             // The ranger's pet comes and goes with the ranger.
             public IEnumerable<string> Present() { return _cache; }
@@ -347,8 +359,10 @@ namespace KingmakerBuffPlanner.Tests
 
                 string failure = kind == "success" ? null : "step:" + kind;
                 bool clean = kind != "window" && kind != "window throws" && kind != "party" && kind != "write";
-                if (kind == "write") ExpectThrows(() => end.End(failure), "an unwritten record counts as the end");
-                else Expect(end.End(failure) == clean && end.Written, kind + ": ended " + !clean);
+                Expect(!end.Ending && end.Outstanding != null && end.End(failure) == clean && end.Ending &&
+                    end.Written == (kind != "write") && (end.Outstanding == null) == clean, kind + ": ended " + !clean);
+                if (kind == "write")
+                    Expect(end.Outstanding == "record-written=False;record:InvalidOperationException:disk", "an unwritten record: " + end.Outstanding);
                 Expect(end.Done == clean && (record.Violations().Count == 0) == (kind == "success"), kind + ": judged " +
                     string.Join("|", record.Violations().ToArray()));
                 Expect(kind == "success" || record.Failures.SequenceEqual(new[] { failure }), kind + ": the reason is lost");
@@ -375,6 +389,163 @@ namespace KingmakerBuffPlanner.Tests
                 // A run that needed a second try is still not a success.
                 Expect((record.Violations().Count == 0) == (kind == "success"), kind + ": turned into a pass");
             }
+        }
+
+        // Nothing has found the party changed or unreadable before this click.
+        private static void TestFirstStaleClick(string root)
+        {
+            foreach (string failure in new[] { "", "ids-null", "ids-empty", "ids-throws" })
+            foreach (bool leaves in new[] { true, false })
+            {
+                string dir, told = (failure.Length == 0 ? "readable" : failure) + (leaves ? ", cleric left: " : ", cleric back: ");
+                string[] alone = { "unit-bard" }, both = { "unit-bard", "unit-cleric" };
+                OpenWorkspace open = CapitalWithoutThirteen(root, "first-" + failure + leaves, out dir, leaves ? both : alone);
+                string plan = PartyIntent(open.Session.Document), files = ProblemFiles(dir), old = leaves ? "Remove" : "Add";
+                Expect(open.Portrait("unit-bard") == old && open.Discoveries == 0, told + "fixture");
+                open.Here = leaves ? alone : both;
+                if (failure.Length != 0) MakeUnreadable(open, failure);
+                Expect(open.Click("unit-bard") == null && PartyIntent(open.Session.Document) == plan &&
+                    ProblemFiles(dir) == files && open.Notice == PlannerText.Get("workspace.notice.partyReadAgain") &&
+                    open.Portrait("unit-bard") == (leaves ? "Add" : "Remove") && open.Discoveries == 1,
+                    told + "a click from the old picture: " + open.Notice);
+                open.Listed = null;
+                open.ListsNobody = false;
+                CastingGraphClickResult click = open.Click("unit-bard");
+                Expect(click != null && click.Outcome.ToString() == (leaves ? "Added" : "Removed") && open.Discoveries == 1,
+                    told + "the deliberate click");
+                Expect(open.Session.Undo() && PartyIntent(open.Session.Document) == plan, told + "Undo");
+            }
+        }
+
+        // The controller menu stays and the HUD tooltip stays casting-first.
+        private static void TestFailingReader(string root)
+        {
+            string dir;
+            CastingWorkspaceSession session = PartySession(root, "failing-reader", CapitalDocument(), out dir);
+            bool fails = true;
+            Func<IEnumerable<string>> reader = () =>
+            {
+                if (fails) throw new InvalidOperationException("no party");
+                return new[] { "unit-bard" };
+            };
+            var menu = new ControllerRoutineModel(session, null, id => true, () => { }, () => false, () => null,
+                partyUnitIds: reader);
+            string unread = PlannerText.Get("routine.run", "Long");
+            Expect(menu.Row(0) == unread, "the menu opened: " + menu.Row(0));
+            fails = false;
+            menu.ShowResult("done");
+            string read = menu.Row(0);
+            Expect(read != unread, "the menu counts again: " + read);
+            fails = true;
+            menu.ShowResult("done again");
+            Expect(menu.Row(0) == unread, "the menu kept a count nobody could read: " + menu.Row(0));
+            var tooltips = new HudRoutineTooltips(() => session, () => session.CampaignId, reader, () => false, () => false, () => null);
+            string failed = tooltips.Describe(new[] { "long" })[0];
+            Expect(failed == CastingRunPresentation.RoutineTooltip(session.RoutineDisplayName("long"), null,
+                session.ExecutionMode, null, 0), "the tooltip: " + failed);
+        }
+
+        // Returned by the scenario, then moved by somebody else: not ours any
+        // more, but told. The same between two tries.
+        private static void TestStandInOwesOnce()
+        {
+            foreach (bool between in new[] { false, true })
+            {
+                var game = new FakeParty();
+                var change = new StandInPartyChange(game);
+                change.Take(Leaving);
+                if (between)
+                {
+                    game.Refuses = call => call == "attach:ranger";
+                    Expect(!change.Restore() && game.In.Contains("cleric"), "fixture");
+                    game.Refuses = call => false;
+                }
+                else change.Return();
+                game.Detach("cleric");
+                Expect(!change.Restore() && !change.Restore() && game.Count("attach:cleric") == 1 && game.Out.Contains("cleric") &&
+                    game.In.Contains("ranger") && change.Unresolved.Contains("party:attached:missing:cleric"),
+                    "between=" + between + ": undid somebody else's change: " + game.State());
+            }
+            // Bringing the first one back runs the game's handlers, and one of
+            // them starts another session: the second stays untouched there.
+            foreach (bool step in new[] { true, false })
+            {
+                var game = new FakeParty();
+                var change = new StandInPartyChange(game);
+                change.Take(Leaving);
+                game.Breaks = call => { if (call == "attach:cleric") game.Player = new object(); return false; };
+                if (step) ExpectThrows(change.Return, "returned the second member to another session");
+                Expect(!change.Restore() && game.Count("attach:ranger") == 0 && game.Count("refresh") == 1 &&
+                    change.Unresolved.SequenceEqual(new[] { "party:another-session:not-returned-here:ranger" }),
+                    "step=" + step + ": " + string.Join("|", change.Unresolved.ToArray()));
+            }
+        }
+
+        // What went wrong first is what is thrown, also when the game's lists
+        // cannot be read right after.
+        private static void TestStandInFirstError()
+        {
+            var game = new FakeParty();
+            var change = new StandInPartyChange(game);
+            game.Breaks = call => { if (call == "detach:cleric") game.Unreadable = true; return call == "detach:cleric"; };
+            string thrown = null;
+            try { change.Take(Leaving); } catch (InvalidOperationException exception) { thrown = exception.Message; }
+            Expect(thrown == "detach:cleric" && change.Moved.SequenceEqual(new[] { "cleric" }) && change.Errors.Count == 1,
+                "the first error is lost: " + thrown);
+            Expect(!change.Restore() && change.Unresolved.Count != 0, "settled without reading");
+            game.Unreadable = false;
+            game.Breaks = call => false;
+            Expect(change.Restore() && game.State() == new FakeParty().State() && game.Count("attach:cleric") == 1, "then: " + game.State());
+        }
+
+        // The host asks again until it is done or the tries are used up, and
+        // at a shutdown at once.
+        private static void TestPartyScenarioRetries()
+        {
+            foreach (bool now in new[] { false, true })
+            foreach (int failing in new[] { 0, 1, PartyScenarioEnd.Tries - 1, 1000 })
+            {
+                var record = new PartyChangeRecord();
+                var game = new FakeParty();
+                int closes = 0;
+                var end = new PartyScenarioEnd(record, () => { closes++; return null; }, () => { })
+                { Party = new StandInPartyChange(game) };
+                end.Party.Take(Leaving);
+                game.Refuses = call => call == "attach:cleric" && game.Count("refused attach:cleric") < failing;
+                int updates = 1;
+                if (now) end.EndNow("reason");
+                else for (bool over = end.EndOrGiveUp("reason"); !over; over = end.EndOrGiveUp(null)) updates++;
+                bool done = failing < PartyScenarioEnd.Tries;
+                string told = "now=" + now + ";failing=" + failing + ": ";
+                Expect(end.Done == done && closes == Math.Min(failing + 1, PartyScenarioEnd.Tries) && (now || updates == closes),
+                    told + "tries " + closes);
+                Expect(done == (end.Outstanding == null) && game.In.Contains("cleric") == done && game.In.Contains("ranger") &&
+                    record.Failures.SequenceEqual(new[] { "reason" }), told + end.Outstanding);
+                Expect(record.CleanupFailures.Count == record.CleanupFailures.Distinct().Count() &&
+                    (failing == 0) == (record.CleanupFailures.Count == 0) && record.Violations().Count != 0, told + "cleanup failures");
+                if (!done) Expect(end.Outstanding.Contains("party:attached:missing:cleric"), told + end.Outstanding);
+            }
+        }
+
+        private static void TestPartyPictures()
+        {
+            string sha = new string('a', 64);
+            Expect(new PartyChangeCapture("full", sha, true, null).Problem == null &&
+                new PartyChangeCapture("full", sha, false, null).Problem == "capture:full:black" &&
+                new PartyChangeCapture("full", null, true, null).Problem == "capture:full:no-file", "an unusable picture");
+            // Another page offers the same people.
+            PartyChangeStage back = GoodPartyRecord().Back;
+            Expect(back.IsStill(back.GraphTargets, back.GraphCastings, 0) && !back.IsStill(back.GraphTargets, new[] { "party-both-away" }, 0) &&
+                !back.IsStill(back.GraphTargets, back.GraphCastings, 1) && !back.IsStill(new[] { "a" }, back.GraphCastings, 0),
+                "a picture of another page counts");
+        }
+
+        private static void TestRemovalAnnouncement()
+        {
+            foreach (string key in new[] { "spellbook.removal.durable", "spellbook.removal.unsaved" })
+                Expect(PhysicalWorkspaceRecord.AnnouncesRemoval(PlannerText.Get(key, "Two castings removed.", "disk")), key);
+            foreach (string footer in new[] { null, "", PlannerText.Get("workspace.added"), PlannerText.Get("clear.done") })
+                Expect(!PhysicalWorkspaceRecord.AnnouncesRemoval(footer), "announced by: " + footer);
         }
     }
 }

@@ -146,6 +146,16 @@ namespace KingmakerBuffPlanner.UI
             return CurrentPartyCounts.For(_authoring.Document, presentUnitIds);
         }
 
+        // Read here, so that a reader that fails costs the count alone and
+        // not the menu or the tooltip that wanted it.
+        internal CurrentPartyCounts PartyCountsFrom(Func<IEnumerable<string>> partyUnitIds)
+        {
+            IEnumerable<string> here = null;
+            try { if (partyUnitIds != null) here = partyUnitIds(); }
+            catch (Exception) { }
+            return PartyCountsFor(here);
+        }
+
         // A focused casting whose people have left is no longer the subject of
         // any edit; the click that follows must not reach it.
         private void DropHiddenFocus()

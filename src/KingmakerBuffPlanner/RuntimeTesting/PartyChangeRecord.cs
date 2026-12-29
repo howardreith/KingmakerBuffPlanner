@@ -21,10 +21,19 @@ namespace KingmakerBuffPlanner.RuntimeTesting
         public int? GraphHidden { get; set; }
         // Castings of Long that a run would be compiled from.
         public readonly List<string> LongPlan = new List<string>();
-        // Empty when the stored plan is exactly the one written at the start.
+        // Empty when the stored castings and their order within each routine
+        // are those written at the start. Nothing else in the file is compared.
         public string StoredDiff { get; set; }
         // Computed for this record: not the text a player had on screen.
         public string ComputedLongTooltip { get; set; }
+
+        // Whether the graph shows what this stage recorded of it. The targets
+        // alone are everybody here, on any page.
+        internal bool IsStill(IEnumerable<string> targets, IEnumerable<string> castings, int hidden)
+        {
+            return GraphTargets.SequenceEqual(targets, StringComparer.Ordinal) &&
+                GraphCastings.SequenceEqual(castings, StringComparer.Ordinal) && GraphHidden == hidden;
+        }
     }
 
     // One finished screenshot, taken while nothing else happened.
@@ -44,6 +53,15 @@ namespace KingmakerBuffPlanner.RuntimeTesting
         public string Sha256 { get; private set; }
         public bool NonBlack { get; private set; }
         public string Luma { get; private set; }
+
+        internal string Problem
+        {
+            get
+            {
+                return Sha256 == null || Sha256.Length != 64 ? "capture:" + Stage + ":no-file"
+                    : !NonBlack ? "capture:" + Stage + ":black" : null;
+            }
+        }
     }
 
     // live-workspace-party, judged without Unity: one saved plan, a party
@@ -70,7 +88,7 @@ namespace KingmakerBuffPlanner.RuntimeTesting
         {
             "a real capital visit", "a party of one, unless literalSolo is true",
             "the HUD tooltip a player had on screen", "a physical click on a portrait",
-            "that the screenshots look right: they are only finished, distinct and not black",
+            "that the screenshots look right: they are only finished, not black and each unlike the one before",
             "controller navigation and focus", "a successful cast with hidden castings"
         };
 
@@ -111,7 +129,7 @@ namespace KingmakerBuffPlanner.RuntimeTesting
             if (!WorkspaceClosed) violations.Add("cleanup:workspace-not-closed");
 
             foreach (IEnumerable<string> ids in new[] { Full.Party, Away.Party, Back.Party, Detached })
-                if (ids.Any(string.IsNullOrEmpty) || ids.Distinct(StringComparer.Ordinal).Count() != ids.Count())
+                if (ids.Any(string.IsNullOrWhiteSpace) || ids.Distinct(StringComparer.Ordinal).Count() != ids.Count())
                     violations.Add("party:blank-or-repeated-member");
             if (Detached.Count == 0) violations.Add("party:nobody-detached");
             if (Away.Party.Count == 0) violations.Add("party:nobody-stayed");
@@ -140,8 +158,7 @@ namespace KingmakerBuffPlanner.RuntimeTesting
                 violations.Add("captures:" + string.Join(",", Captures.Select(value => value.Stage).ToArray()));
             foreach (PartyChangeCapture capture in Captures)
             {
-                if (capture.Sha256 == null || capture.Sha256.Length != 64) violations.Add("capture:" + capture.Stage + ":no-file");
-                if (!capture.NonBlack) violations.Add("capture:" + capture.Stage + ":black");
+                if (capture.Problem != null) violations.Add(capture.Problem);
             }
             for (int index = 1; index < Captures.Count; index++)
                 if (Captures[index].Sha256 == Captures[index - 1].Sha256)

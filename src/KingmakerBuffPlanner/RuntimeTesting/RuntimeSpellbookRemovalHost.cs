@@ -73,7 +73,7 @@ namespace KingmakerBuffPlanner.RuntimeTesting
         private string PrepareRemoval(string campaign, CastingWorkspaceInputs inputs)
         {
             // The cold seeds (Long, Important and the Short overflow) keep
-            // their spells: the removal must take exactly its own castings.
+            // their spells: the removal must concern only its own castings.
             var seeds = new HashSet<string>(StringComparer.Ordinal);
             foreach (PlannedCasting seed in new[] { _physicalSeedLong, _physicalSeedImportant })
                 if (seed != null) seeds.Add(seed.CasterUnitId + "|" + seed.Ability.BaseAbilityGuid);
@@ -175,7 +175,7 @@ namespace KingmakerBuffPlanner.RuntimeTesting
         }
 
         // S: a spell two spontaneous books know; A: the first of them where S
-        // is not a seed spell (its S castings are removed); B: another book
+        // is not a seed spell (its S castings stay, blocked); B: another book
         // knowing S (its S casting stays, its slots are spent); T: another
         // spell book B knows that is not a seed spell there (its casting stays).
         private static bool ChooseRemovalOptions(CastingWorkspaceInputs inputs, ISet<string> seeds,
@@ -560,9 +560,7 @@ namespace KingmakerBuffPlanner.RuntimeTesting
         {
             string footer = view == null ? null : view.FooterResultTextForRuntime;
             _physicalRecord.RemovalFooter = footer;
-            _physicalRecord.RemovalNoticeShown = footer != null && _physicalRecord.RemovalNotice != null &&
-                _physicalRecord.RemovalNotice.Length != 0 &&
-                footer.IndexOf(_physicalRecord.RemovalNotice, StringComparison.Ordinal) >= 0;
+            _physicalRecord.RemovalNoticeShown = PhysicalWorkspaceRecord.AnnouncesRemoval(footer);
             CaptureScreenshot(Path.Combine(_request.EvidenceDirectory, "physical-removal-notice.png"));
         }
     }
