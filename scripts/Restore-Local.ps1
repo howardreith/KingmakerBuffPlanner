@@ -124,7 +124,7 @@ if ($pending) {
 if ($pending) {
     $comparison = $null
     try {
-        Restore-KbpPendingFixturePreparation $baselinePath $RunId $evidenceDirectory
+        Restore-KbpPendingFixturePreparation $baselinePath $RunId $evidenceDirectory $StateRoot
         $comparison = Complete-KbpProtectedSaveComparison -BaselinePath $baselinePath -RunId $RunId -EvidenceDirectory $evidenceDirectory `
             -StateRoot $StateRoot
     }
@@ -141,7 +141,7 @@ if ($pending) {
         # last review: tried once more once the game is known to be closed.
         Assert-KbpNotRunning
         try {
-            Restore-KbpPendingFixturePreparation $baselinePath $RunId $evidenceDirectory
+            Restore-KbpPendingFixturePreparation $baselinePath $RunId $evidenceDirectory $StateRoot
             $comparison = Complete-KbpProtectedSaveComparison -BaselinePath $baselinePath -RunId $RunId -EvidenceDirectory $evidenceDirectory `
                 -StateRoot $StateRoot
         }

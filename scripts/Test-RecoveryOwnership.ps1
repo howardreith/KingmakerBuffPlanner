@@ -51,23 +51,18 @@ $softHyphen = [string][char]0xAD
 function Get-KbpGamePath { return $script:game }
 function Assert-That($Condition, [string]$Message) { if (-not $Condition) { throw $Message } }
 
-# The three cleanup statements of the launcher's finally block, as they stand.
+# The launcher's whole finally block, as it stands.
 $launcherPath = Join-Path $PSScriptRoot 'Invoke-KingmakerRuntimeTest.ps1'
 $parseErrors = $null; $tokens = $null
 $launcherAst = [Management.Automation.Language.Parser]::ParseInput([IO.File]::ReadAllText($launcherPath), [ref]$tokens, [ref]$parseErrors)
 $cleanup = @($launcherAst.FindAll({ param($node) $node -is [Management.Automation.Language.TryStatementAst] -and $null -ne $node.Finally -and
     $node.Finally.Extent.Text.Contains('Get-KbpRestorationDecision') }, $true))
 Assert-That ($cleanup.Count -eq 1) 'The launcher cleanup was not found.'
-$statements = @(foreach ($marker in @('gameSettingsRestorationVerified', 'Complete-KbpProtectedSaveComparison', 'Get-KbpRestorationDecision')) {
-    $found = @($cleanup[0].Finally.Statements | Where-Object { $_.Extent.Text.Contains($marker) })
-    Assert-That ($found.Count -eq 1) "The launcher cleanup has no single statement with $marker."
-    $found[0].Extent.Text
-})
+$cleanupText = @($cleanup[0].Finally.Statements | ForEach-Object { $_.Extent.Text }) -join "`n"
 $ownCall = "& (Join-Path `$PSScriptRoot 'Restore-Local.ps1') -RunId `$runId -SkipProtectedSaveComparison -Confirm:`$false"
-Assert-That ($statements[2].Contains($ownCall)) 'The launcher does not restore through Restore-Local.ps1.'
+Assert-That ($cleanupText.Contains($ownCall)) 'The launcher does not restore through Restore-Local.ps1.'
 # Only the roots are added: Restore-Local.ps1 would otherwise mean the lab's.
-$statements[2] = $statements[2].Replace($ownCall, '& $restoreScript -RunId $runId -SkipProtectedSaveComparison -Confirm:$false @seams')
-$launcherCleanup = [scriptblock]::Create($statements -join "`n")
+$launcherCleanup = [scriptblock]::Create($cleanupText.Replace($ownCall, '& $restoreScript -RunId $runId -SkipProtectedSaveComparison -Confirm:$false @seams'))
 
 function New-File([string]$Path, [string]$Text) {
     [void][IO.Directory]::CreateDirectory((Split-Path -Parent $Path)); [IO.File]::WriteAllText($Path, $Text)
@@ -142,13 +137,19 @@ function Invoke-Automatic([switch]$FailedPreparation, [switch]$NoBaseline) {
     $savePair.working | Add-Member -NotePropertyMembers @{ path = "$saves\Manual_2_WORKING.zks"; sha256 = 'fixture' }
     if ($FailedPreparation) { $runSucceeded = $false; $Scenario = 'live-heroism-fixture-prepare' }
     if ($NoBaseline) { $protectedBaselinePath = $null }
+    $savePair.working | Add-Member -NotePropertyName gameId -NotePropertyValue 'fixture'
+    $savePair | Add-Member -NotePropertyName baseline -NotePropertyValue ([pscustomobject]@{ fileName = 'Manual_1_BASELINE.zks'; sha256 = 'fixture' })
+    $CompatibilityProfileId = 'native-only'; $compatibilityProfile = $null; $loaderIdentity = $null; $advancedBinding = $null; $ManualRehearseDone = $false
+    $result = [pscustomobject]@{ status = 'PASS' }; $completionFailure = $null; $completionRecord = $null
+    $orchestration = [pscustomobject]@{ finalComplete = $null; finalStatus = $null; gameStatus = $null; status = $null; stage = $null }
     . $launcherCleanup *> $null
-    return (@($displayFailure, $protectedSaveFailure, $restoreFailure) | Where-Object { $_ }) -join ' | '
+    return (@($displayFailure, $protectedSaveFailure, $restoreFailure, $completionFailure) | Where-Object { $_ }) -join ' | '
 }
 
 function Get-LabBytes {
-    # The launcher notes its own refusal beside the evidence, as new files.
-    return @(Get-KbpDirectoryManifest $lab | Where-Object { [string]$_.path -notlike 'evidence*restoration-failure.txt' }) | ForEach-Object {
+    # The launcher notes its own refusal in the run's evidence, as new files.
+    $noted = @('restoration-failure.txt', 'display-restoration-failure.txt', 'run-completion.json', 'orchestration.json' | ForEach-Object { "evidence\$id\$_" })
+    return @(Get-KbpDirectoryManifest $lab | Where-Object { $noted -cnotcontains [string]$_.path }) | ForEach-Object {
         "$($_.path)|$($_.kind)" + $(if ($_.kind -ceq 'file') { "|$($_.sha256)|$($_.lastWriteTimeUtc)" }) }
 }
 function Get-RegistryNow { return Get-KbpRegistryValueSnapshot -KeyPath $script:KbpGameRegistryKey }
@@ -216,6 +217,7 @@ try {
     Test-Case 'complete-automatic' { $refusal = Invoke-Automatic; Assert-That (-not $refusal) "refused: $refusal"; Assert-Recovered
         # By the launcher itself, before Restore-Local.ps1 looks at them again.
         $display = Read-KbpJson "$evidence\display-mode.json"
+        Assert-That ((Read-KbpJson "$evidence\run-completion.json").complete -and (Read-KbpJson "$evidence\orchestration.json").finalStatus -ceq 'PASS') 'The run is not recorded as complete.'
         Assert-That (((Get-KbpOrdinalSorted @($display.restoredValues)) -join ',') -ceq 'changed:S,changed:W' -and $display.physicalDisplayRestorationVerified) `
             "The launcher restored: $(@($display.restoredValues) -join ',')" }
     Test-Case 'nested-link-is-not-followed' { Set-Link "$lab\staging\$id\link" "$lab\elsewhere"
@@ -260,9 +262,20 @@ try {
     Test-Refused 'mods-are-a-link' '*is a link to somewhere else*' {
         [IO.Directory]::Move("$game\Mods", "$lab\elsewhere\mods"); Set-Link "$game\Mods" "$lab\elsewhere\mods" }
 
-    Test-Refused 'evidence-is-a-link' '*is a link to somewhere else*' {
-        [IO.Directory]::Move($evidence, "$lab\elsewhere\evidence"); New-File "$lab\evidence\run-b\protected-saves.json" 'canary'
+    $written = @('protected-saves.json', 'display-mode.json', 'run-completion.json', 'orchestration.json', 'restoration-failure.txt', 'display-restoration-failure.txt', 'harness-error.txt')
+    $linkEvidence = {
+        [IO.Directory]::Move($evidence, "$lab\elsewhere\evidence")
+        foreach ($name in $written) { New-File "$lab\evidence\run-b\$name" 'canary' }
         Set-Link $evidence "$lab\evidence\run-b" }
+    Test-Refused 'evidence-is-a-link' '*is a link to somewhere else*' $linkEvidence
+    foreach ($failedRun in @($true, $false)) {
+        Test-Case "evidence-is-a-link-every-record-$failedRun" {
+            & $linkEvidence; try { throw 'the run failed' } catch { }
+            $refusal = Invoke-Automatic -FailedPreparation:$failedRun
+            Assert-That ($refusal -like '*completion record not written: the evidence folder is a link*') "refusal: $refusal"
+            $lost = @($written | Where-Object { [IO.File]::ReadAllText("$lab\evidence\run-b\$_") -cne 'canary' })
+            Assert-That ($lost.Count -eq 0 -and @(Get-ChildItem -LiteralPath "$lab\evidence\run-b" -Force).Count -eq $written.Count) "written into another run's evidence: $($lost -join ', ')" }
+    }
 
     # Records of another run, or damaged ones.
     foreach ($case in @(
@@ -276,6 +289,7 @@ try {
             @('manifest-null', '*originalManifest is invalid*', { param($v) $v.originalManifest = $null }),
             @('manifest-empty-object', '*originalManifest is invalid*', { param($v) $v.originalManifest = [pscustomobject]@{} }),
             @('manifest-empty', '*originalManifest is invalid*', { param($v) $v.originalManifest = @() }),
+            @('manifest-although-there-was-none', '*originalManifest is invalid*', { param($v) $v.originalExisted = $false }),
             @('manifest-list-of-null', '*originalManifest is invalid*', { param($v) $v.originalManifest = @($null, $null) }),
             @('manifest-list-of-empty', '*originalManifest is invalid*', { param($v) $v.originalManifest = @([pscustomobject]@{}, [pscustomobject]@{}) }),
             @('manifest-of-numbers', '*originalManifest is invalid*', { param($v) $v.originalManifest = @(1, 2) }),
@@ -311,21 +325,38 @@ try {
         New-File "$evidence\heroism-preparation-transaction.json" '{}'; $script:putBack = 0
         $refusal = Invoke-Automatic -FailedPreparation
         Assert-That (-not $refusal -and $script:putBack -eq 1) "put back $script:putBack / refusal: $refusal"; Assert-Recovered }
-    # Its own, once the record is sound again: by the real rollback.
-    Test-Case 'failed-preparation-is-finished-by-hand' {
-        $name = 'Manual_2_KBP_AUTOMATION_WORKING.zks'; New-File "$saves\$name" 'before'
+    # By hand, once the record is sound again: by the real rollback.
+    $working = 'Manual_2_KBP_AUTOMATION_WORKING.zks'
+    $prepare = {
+        New-File "$saves\$working" 'before'; $script:preparation = "$evidence\heroism-preparation-transaction.json"
         $before = Get-KbpSaveFolderSnapshot -SaveRoot $saves
         [void](Save-KbpProtectedSaveBaseline -TransactionDirectory $directory -RunId $id -Scenario 'live-heroism-fixture-prepare' `
-            -FixtureFamily 'Automation' -WorkingFileName $name -SaveRoot $saves -Snapshot $before)
-        Save-KbpHeroismWorkingBackup -WorkingPath "$saves\$name" -EvidenceDirectory $evidence -ExpectedSha256 $before[$name].sha256 -RunId $id
-        New-File "$saves\$name" 'half prepared'; $script:putBack = 0
+            -FixtureFamily 'Automation' -WorkingFileName $working -SaveRoot $saves -Snapshot $before)
+        Save-KbpHeroismWorkingBackup -WorkingPath "$saves\$working" -EvidenceDirectory $evidence -ExpectedSha256 $before[$working].sha256 -RunId $id
+        New-File "$saves\$working" 'by the run'; $script:putBack = 0 }
+    Test-Case 'failed-preparation-is-finished-by-hand' {
+        & $prepare
         $sound = [IO.File]::ReadAllText($statePath); Edit-Json $statePath { param($v) $v.token = $null }
         $refusal = Invoke-Automatic -FailedPreparation
-        Assert-That ($refusal -like '*token is invalid*' -and $script:putBack -eq 0 -and [IO.File]::ReadAllText("$saves\$name") -ceq 'half prepared') "refusal: $refusal"
+        Assert-That ($refusal -like '*token is invalid*' -and $script:putBack -eq 0 -and [IO.File]::ReadAllText("$saves\$working") -ceq 'by the run') "refusal: $refusal"
         [IO.File]::WriteAllText($statePath, $sound)
         $refusal = Invoke-Manual; Assert-That (-not $refusal) "refused: $refusal"; Assert-Recovered
-        Assert-That ([IO.File]::ReadAllText("$saves\$name") -ceq 'before' -and (Read-KbpJson "$evidence\heroism-preparation-transaction.json").status -ceq 'RolledBack') 'The half prepared save is still there.'
+        Assert-That ([IO.File]::ReadAllText("$saves\$working") -ceq 'before' -and (Read-KbpJson $preparation).status -ceq 'RolledBack') 'The half prepared save is still there.'
         Assert-That (@(Get-ChildItem -LiteralPath $evidence -Filter 'heroism-failed-working-*.zks').Count -eq 1) 'What was replaced was not kept.' }
+    Test-Case 'finished-preparation-stays' {
+        & $prepare; Edit-Json $preparation { param($v) $v.status = 'Prepared' }
+        $refusal = Invoke-Manual; Assert-That (-not $refusal) "refused: $refusal"; Assert-Recovered
+        Assert-That ([IO.File]::ReadAllText("$saves\$working") -ceq 'by the run') 'A finished preparation was undone.' }
+    foreach ($case in @(@('of-another-run', '*preparation record does not belong*', { Edit-Json $preparation { param($v) $v.runId = 'run-b'; $v.status = 'RolledBack' } }),
+            @('in-an-unknown-state', '*preparation has an unknown state*', { Edit-Json $preparation { param($v) $v.status = 'Restored' } }),
+            @('behind-a-link', '*is not in the save folder*', { [IO.Directory]::Move($saves, "$lab\elsewhere\saves"); Set-Link $saves "$lab\elsewhere\saves" }),
+            @('in-another-folder', '*is not in the save folder*', { Edit-Json $baselinePath { param($v) $v.saveRoot = [IO.Path]::GetTempPath() } }),
+            @('by-another-name', '*does not name its working save*', { Edit-Json $baselinePath { param($v) $v.workingFileName = "..\saves\$working" } }))) {
+        Test-Case "preparation-$($case[0])" {
+            & $prepare; & $case[2]; $refusal = Invoke-Manual
+            Assert-That ($refusal -like $case[1] -and $refusal -like '*lock*is kept*') "refusal: $refusal"
+            Assert-That ([IO.File]::ReadAllText("$saves\$working") -ceq 'by the run' -and -not (Read-KbpJson $baselinePath).compared) 'A save was replaced or compared.' }
+    }
     foreach ($lock in @('gone', 'of-another-run', 'of-a-list')) {
         Test-Case "lock-$lock-automatic" {
             if ($lock -ceq 'gone') { Remove-Item -LiteralPath "$lab\state\deployment.lock" }
@@ -427,6 +458,18 @@ try {
         & $unstage; [IO.Directory]::Move("$lab\backups\$id\Mods.original", "$game\Mods")
         Edit-Json $statePath { param($v) $v.status = 'Preparing'; $v.PSObject.Properties.Remove('stagedManifest') }
         $refusal = Invoke-Manual; Assert-That (-not $refusal) "refused: $refusal"; Assert-Recovered }
+    foreach ($left in @('without-a-sentinel', 'after-most-of-it-was-deleted')) {
+        Test-Case "interrupted-$left" {
+            & $unstage; [IO.Directory]::Move("$lab\backups\$id\Mods.original", "$game\Mods")
+            if ($left -ceq 'without-a-sentinel') {
+                Remove-Item -LiteralPath "$lab\staging\$id\Mods\.kbp-runtime-sentinel.json"
+                Edit-Json $statePath { param($v) $v.status = 'Preparing'; $v.PSObject.Properties.Remove('stagedManifest') }
+            } else {
+                Remove-Item -LiteralPath "$lab\staging\$id\Mods\KingmakerBuffPlanner" -Recurse -Force; Remove-Item -LiteralPath "$lab\staging\$id\Mods\.kbp-runtime-sentinel.json"
+                Edit-Json $statePath { param($v) $v.status = 'Prepared' }
+            }
+            $refusal = Invoke-Manual; Assert-That (-not $refusal) "refused: $refusal"; Assert-Recovered }
+    }
     Test-Case 'interrupted-between-the-moves' {
         & $unstage; Edit-Json $statePath { param($v) $v.status = 'OriginalMoved' }
         $refusal = Invoke-Manual; Assert-That (-not $refusal) "refused: $refusal"; Assert-Recovered }
@@ -456,9 +499,16 @@ try {
             @('staged-candidate-of-another-run', '*Staged candidate ownership is ambiguous*', {
                 & $unstage; [IO.Directory]::Move("$lab\backups\$id\Mods.original", "$game\Mods"); Edit-Json $statePath { param($v) $v.status = 'Prepared' }
                 Edit-Json "$lab\staging\$id\Mods\.kbp-runtime-sentinel.json" { param($v) $v.runId = 'run-b' } }),
+            @('staged-candidate-of-nobody', '*Staged candidate ownership is ambiguous*', {
+                & $unstage; [IO.Directory]::Move("$lab\backups\$id\Mods.original", "$game\Mods"); Edit-Json $statePath { param($v) $v.status = 'Prepared' }
+                Remove-Item -LiteralPath "$lab\staging\$id\Mods\.kbp-runtime-sentinel.json" }),
+            @('staged-candidate-of-nobody-nor-listed', '*Staged candidate ownership is ambiguous*', {
+                & $unstage; [IO.Directory]::Move("$lab\backups\$id\Mods.original", "$game\Mods")
+                Edit-Json $statePath { param($v) $v.status = 'Prepared'; $v.PSObject.Properties.Remove('stagedManifest') }
+                Remove-Item -LiteralPath "$lab\staging\$id\Mods\.kbp-runtime-sentinel.json" }),
             @('sentinel-of-empty-lists', '*sentinel does not match*', { Edit-Json "$game\Mods\.kbp-runtime-sentinel.json" { param($v) $v.runId = @(); $v.token = @(); $v.statePath = @() } }),
             @('sentinel-of-a-list', '*sentinel does not match*', { Edit-Json "$game\Mods\.kbp-runtime-sentinel.json" { param($v) $v.runId = @($id) } }),
-            @('backup-against-the-record', '*contradicts the record*', { Edit-Json $statePath { param($v) $v.originalExisted = $false } }),
+            @('backup-against-the-record', '*contradicts the record*', { Edit-Json $statePath { param($v) $v.originalExisted = $false; $v.originalManifest = @() } }),
             @('another-runs-sentinel', '*sentinel does not match*', { Edit-Json "$game\Mods\.kbp-runtime-sentinel.json" { param($v) $v.runId = 'run-b' } }))) {
         Test-Case $case[0] {
             & $case[2]

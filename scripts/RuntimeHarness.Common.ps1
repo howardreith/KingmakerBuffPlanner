@@ -735,7 +735,9 @@ function Test-KbpOwnerRecord($Record, [string]$RunId, [string]$Token) {
         (Test-KbpSameText $Record.runId $RunId) -and (Test-KbpSameText $Record.token $Token)
 }
 function Test-KbpOwnSentinel([string]$Folder, [string]$RunId, [string]$Token, [string]$StatePath) {
-    $sentinel = Read-KbpJson (Join-Path $Folder '.kbp-runtime-sentinel.json')
+    $path = Join-Path $Folder '.kbp-runtime-sentinel.json'
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $false }
+    $sentinel = Read-KbpJson $path
     return (Test-KbpOwnerRecord $sentinel $RunId $Token) -and $null -ne $sentinel.PSObject.Properties['statePath'] -and
         $sentinel.statePath -is [string] -and [string]::Equals($sentinel.statePath, $StatePath, [StringComparison]::OrdinalIgnoreCase)
 }
@@ -751,7 +753,7 @@ function Remove-KbpOwnedLock([string]$LockPath, [string]$RunId, [string]$Token) 
 function Test-KbpHarnessTestPath([string]$Path) {
     if ([string]::IsNullOrWhiteSpace($Path)) { return $false }
     $root = [IO.Path]::GetFullPath((Join-Path (Get-KbpRepositoryRoot) 'artifacts\runtime-harness-tests')).TrimEnd('\')
-    $full = Get-KbpAbsolutePath $Path
+    $full = [IO.Path]::GetFullPath($Path).TrimEnd('\')
     if (-not $full.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase)) { return $false }
     $current = $full
     while ($true) {
@@ -1510,8 +1512,8 @@ function Read-KbpTransactionRecord([string]$RunId, $Paths) {
         }
         if ($entry.path -ceq '.' -and $entry.kind -ceq 'directory') { $rootListed = $true }
     }
-    # Even an empty Mods folder lists itself.
-    if ($state.originalExisted -and -not $rootListed) {
+    # Even an empty Mods folder lists itself; where there was none, nothing is listed.
+    if ($state.originalExisted -ne $rootListed) {
         throw 'Runtime transaction originalManifest is invalid.'
     }
     Assert-KbpTransactionPaths $state $Paths
@@ -1591,10 +1593,14 @@ function Restore-KbpRuntimeTransaction {
                 $state.observedStagedManifest = $setAside
             }
         }
-        # A candidate still in staging is this run's too; one without a
-        # sentinel was interrupted before it got one.
+        # A candidate still in staging is this run's too. Its sentinel is
+        # written before its manifest is recorded, so only a preparation
+        # interrupted before that has none.
         $stagedCandidate = Join-Path $own.stagingRunRoot 'Mods'
-        if ((Test-Path -LiteralPath (Join-Path $stagedCandidate '.kbp-runtime-sentinel.json')) -and
+        $stagedSentinel = Join-Path $stagedCandidate '.kbp-runtime-sentinel.json'
+        if ((Test-Path -LiteralPath $stagedCandidate) -and @(Get-ChildItem -LiteralPath $stagedCandidate -Force).Count -ne 0 -and
+            ((Test-Path -LiteralPath $stagedSentinel) -or $state.status -cnotin 'Preparing', 'RestorationFailed' -or
+                $null -ne $state.PSObject.Properties['stagedManifest']) -and
             -not (Test-KbpOwnSentinel $stagedCandidate $RunId $state.token $statePath)) { throw 'Staged candidate ownership is ambiguous.' }
         if (Test-Path -LiteralPath $mods -PathType Container) {
             $sentinelPath = Join-Path $mods '.kbp-runtime-sentinel.json'
@@ -1662,6 +1668,12 @@ function Restore-KbpRuntimeTransaction {
         }
         if (Test-Path -LiteralPath $own.stagingRunRoot -PathType Container) {
             Assert-KbpNoLink $own
+            # The sentinel goes last: a deletion that is interrupted can be finished.
+            if (Test-Path -LiteralPath $stagedSentinel) {
+                foreach ($item in @(Get-ChildItem -LiteralPath $stagedCandidate -Force | Where-Object { $_.FullName -cne $stagedSentinel })) {
+                    Remove-Item -LiteralPath $item.FullName -Recurse -Force
+                }
+            }
             Remove-Item -LiteralPath $own.stagingRunRoot -Recurse -Force
         }
         $state.status = 'Restored'

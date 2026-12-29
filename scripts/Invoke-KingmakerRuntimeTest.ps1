@@ -1162,6 +1162,16 @@ finally {
         if ($null -ne ('KbpPhysicalInput' -as [type])) { [KbpPhysicalInput]::ReleaseTrackedKeys() }
     }
     catch { Write-Warning "Held keys not released: $($_.Exception.Message)" }
+    # Nothing is noted in an evidence folder that has become a link: what it
+    # leads to may be another run's.
+    if ($null -ne (Get-Variable -Name evidence -ErrorAction SilentlyContinue) -and -not [string]::IsNullOrWhiteSpace([string]$evidence)) {
+        $evidenceLink = Find-KbpLinkedPath $evidence
+        if ($evidenceLink) {
+            $completionFailure = "Run completion record not written: the evidence folder is a link to somewhere else: $evidenceLink"
+            Write-Warning $completionFailure
+            $evidence = ''
+        }
+    }
     try {
         # In non-interactive hosts the finally's own Write-Error can displace
         # the original terminating error from the output stream; persist the

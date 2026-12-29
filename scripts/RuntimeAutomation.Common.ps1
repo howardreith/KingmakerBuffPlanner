@@ -420,19 +420,34 @@ function Get-KbpBaselineSaves($Baseline) {
 }
 
 # A fixture preparation the launcher left unfinished: its working save goes
-# back before the saves are compared, which would let that change pass. With
-# the comparison still pending the run was not a complete one, whatever the
-# game made of the save; what is replaced is kept beside the evidence.
-function Restore-KbpPendingFixturePreparation([string]$BaselinePath, [string]$RunId, [string]$EvidenceDirectory) {
+# back before the saves are compared, which would let that change pass. What
+# is replaced is kept beside the evidence. A finished one stays.
+function Restore-KbpPendingFixturePreparation([string]$BaselinePath, [string]$RunId, [string]$EvidenceDirectory, [string]$StateRoot) {
     $recordPath = Join-Path $EvidenceDirectory 'heroism-preparation-transaction.json'
     if (-not (Test-Path -LiteralPath $recordPath -PathType Leaf)) { return }
     $baseline = Get-KbpProtectedSaveBaseline $BaselinePath $RunId
     if ($null -eq $baseline) { throw "The protected-save baseline of run $RunId cannot be read: $BaselinePath" }
-    if ([string]$baseline.scenario -cne 'live-heroism-fixture-prepare' -or (Read-KbpJson $recordPath).status -ceq 'RolledBack') { return }
+    if ((Test-KbpTrue $baseline.compared) -or [string]$baseline.scenario -cne 'live-heroism-fixture-prepare') { return }
+    $record = Read-KbpJson $recordPath
+    foreach ($name in @('schemaVersion', 'runId', 'status')) {
+        if ($record -isnot [Management.Automation.PSCustomObject] -or $null -eq $record.PSObject.Properties[$name]) { throw "The fixture preparation record is invalid: $recordPath" }
+    }
+    if ($record.schemaVersion -isnot [int] -or $record.schemaVersion -ne 1 -or $record.runId -isnot [string] -or $record.status -isnot [string] -or
+        -not (Test-KbpSameText $record.runId $RunId)) { throw "The fixture preparation record does not belong to run ${RunId}: $recordPath" }
+    if ((Test-KbpSameText $record.status 'RolledBack') -or (Test-KbpSameText $record.status 'Prepared')) { return }
+    if (-not (Test-KbpSameText $record.status 'BackedUp')) { throw "The fixture preparation has an unknown state: $recordPath" }
+    # Only the game's own save folder, or that of a harness test, and nothing beyond a link.
+    $name = $baseline.workingFileName; $folder = $baseline.saveRoot
+    if ($name -isnot [string] -or $name -cnotmatch '\AManual_[0-9]+_KBP_AUTOMATION_WORKING\.zks\z' -or $folder -isnot [string]) {
+        throw "The protected-save baseline of run $RunId does not name its working save."
+    }
+    $allowed = if (Test-KbpSamePath $StateRoot $script:KbpRuntimeStateRoot) {
+        [string]::Equals($folder.TrimEnd('\'), (Join-Path $env:USERPROFILE 'AppData\LocalLow\Owlcat Games\Pathfinder Kingmaker\Saved Games'), [StringComparison]::OrdinalIgnoreCase)
+    } else { [IO.Path]::IsPathRooted($folder) -and (Test-KbpHarnessTestPath $folder) }
+    if (-not $allowed -or (Find-KbpLinkedPath @(Join-Path $folder $name))) { throw "The working save of run $RunId is not in the save folder: $folder" }
     $before = Get-KbpBaselineSaves $baseline
-    $name = [string]$baseline.workingFileName
     if (-not $before.Contains($name)) { throw "The protected-save baseline of run $RunId does not list its working save." }
-    Restore-KbpHeroismWorkingBackup -WorkingPath (Join-Path ([string]$baseline.saveRoot) $name) -EvidenceDirectory $EvidenceDirectory `
+    Restore-KbpHeroismWorkingBackup -WorkingPath (Join-Path $folder $name) -EvidenceDirectory $EvidenceDirectory `
         -ExpectedSha256 $before[$name].sha256 -RunId $RunId -BeforeSnapshot $before
 }
 
