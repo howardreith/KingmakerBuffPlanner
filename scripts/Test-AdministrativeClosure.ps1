@@ -419,6 +419,14 @@ try {
     Test-Refusal 'lookalike-transaction' 'Unresolved runtime transaction exists*' { & $closing; Copy-Item -LiteralPath $dir -Destination ($dir + $shy) -Recurse } $admit
     Test-Refusal 'lookalike-run-id' '*not a named closable transaction*' {} {
         $failure = Get-KbpClosureIdentityProblems $script:KbpRuntimeStateRoot ($id + $shy); if ($failure) { throw $failure } }
+    Test-Refusal 'lookalike-preview-digest' '*not the one that was previewed*' {} { Close ((Preview).previewSha256 + $shy) }
+    Test-Refusal 'lookalike-registry-value' '*registry has an unexplained change: Language.*' { $script:registry['Language_h11'] = "en${shy}GB" }
+    # A file can only be made a link by an administrator; the look is asked.
+    foreach ($file in $script:KbpClosureEvidenceFiles) {
+        Test-Refusal "linked-evidence-$file" "*ambiguous link in a lab path: *$file*" {} {
+            function Find-KbpLinkedPath([string[]]$Paths) { $Paths | Where-Object { $_ -ceq "$script:dir\$file" } }
+            Close }
+    }
     Test-Refusal 'no-configured-installation' '*configured game installation*' { $script:configured = $null }
     Test-Refusal 'no-configured-installation-after-closure' '*configured game installation*' { & $closing; $script:configured = $null } $admit
     Test-Refusal 'deployment-to-another-target' $elsewhere { & $closing; & $install } {
@@ -612,32 +620,36 @@ try {
     foreach ($name in @($starts.Keys) + @($passing.Keys)) {
         $script:cases++
         if ($script:cases % 8 -ne $Part - 1) { continue }
-        $pattern, $happens = if ($starts.Contains($name)) { $starts[$name] } else { $passing[$name] }
+        $told, $happens = if ($starts.Contains($name)) { $starts[$name] } else { $passing[$name] }
         foreach ($moment in @(@(1 | Where-Object { $starts.Contains($name) }) + @([Math]::Max(1, $moments - 2)..$moments) | Sort-Object -Unique)) {
             Reset-Fixture
             $digest = (Preview).previewSha256
+            # After the last search of the history, its folder is still seen.
+            $pattern = if ($name -ceq 'unrelated-transaction' -and $moment -gt 1) { $changedMeanwhile -f 'runtime state' } else { $told }
             $script:displayReads = 0; $script:injectAt = $moment; $script:injection = $happens
-            $told = "$name at moment $moment of $moments"
-            Assert-NothingClosed (Get-Failure { Close $digest }) $pattern $told
-            Assert-Result ($script:injected -and ($script:unfinished -eq 1) -eq ($moment -eq $moments)) "$told`: did not happen then."
+            $when = "$name at moment $moment of $moments"
+            Assert-NothingClosed (Get-Failure { Close $digest }) $pattern $when
+            Assert-Result ($script:injected -and ($script:unfinished -eq 1) -eq ($moment -eq $moments)) "$when`: did not happen then."
         }
         Complete-Case "raced-by-$name"
     }
-    # The history takes longest to search. Who starts while the last search
-    # runs is still seen.
+    # The history takes longest to search. Whatever happens while the last
+    # search runs is still seen.
     Reset-Fixture
     $digest = (Preview).previewSha256
     $script:searches = 0
     [void](Close $digest)
     # The accepted record is not searched for.
     $lastSearch = $script:searches
-    foreach ($name in @('foreign-lease', 'game', 'deployment', 'fixture-change')) {
+    foreach ($name in @($starts.Keys) + @($passing.Keys)) {
         $script:cases++
         if ($script:cases % 8 -ne $Part - 1) { continue }
         Reset-Fixture
         $digest = (Preview).previewSha256
-        $script:searches = 0; $script:searchedAt = $lastSearch; $script:injection = $starts[$name][1]
-        Assert-NothingClosed (Get-Failure { Close $digest }) ('*during the last check*' + $starts[$name][0].Substring(1)) "$name during the last search"
+        $told, $happens = if ($starts.Contains($name)) { $starts[$name] } else { $passing[$name] }
+        if ($name -ceq 'unrelated-transaction') { $told = $changedMeanwhile -f 'runtime state' }
+        $script:searches = 0; $script:searchedAt = $lastSearch; $script:injection = $happens
+        Assert-NothingClosed (Get-Failure { Close $digest }) ('*during the last check*' + $told.Substring(1)) "$name during the last search"
         Assert-Result $script:injected "$name`: did not happen then."
         Complete-Case "raced-during-the-last-search-by-$name"
     }

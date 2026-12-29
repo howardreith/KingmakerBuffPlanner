@@ -307,7 +307,7 @@ function Compare-KbpSaveFolderSnapshot {
     foreach ($name in @($After.Keys)) {
         if (-not $Before.Contains($name)) { $violations.Add("new:$name"); continue }
         if ($Before[$name].sha256 -cne $After[$name].sha256 -and
-            $AllowedChangedFileNames -cnotcontains $name) { $violations.Add("changed:$name") }
+            @($AllowedChangedFileNames | Where-Object { Test-KbpSameText $_ $name }).Count -eq 0) { $violations.Add("changed:$name") }
     }
     foreach ($name in @($Before.Keys)) {
         if (-not $After.Contains($name)) { $violations.Add("removed:$name") }
@@ -401,9 +401,9 @@ function Complete-KbpProtectedSaveComparison {
     if ($PSBoundParameters.ContainsKey('KnownProcessIds')) {
         Assert-KbpNotRunning -KnownProcessIds $KnownProcessIds
     } else { Assert-KbpNotRunning }
-    $before = [ordered]@{}
+    $before = New-KbpNameMap
     foreach ($file in @($baseline.files)) {
-        $before[[string]$file.name] = [pscustomobject]@{ length = [long]$file.length; sha256 = [string]$file.sha256 }
+        $before.Add([string]$file.name, [pscustomobject]@{ length = [long]$file.length; sha256 = [string]$file.sha256 })
     }
     $comparison = Invoke-KbpProtectedSaveComparison -Before $before -RunId ([string]$baseline.runId) `
         -Scenario ([string]$baseline.scenario) -FixtureFamily ([string]$baseline.fixtureFamily) `

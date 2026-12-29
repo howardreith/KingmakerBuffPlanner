@@ -1406,6 +1406,11 @@ try {
         $reg.SetValue('M', [string[]]@('a', 'b'), [Microsoft.Win32.RegistryValueKind]::MultiString)
         $reg.SetValue('Q', [long]5000000000, [Microsoft.Win32.RegistryValueKind]::QWord)
         $reg.SetValue('S', 'x', [Microsoft.Win32.RegistryValueKind]::String)
+        # Two names, and two values, that only the language finds equal.
+        $sharpName = 'Stra' + [char]0xDF + 'e'
+        $reg.SetValue('Strasse', 'one', [Microsoft.Win32.RegistryValueKind]::String)
+        $reg.SetValue($sharpName, 'two', [Microsoft.Win32.RegistryValueKind]::String)
+        $reg.SetValue('L', 'enGB', [Microsoft.Win32.RegistryValueKind]::String)
         $guardRoot = Join-Path $root 'registry-guard'
         $snapshotDirectory = Join-Path $guardRoot 'transactions\display-run'
         New-Item -ItemType Directory -Path $snapshotDirectory -Force | Out-Null
@@ -1419,12 +1424,15 @@ try {
         $reg.DeleteValue('S')
         $reg.SetValue('A', 'new', [Microsoft.Win32.RegistryValueKind]::String)
         $reg.SetValue('M', [string[]]@('c'), [Microsoft.Win32.RegistryValueKind]::MultiString)
+        $reg.SetValue('L', ('en' + [char]0xAD + 'GB'), [Microsoft.Win32.RegistryValueKind]::String)
         $restoredValues = @(Restore-KbpRegistrySnapshotFile -Path $snapshotPath -KnownKingmakerProcessIds @())
         $again = @(Restore-KbpRegistrySnapshotFile -Path $snapshotPath -KnownKingmakerProcessIds @())
         Assert-KbpNoUnresolvedTransaction $guardRoot
-        if (-not $guarded -or $restoredValues.Count -ne 4 -or $again.Count -ne 0 -or
+        if (-not $guarded -or $restoredValues.Count -ne 5 -or $again.Count -ne 0 -or
             [int]$reg.GetValue('W') -ne 1920 -or (@($reg.GetValue('M')) -join ',') -cne 'a,b' -or
             $null -ne $reg.GetValue('A') -or [string]$reg.GetValue('S') -cne 'x' -or
+            [string]$reg.GetValue('Strasse') -cne 'one' -or [string]$reg.GetValue($sharpName) -cne 'two' -or
+            ([string]$reg.GetValue('L')).Length -ne 4 -or
             [long]$reg.GetValue('Q') -ne 5000000000 -or (@($reg.GetValue('B')) -join ',') -cne '1,2,0' -or
             -not [bool](Read-KbpJson $snapshotPath).restored) {
             throw "The saved registry snapshot was not guarded and restored exactly once: $($restoredValues -join ', ')"
@@ -1880,6 +1888,26 @@ try {
     if (@($cleanComparison.blocking).Count -ne 0 -or
         (Test-Path -LiteralPath (Join-Path $saveState 'protected-save-violations\clean-run.json'))) {
         throw 'A clean comparison recorded a violation.'
+    }
+    # Two saves that only the language finds equal stay two, and the WORKING
+    # save's permission does not reach its lookalike.
+    $namesFolder = Join-Path $savesRoot 'names'
+    $namesTransaction = Join-Path $saveState 'transactions\names-run'
+    foreach ($directory in @($namesFolder, $namesTransaction)) { New-Item -ItemType Directory -Path $directory -Force | Out-Null }
+    $sharp = 'Stra' + [char]0xDF + 'e.zks'
+    $lookalike = 'Manual_2_WOR' + [char]0xAD + 'KING.zks'
+    foreach ($name in @('Strasse.zks', $sharp, 'Manual_2_WORKING.zks', $lookalike)) { [IO.File]::WriteAllText((Join-Path $namesFolder $name), 'before') }
+    $namesBaseline = Save-KbpProtectedSaveBaseline -TransactionDirectory $namesTransaction -RunId 'names-run' `
+        -Scenario 'live-ui' -FixtureFamily 'Automation' -WorkingFileName 'Manual_2_WORKING.zks' `
+        -SaveRoot $namesFolder -Snapshot (Get-KbpSaveFolderSnapshot -SaveRoot $namesFolder)
+    Remove-Item -LiteralPath (Join-Path $namesFolder 'Strasse.zks')
+    foreach ($name in @('Manual_2_WORKING.zks', $lookalike)) { [IO.File]::WriteAllText((Join-Path $namesFolder $name), 'after') }
+    $namesState = Join-Path $savesRoot 'names-state'
+    $namesComparison = Complete-KbpProtectedSaveComparison -BaselinePath $namesBaseline -EvidenceDirectory (Join-Path $savesRoot 'none') `
+        -StateRoot $namesState -KnownProcessIds @()
+    $expectedNames = @("changed:$lookalike", 'removed:Strasse.zks')
+    if (-not (Test-KbpSameText ((Get-KbpOrdinalSorted @($namesComparison.blocking)) -join '|') ((Get-KbpOrdinalSorted $expectedNames) -join '|'))) {
+        throw "Saves with similar names were mixed up: $(@($namesComparison.blocking) -join ', ')"
     }
     $fixtureLock = Join-Path $savesRoot 'fixture.lock'
     [IO.File]::WriteAllText($fixtureLock, 'lock')

@@ -10,11 +10,8 @@ $script:KbpClosureOrdinaryFiles = @('Settings.xml', 'Settings.json', 'loaded_blu
 # Written by the game at every start (its window size and session counter).
 $script:KbpClosureOrdinaryRegistry = '^(unity\.player_session_count|unity\.player_sessionid|ScreenResolution|Screenmanager Resolution (Width|Height|Use Native))_h[0-9]+$'
 
-# Someone else's activity, and every other unresolved matter: asked before
-# the comparison, after it, and once more just before the record. The lab's
-# whole history is searched first; the locks, the lease and the game, which
-# are read at once, come last.
-function Get-KbpClosureActivity([string]$RunId) {
+# Every other unresolved matter in the lab's whole history. Takes longest.
+function Get-KbpClosureHistoryBlocker([string]$RunId) {
     $stateRoot = $script:KbpRuntimeStateRoot
     foreach ($guard in @({ Assert-KbpNoPendingProtectedSaveComparison $stateRoot },
             { Assert-KbpNoUnacknowledgedSaveViolation $stateRoot })) {
@@ -28,6 +25,11 @@ function Get-KbpClosureActivity([string]$RunId) {
         if ($own -ne 2) { 'The run is not blocked by exactly its own transaction and its own physical snapshot.' }
     }
     catch { $_.Exception.Message }
+}
+
+# Someone else's activity, read at once.
+function Get-KbpClosureActivity {
+    $stateRoot = $script:KbpRuntimeStateRoot
     if (Test-Path -LiteralPath (Join-Path $stateRoot 'deployment.lock')) {
         'A deployment lock exists. If it is this run''s own, Restore-Local.ps1 finishes the run; otherwise another operation is active.'
     }
@@ -62,15 +64,20 @@ function Get-KbpClosureWindow([string]$RunId, [string]$ModsPath, [string]$SaveRo
     return $window
 }
 
-# What changed or became active since; nothing when nothing did.
-function Get-KbpClosureInterference([string]$RunId, $Before, $After) {
+# What changed or became active since the first signatures were taken; nothing
+# when nothing did. Asked after the comparison, and once more just before the
+# record. The long search comes first and the quick looks last, so that each
+# also sees what happened during those before it.
+function Get-KbpClosureInterference([string]$RunId, $Before, [object[]]$Places) {
+    Get-KbpClosureHistoryBlocker $RunId
+    $after = Get-KbpClosureWindow @Places
     foreach ($name in $Before.Keys) {
-        if ($Before[$name] -cne $After[$name]) { "Something changed during the check: $name." }
+        if ($Before[$name] -cne $after[$name]) { "Something changed during the check: $name." }
     }
     # Also what lies between the first look at the identity and the first of
     # these signatures.
     Get-KbpClosureIdentityBlocker $RunId
-    Get-KbpClosureActivity $RunId
+    Get-KbpClosureActivity
 }
 
 function Get-KbpClosureIdentityBlocker([string]$RunId) {
@@ -109,7 +116,7 @@ function Get-KbpClosureAssessment([string]$RunId) {
     # stay the same while what it summarizes changes.
     $observed = [ordered]@{}
     $window = $null
-    foreach ($blocker in @(Get-KbpClosureActivity $RunId)) { $blockers.Add($blocker) }
+    foreach ($blocker in @(Get-KbpClosureHistoryBlocker $RunId) + @(Get-KbpClosureActivity)) { $blockers.Add($blocker) }
     $problem = Get-KbpClosureIdentityBlocker $RunId
     if ($problem) { $blockers.Add($problem) }
     else {
@@ -222,7 +229,7 @@ function Get-KbpClosureAssessment([string]$RunId) {
 
             # The comparison took a while: who is here now, and did anything
             # it had already read change behind it?
-            foreach ($blocker in @(Get-KbpClosureInterference $RunId $window (Get-KbpClosureWindow @places))) {
+            foreach ($blocker in @(Get-KbpClosureInterference $RunId $window $places)) {
                 if (-not $blockers.Contains($blocker)) { $blockers.Add($blocker) }
             }
         }
@@ -270,7 +277,7 @@ function Write-KbpClosurePreview($Assessment) {
 function Assert-KbpClosureTyped([string]$RunId) {
     if (Test-KbpHarnessTestPath $script:KbpRuntimeStateRoot) { return }
     if ([Console]::IsInputRedirected) { throw 'The closure is typed by the owner at the keyboard; redirected input is refused.' }
-    if ([string](Read-Host "Type the run id $RunId to accept that its original state stays unverified") -cne $RunId) {
+    if (-not (Test-KbpSameText (Read-Host "Type the run id $RunId to accept that its original state stays unverified") $RunId)) {
         throw 'The typed run id does not match; nothing was closed.'
     }
 }
@@ -316,13 +323,13 @@ function Invoke-KbpAdministrativeClosure {
         $path = Get-KbpClosureRecordPath $script:KbpRuntimeStateRoot $RunId
         $assessment = Get-KbpClosureAssessment $RunId
         if (-not $assessment.eligible) { throw ('The transaction cannot be closed: ' + ($assessment.blockers -join ' | ')) }
-        if ($assessment.closureRecord -ceq 'accepted') { return (Read-KbpClosureRecord $path) }
-        if ($assessment.previewSha256 -cne $PreviewSha256) { throw 'The state is not the one that was previewed; review a new preview.' }
+        if ($assessment.closureRecord -ceq 'accepted') { return (Read-KbpJson $path) }
+        if (-not (Test-KbpSameText $assessment.previewSha256 $PreviewSha256)) { throw 'The state is not the one that was previewed; review a new preview.' }
         if (-not $PSCmdlet.ShouldProcess($RunId, 'close the unverifiable transaction administratively (writes one record)')) { return }
         Assert-KbpClosureTyped $RunId
         # Everything again: the owner may have taken their time.
         $assessment = Get-KbpClosureAssessment $RunId
-        if (-not $assessment.eligible -or $assessment.previewSha256 -cne $PreviewSha256) {
+        if (-not $assessment.eligible -or -not (Test-KbpSameText $assessment.previewSha256 $PreviewSha256)) {
             throw ('The state changed during the confirmation; nothing was closed. ' + ($assessment.blockers -join ' | '))
         }
         $now = [DateTime]::UtcNow.ToString('o')
@@ -330,7 +337,7 @@ function Invoke-KbpAdministrativeClosure {
             schemaVersion = 1; kind = 'kbp-administrative-closure'; disposition = 'ClosedUnverifiable'; runId = $RunId
             statement = $script:KbpClosureStatement; testPassed = $false; restorationVerified = $false; physicalDisplayVerified = $false
             transactionStatus = $assessment.status; evidence = $assessment.evidence; missingEvidence = $assessment.missingEvidence
-            differences = $assessment.differences; comparisons = $assessment.comparisons; observed = $assessment.observed; previewSha256 = $PreviewSha256
+            differences = $assessment.differences; comparisons = $assessment.comparisons; observed = $assessment.observed; previewSha256 = $assessment.previewSha256
             harnessCommit = $assessment.observed.harnessCommit; closedAtUtc = $now
             acknowledgement = [ordered]@{ runId = $RunId; statement = $script:KbpClosureStatement; reviewedBy = $ReviewedBy; note = $Note; acknowledgedAtUtc = $now }
         }
@@ -339,12 +346,12 @@ function Invoke-KbpAdministrativeClosure {
         # starts after this last look finds a finished comparison.
         $places = $assessment.places
         Write-KbpClosureRecord $path $record {
-            $interference = @(Get-KbpClosureInterference $RunId $assessment.window (Get-KbpClosureWindow @places))
+            $interference = @(Get-KbpClosureInterference $RunId $assessment.window $places)
             if ($interference.Count) { throw ('Something became active during the last check; nothing was closed: ' + ($interference -join ' | ')) }
         }
         $problem = Get-KbpClosureRecordProblem $script:KbpRuntimeStateRoot $RunId
         if ($problem) { throw "The closure record was written but is not accepted: $problem." }
-        return (Read-KbpClosureRecord $path)
+        return (Read-KbpJson $path)
     }
     finally {
         if ($held) { $mutex.ReleaseMutex() }

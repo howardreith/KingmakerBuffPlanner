@@ -173,6 +173,23 @@ try {
         $passed++
     }
 
+    # A relative folder means one place to the cmdlets and another to .NET.
+    $a = New-Fixture 'relative-asked-for' ''
+    $b = New-Fixture 'relative-reached' ''
+    $record = Read-Record $a
+    $record.modsPath = '.\Mods'
+    $record | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $a.installDir 'install.json')
+    $before = (Get-Identity $a.game) + (Get-Identity $b.game)
+    $arguments = $a.arguments
+    $refusal = ''
+    $directory = [Environment]::CurrentDirectory
+    Push-Location -LiteralPath $b.game
+    try { [Environment]::CurrentDirectory = $a.game; & $restoreScript @arguments | Out-Null } catch { $refusal = $_.Exception.Message }
+    finally { [Environment]::CurrentDirectory = $directory; Pop-Location }
+    Assert-True ($refusal -like '*belongs to another game installation*') "A relative Mods folder was not refused: $refusal"
+    Assert-True (((Get-Identity $a.game) + (Get-Identity $b.game)) -ceq $before) 'A relative Mods folder changed an installation.'
+    $passed++
+
     # ---------- L5: target declares no candidate format (pre-contract build) ----------
     $f = New-Fixture 'no-declaration' ''
     $arguments = $f.arguments

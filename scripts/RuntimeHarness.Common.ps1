@@ -141,7 +141,7 @@ function Compare-KbpRegistrySnapshot {
     $differences = New-Object System.Collections.Generic.List[string]
     foreach ($name in @($Before.Keys)) {
         if (-not $After.Contains($name)) { $differences.Add('removed:' + $name) }
-        elseif ($After[$name].canonical -cne $Before[$name].canonical) { $differences.Add('changed:' + $name) }
+        elseif (-not (Test-KbpSameText $After[$name].canonical $Before[$name].canonical)) { $differences.Add('changed:' + $name) }
     }
     foreach ($name in @($After.Keys)) { if (-not $Before.Contains($name)) { $differences.Add('added:' + $name) } }
     # Plain output: callers wrap it in @() (an empty result is no output).
@@ -183,7 +183,7 @@ function Restore-KbpRegistryValues {
 function Save-KbpRegistrySnapshotFile {
     param([Parameter(Mandatory = $true)][string]$Path, [Parameter(Mandatory = $true)][string]$KeyPath,
         [Parameter(Mandatory = $true)]$Snapshot, [Parameter(Mandatory = $true)][string]$RunId)
-    $values = [ordered]@{}
+    $values = New-KbpNameMap
     foreach ($name in @($Snapshot.Keys)) {
         $entry = $Snapshot[$name]
         $data = if ($entry.value -is [byte[]]) { [Convert]::ToBase64String([byte[]]$entry.value) }
@@ -476,7 +476,12 @@ function Get-KbpDirectoryManifest([string]$Path) {
 function Test-KbpSameText([string]$Left, [string]$Right) { return [string]::Equals($Left, $Right, [StringComparison]::Ordinal) }
 function Test-KbpSamePath([string]$Left, [string]$Right) {
     if ([string]::IsNullOrWhiteSpace($Left) -or [string]::IsNullOrWhiteSpace($Right)) { return $false }
-    return [string]::Equals([IO.Path]::GetFullPath($Left).TrimEnd('\'), [IO.Path]::GetFullPath($Right).TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase)
+    return [string]::Equals((Get-KbpAbsolutePath $Left), (Get-KbpAbsolutePath $Right), [StringComparison]::OrdinalIgnoreCase)
+}
+# Where the cmdlets would go: a relative path starts at PowerShell's own
+# location, which is not the current directory .NET knows.
+function Get-KbpAbsolutePath([string]$Path) {
+    return [IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)).TrimEnd('\')
 }
 function Get-KbpOrdinalSorted([string[]]$Values) {
     $sorted = [string[]]@($Values)
@@ -663,7 +668,8 @@ function Write-KbpTextAtomic([string]$Path, [string]$json) {
 
 function Read-KbpJson([string]$Path) {
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw "JSON file is missing: $Path" }
-    return Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json
+    # As it is written: UTF-8, whatever this Windows calls its default.
+    return Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json
 }
 
 function New-KbpOwnedLock([string]$LockPath, [string]$RunId, [string]$Token) {
@@ -837,11 +843,6 @@ function Test-KbpClosableRun([string]$RunId) {
     return @($script:KbpClosableTransactions.Keys | Where-Object { Test-KbpSameText $_ $RunId }).Count -ne 0
 }
 
-# As it was written: UTF-8, whatever this Windows calls its default.
-function Read-KbpClosureRecord([string]$Path) {
-    return ([IO.File]::ReadAllText($Path, [Text.UTF8Encoding]::new($false, $true)) | ConvertFrom-Json)
-}
-
 # A value at a dotted path, or $null when any part of it is missing.
 function Get-KbpJsonValue($Value, [string]$Path) {
     foreach ($name in $Path.Split('.')) {
@@ -912,7 +913,8 @@ function Get-KbpClosureIdentityProblems([string]$StateRoot, [string]$RunId, [str
     foreach ($name in $script:KbpClosureEvidenceFiles) {
         if (-not (Test-Path -LiteralPath (Join-Path $directory $name) -PathType Leaf)) { return "surviving evidence is missing: $name" }
     }
-    $link = Find-KbpLinkedPath @($directory, $backup, $evidence, $staging, (Join-Path $StateRoot 'administrative-closures'))
+    $link = Find-KbpLinkedPath (@($directory, $backup, $evidence, $staging, (Join-Path $StateRoot 'administrative-closures')) +
+        @($script:KbpClosureEvidenceFiles | ForEach-Object { Join-Path $directory $_ }))
     if ($link) { return "ambiguous link in a lab path: $link" }
     $state = Read-KbpJson (Join-Path $directory 'transaction.json')
     $expected = [ordered]@{
@@ -962,7 +964,7 @@ function Get-KbpClosureRecordProblem([string]$StateRoot, [string]$RunId, [string
     try {
         $path = Get-KbpClosureRecordPath $StateRoot $RunId
         if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return 'there is no closure record' }
-        $record = Read-KbpClosureRecord $path
+        $record = Read-KbpJson $path
         # Real JSON types: Windows PowerShell finds text equal to true, and an
         # empty list different from nothing.
         foreach ($field in @('acknowledgement.reviewedBy', 'acknowledgement.note', 'acknowledgement.acknowledgedAtUtc', 'closedAtUtc')) {

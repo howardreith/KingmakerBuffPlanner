@@ -41,7 +41,7 @@ foreach ($required in @($GameRoot, $StateRoot, $BackupRoot, $StagingRoot, $Evide
         throw "Required root is missing: $required"
     }
 }
-$gameRootFull = [IO.Path]::GetFullPath($GameRoot).TrimEnd('\')
+$gameRootFull = Get-KbpAbsolutePath $GameRoot
 
 function Assert-KbpPlannerIdentity([string]$Path, [string]$ExpectedVersion) {
     $infoPath = Join-Path $Path 'Info.json'
@@ -84,6 +84,7 @@ if (-not (Test-KbpSamePath $mods (Join-Path $gameRootFull 'Mods')) -or
     ($install.PSObject.Properties['gameRoot'] -and -not (Test-KbpSamePath $install.gameRoot $gameRootFull))) {
     throw "The installation record belongs to another game installation than ${gameRootFull}: $mods"
 }
+$mods = Join-Path $gameRootFull 'Mods'
 if (-not (Test-Path -LiteralPath $mods -PathType Container)) { throw "Live Mods directory is missing: $mods" }
 $planner = Join-Path $mods 'KingmakerBuffPlanner'
 if (-not (Test-Path -LiteralPath $planner -PathType Container)) {
