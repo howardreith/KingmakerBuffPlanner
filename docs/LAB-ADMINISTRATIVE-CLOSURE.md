@@ -37,11 +37,12 @@ all of this and writes nothing. Every line must hold.
 | Identity | Exact run, lab roots, recorded paths and phase, no links in the lab paths |
 | Surviving evidence | Transaction, both copies of the display snapshot, registry snapshot and save baseline are present and carry the recorded hashes. Both manifests are recomputed from their entries |
 | Missing evidence | Listed as missing. If a receipt or the kept candidate reappears, it must be the recorded one, otherwise it is a conflict |
+| Installation | The transaction's game folder is the one in `GamePath.props`, with no link in its path. If that cannot be established, nothing is closed |
 | Layout | No original Mods backup waiting, no staged files, no test candidate in the live Mods folder |
 | Live Mods | Every recorded file, no others. Only `Settings.xml`, `Settings.json` and `loaded_blueprints.txt` may differ, and only if written after the recovery |
 | Protected saves | All recorded saves byte-identical. Saves made after the run are allowed and counted |
 | Game registry | Snapshot restored. Only the game's own window size and session counters may differ |
-| Everything else | No game, lock, fixture lock, foreign lease, pending save comparison, unreviewed save change, other unfinished run, other display or registry snapshot, or install rollback |
+| Everything else, before the comparison, after it, and just before the record appears | No game, lock, fixture lock, foreign lease, pending save comparison, unreviewed save change, other unfinished run, other display or registry snapshot, or install rollback |
 
 A protected save the player later overwrote blocks the closure. That is
 deliberate: the tool cannot tell it from damage.
@@ -56,19 +57,78 @@ Only the owner does this, after reading a preview:
     -PreviewSha256 <from that preview> -ReviewedBy <name> -Note <what was reviewed>
 ```
 
-The digest ties the closure to the state in the preview. The run id must be
-typed at the keyboard; redirected input is refused. Everything is checked again
-after that. The record is written beside its place and renamed there, so it is
-complete or absent, and an existing record is never replaced. Repeating the
-command changes nothing.
+The digest covers what was seen, not only its summary. Besides the lists in the
+preview it binds digests of the live Mods manifest (paths, sizes, times,
+contents), the recorded and the newer saves, every value of the game's
+registry key, the display, each receipt, the kept candidate, the installation
+and the harness commit. A second change of an already reported kind therefore
+needs a new preview. The preview prints these digests and no contents.
+
+The run id must be typed at the keyboard; redirected input is refused. After
+that everything is compared again, and the result must have the same digest.
+
+The record is written beside its place and renamed there, so it is complete or
+absent, and an existing record is never replaced. Repeating the command changes
+nothing.
+
+### Activity during the check
+
+The comparison takes a while. Two things guard it:
+
+- Every check for other activity is asked again after the comparison, and once
+  more between writing the unfinished record and renaming it.
+- At the same moments a light signature is taken: names, sizes and times of the
+  live Mods, the saves and `runtime-state`, the registry values, the display,
+  and the other project's lease, state folder and running games
+  (`Get-KbpForeignActivitySignature`). It shows most work that came and went.
+
+If either finds something, the unfinished record is deleted and nothing is
+closed.
+
+This is not a lock. The closure takes no deployment lock, because the run's own
+lock is lost and must not be replaced. Somebody can still start in the moment
+between the last look and the rename. The comparison is then already finished,
+and what they do is ordinary later activity. A game that started and ended
+between two looks without changing any of the places above goes unnoticed.
 
 ## What admission does with it
 
-`Assert-KbpNoUnresolvedTransaction` skips two entries, this run's transaction
-and this run's own pending display snapshot, and only while the record is
-complete, unaltered, acknowledged, bound to this run and lab root, and the five
-evidence files still have the hashes it names. Any later change to them blocks
-again. All other checks run as before, in the same order.
+`Assert-KbpNoUnresolvedTransaction` checks a closure record whenever one
+exists, even if nothing is listed as unresolved any more. The record must be
+complete, unaltered and acknowledged. The five evidence files must still have
+the hashes it names, and everything under Identity, Installation and Layout
+above must still hold. Otherwise nothing starts.
+
+| After the closure | Admission |
+| --- | --- |
+| The transaction folder, or any of the five evidence files, is removed, moved, changed or marked as restored | Refuses |
+| Only the record is left | Refuses |
+| A record names a run that is not closable | Refuses |
+| `GamePath.props`, or the target of a deployment, install or rollback, is another installation | Refuses. The closure says nothing about that one |
+| `Mods.staged` reappears empty, changed, from another run or as a file | Refuses |
+| `Mods.staged` reappears exactly as recorded | Accepts. This reads the whole candidate each time; while it is absent nothing is read |
+| Mods settings, newer saves, registry counters or the display change | Accepts. That is ordinary play; the digests record what was seen on that day |
+
+Only then are two entries skipped: this run's transaction and its own pending
+display snapshot. All other checks run as before.
+
+If somebody deletes both the record and the whole transaction folder, nothing
+is left to notice. The lab then looks like one that never had the run, as it
+would have before closures existed.
+
+## Order of the next steps
+
+None of this is authorized yet, and each step needs the one before it.
+
+1. Independent review of this corrected pull request.
+2. The owner's separate authorization to merge it.
+3. The accepted harness is taken into the branch of pull request 36.
+4. A new read-only preview that is eligible.
+5. The owner's separate, explicit approval of the live disposition.
+6. The reviewed closure alone, through the script above.
+7. Checking that admission really accepts it.
+8. The three launcher layers that were skipped because of this run.
+9. The remaining guarded runtime checks.
 
 ## Example record
 
@@ -95,6 +155,19 @@ Illustrative. No such record exists, and nobody acknowledged this one.
   "missingEvidence": ["runtime-state\\deployment.lock (the run's own lock)", "..."],
   "differences": ["mods: ExampleMod\\Settings.xml rewritten with the same content after the recovery", "..."],
   "comparisons": { "mods": "...", "saves": "...", "registry": "...", "display": "..." },
+  "observed": {
+    "harnessCommit": "<commit>",
+    "gameInstallation": "<sha256>",
+    "liveMods": "<sha256>",
+    "protectedSaves": "<sha256>",
+    "newerSaves": "<sha256>",
+    "registry": "<sha256>",
+    "display": "<sha256>",
+    "run-completion.json": "missing",
+    "protected-saves.json": "missing",
+    "mods-recovery.json": "missing",
+    "keptCandidate": "missing"
+  },
   "previewSha256": "<sha256>",
   "harnessCommit": "<commit>",
   "closedAtUtc": "<time>",
@@ -110,6 +183,10 @@ Illustrative. No such record exists, and nobody acknowledged this one.
 ```
 
 ## Read-only preview of the lab, 2026-12-29, on DATA
+
+Made with the earlier harness `936c934`. It cannot be used for a closure: the
+digest has changed its meaning since. With the corrected harness only the
+identity and installation part was read from the lab, and it holds.
 
 The run was not eligible at that moment for two temporary reasons: Kingmaker
 was running and the other project held its lease. Nothing else blocked. An
@@ -139,4 +216,7 @@ identical before and after.
 `scripts/Test-AdministrativeClosure.ps1` builds a run in a disposable folder
 with the production recovery code, removes what the lab lost, and exercises
 closing, admission and a complete following transaction. It never uses the lab.
-Every refusal is checked to leave the fixture byte-identical.
+Every refusal is checked to leave the fixture byte-identical, or, where the
+test itself changes the fixture during the closing, to leave no record. Those
+tests start other activity at four moments: the first look at the display, the
+last comparison, the look after it, and the look just before the record.
