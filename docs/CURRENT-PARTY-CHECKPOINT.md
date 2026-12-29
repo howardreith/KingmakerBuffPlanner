@@ -163,7 +163,8 @@ change is in memory and the save folder is compared as strictly as before.
 that merge the offline suite passed 973/0, the closure suite 131/0,
 local-install restore 16/0, display transaction 10/0, Mods recovery 16/0 and
 the party records 1/87. The merge was not pushed and the pull requests stay
-separate.
+separate. The same check of `e784d68` with `a540750`: 983/0, 188/0, 20/0, 10/0,
+18/0, 1/90 and runtime harness 38/0.
 
 The order, each step needing the one before and none of it authorized yet:
 independent review of #37; the owner's separate authorization to merge it; its
