@@ -447,6 +447,10 @@ function Restore-KbpPendingFixturePreparation([string]$BaselinePath, [string]$Ru
         [string]::Equals($folder.TrimEnd('\'), (Join-Path $env:USERPROFILE 'AppData\LocalLow\Owlcat Games\Pathfinder Kingmaker\Saved Games'), [StringComparison]::OrdinalIgnoreCase)
     } else { [IO.Path]::IsPathRooted($folder) -and (Test-KbpHarnessTestPath $folder) }
     if (-not $allowed -or (Find-KbpLinkedPath @(Join-Path $folder $name))) { throw "The working save of run $RunId is not in the save folder: $folder" }
+    # What the comparison needs next, so that a save is not put back for one that cannot be made.
+    if ($null -eq $baseline.PSObject.Properties['fixtureFamily'] -or $baseline.fixtureFamily -isnot [string] -or $baseline.fixtureFamily -cne 'Automation') {
+        throw "The protected-save baseline of run $RunId is not that of a fixture preparation."
+    }
     $before = Get-KbpBaselineSaves $baseline
     if (-not $before.Contains($name)) { throw "The protected-save baseline of run $RunId does not list its working save." }
     Restore-KbpHeroismWorkingBackup -WorkingPath (Join-Path $folder $name) -EvidenceDirectory $EvidenceDirectory `

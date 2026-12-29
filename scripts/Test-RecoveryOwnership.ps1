@@ -223,6 +223,13 @@ try {
     Test-Case 'nested-link-is-not-followed' { Set-Link "$lab\staging\$id\link" "$lab\elsewhere"
         $refusal = Invoke-Manual; Assert-That (-not $refusal) "refused: $refusal"; Assert-Recovered }
 
+    # Links the owner keeps inside Mods come back with it.
+    Test-Case 'original-with-a-link' {
+        Set-Link "$lab\backups\$id\Mods.original\Owner\link" "$lab\elsewhere"
+        $listed = @(Get-KbpDirectoryManifest "$lab\backups\$id\Mods.original"); $script:ownerMods = $listed
+        Edit-Json $statePath { param($v) $v.originalManifest = $listed }
+        $refusal = Invoke-Manual; Assert-That (-not $refusal) "refused: $refusal"; Assert-Recovered
+        Assert-That ((Get-Item -LiteralPath "$game\Mods\Owner\link").Attributes -band [IO.FileAttributes]::ReparsePoint) 'The link is gone.' }
     foreach ($entry in @('manual', 'automatic')) {
         Test-Case "no-mods-before-$entry" { Reset-Lab -NoMods
             $refusal = if ($entry -ceq 'manual') { Invoke-Manual } else { Invoke-Automatic }
@@ -356,6 +363,7 @@ try {
         Assert-That ([IO.File]::ReadAllText("$saves\$working") -ceq 'by the run') 'A finished preparation was undone.' }
     foreach ($case in @(@('of-another-run', '*preparation record does not belong*', { Edit-Json $preparation { param($v) $v.runId = 'run-b'; $v.status = 'RolledBack' } }),
             @('compared-as-text', '*does not say whether it was compared*', { Edit-Json $baselinePath { param($v) $v.compared = 'false' } }),
+            @('without-a-family', '*is not that of a fixture preparation*', { Edit-Json $baselinePath { param($v) $v.PSObject.Properties.Remove('fixtureFamily') } }),
             @('in-an-unknown-state', '*preparation has an unknown state*', { Edit-Json $preparation { param($v) $v.status = 'Restored' } }),
             @('behind-a-link', '*is not in the save folder*', { [IO.Directory]::Move($saves, "$lab\elsewhere\saves"); Set-Link $saves "$lab\elsewhere\saves" }),
             @('in-another-folder', '*is not in the save folder*', { Edit-Json $baselinePath { param($v) $v.saveRoot = [IO.Path]::GetTempPath() } }),

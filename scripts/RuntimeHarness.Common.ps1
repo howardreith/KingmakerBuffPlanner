@@ -1590,8 +1590,11 @@ function Restore-KbpRuntimeTransaction {
         if (-not $state.originalExisted -and (Test-Path -LiteralPath $own.originalBackup)) {
             throw 'A backup of the original Mods contradicts the record that there was none.'
         }
-        # What is about to be moved is looked at first, all of it.
+        # What is about to be moved is looked at first, all of it. A backup with
+        # links in it only after it is back: a relative one leads to its own
+        # file only from there.
         if ($state.originalExisted -and (Test-Path -LiteralPath $own.originalBackup) -and
+            @(Get-ChildItem -LiteralPath $own.originalBackup -Recurse -Force | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint }).Count -eq 0 -and
             -not (Test-KbpManifestEqual @($state.originalManifest) @(Get-KbpDirectoryManifest $own.originalBackup))) {
             throw 'Original Mods backup does not match its manifest.'
         }
