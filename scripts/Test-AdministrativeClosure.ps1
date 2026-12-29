@@ -489,6 +489,7 @@ try {
     Test-Refusal 'changed-physical-snapshot-after-closure' $notAccepted { & $closing; Edit-Json $physical { param($v) $v.original.monitorCount = 2 } } $admit
     Test-Refusal 'snapshot-marked-verified' '*not the recorded physical snapshot*' { Edit-Json $physical { param($v) $v.restored = $true } }
     Test-Refusal 'save-comparison-not-named' '*does not name its save comparison*' { Edit-Json $statePath { param($v) $v.modsRecovery.proof.PSObject.Properties.Remove('saveComparison') } }
+    Test-Refusal 'save-comparison-is-a-list' '*does not name its save comparison*' { Edit-Json $statePath { param($v) $v.modsRecovery.proof.saveComparison = @() } }
     Test-Refusal 'missing-snapshot' '*surviving evidence is missing*' { Remove-Item -LiteralPath $physical }
     Test-Refusal 'changed-registry-snapshot' '*not the file the recovery was proved with*' { Edit-Json $registryFile { param($v) $v.savedAtUtc = 'x' } }
     Test-Refusal 'conflicting-proof' '*modsRecovery.proof.completion differs*' { Edit-Json $statePath { param($v) $v.modsRecovery.proof.completion = 'c' * 64 } }

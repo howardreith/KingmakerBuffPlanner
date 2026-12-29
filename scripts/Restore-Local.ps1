@@ -40,6 +40,8 @@ if ($CloseUnverifiableComparison -and -not $pending) {
 if (-not $PSCmdlet.ShouldProcess($RunId, 'restore and hash-verify the exact pre-run Mods state')) { return }
 function Invoke-LocalRecovery {
     $transaction = Read-KbpJson $statePath
+    # Nothing is compared, recorded or put back for a damaged one.
+    if ($transaction.status -isnot [string]) { throw "Runtime transaction state has no status: $statePath" }
     if ($RestoreModsOnly -or $null -ne $transaction.PSObject.Properties['modsRecovery']) {
         if ($SkipProtectedSaveComparison -or $CloseUnverifiableComparison) { throw 'Display recovery requires clean save evidence.' }
         . (Join-Path $PSScriptRoot 'RuntimeDisplayRecovery.ps1')

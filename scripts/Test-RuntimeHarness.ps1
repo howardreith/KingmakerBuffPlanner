@@ -2121,6 +2121,15 @@ try {
     if (-not $skipRefused -or [bool](Read-KbpJson $skipBaseline).compared) {
         throw 'Restore-Local skipped a pending protected-save comparison.'
     }
+    # A status that only reads like one, over a held lock and a pending comparison.
+    $listBaseline = New-RlTransaction 'rl-list' 'Deployed' $saveFolder -HoldLock
+    $listState = Join-Path $rlState 'transactions\rl-list\transaction.json'
+    $damaged = Read-KbpJson $listState; $damaged.status = @('Restored'); Write-KbpJsonAtomic $listState $damaged
+    $kept = Get-KbpSha256 $listBaseline
+    $refusal = ''
+    try { & $restoreScript -RunId 'rl-list' -StateRoot $rlState -EvidenceRoot $rlEvidence -Confirm:$false } catch { $refusal = $_.Exception.Message }
+    if ($refusal -notlike '*has no status*' -or (Get-KbpSha256 $listBaseline) -cne $kept -or
+        (Test-Path -LiteralPath (Join-Path $rlState 'protected-save-violations\rl-list.json'))) { throw "Restore-Local used a transaction without a status: $refusal" }
     $failBaseline = New-RlTransaction 'rl-fail' 'Deployed' (Join-Path $rlRoot 'missing-saves') -HoldLock
     $failKept = $false
     try { & $restoreScript -RunId 'rl-fail' -StateRoot $rlState -EvidenceRoot $rlEvidence -Confirm:$false }
