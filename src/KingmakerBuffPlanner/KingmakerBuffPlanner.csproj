@@ -162,6 +162,7 @@
     <Compile Include="RuntimeTesting\RuntimeSpellbookRemovalHost.cs" />
     <Compile Include="RuntimeTesting\RuntimePartyChangeHost.cs" />
     <Compile Include="RuntimeTesting\PartyChangeRecord.cs" />
+    <Compile Include="RuntimeTesting\StandInPartyChange.cs" />
     <Compile Include="Persistence\PersistenceMessages.cs" />
     <Compile Include="RuntimeTesting\PhysicalWorkspaceRecord.cs" />
     <Compile Include="RuntimeTesting\PhysicalSearchObservation.cs" />

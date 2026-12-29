@@ -822,52 +822,57 @@ try {
         'removal-scenario-violation' = { param($d) $r = Read-KbpJson (Join-Path $d 'removal-reconcile.json')
             $r.violations = @('removal:notice:none'); Write-KbpJsonAtomic (Join-Path $d 'removal-reconcile.json') $r }
     }
-    # The party scenario's own record.
-    function New-PartyOutcomeCase([string]$Name, [scriptblock]$Tamper) {
+    # The party scenario's own record: the cases the C# judge is held to as
+    # well, and those only a file can get wrong.
+    $partyFile = Join-Path (Get-KbpRepositoryRoot) 'tests\KingmakerBuffPlanner.Tests\Fixtures\party-change-cases.json'
+    function New-PartyOutcomeCase([string]$Name, $Case) {
         $directory = Join-Path $outcomeRoot $Name
         New-Item -ItemType Directory -Path $directory | Out-Null
-        $long = @('party-stays', 'party-caster-away', 'party-target-away')
-        $stage = { param($Party, $Castings, $Hidden) [ordered]@{ party = $Party; drawnTargets = $Party
-            drawnCastings = $Castings; drawnHidden = $Hidden; longPlan = $Castings; storedDiff = ''; longTooltip = 'Long' } }
-        $record = [ordered]@{ schemaVersion = 1; runId = 'party-run'; standIn = 'stand-in:Player.DetachPartyMember'
-            detached = @('b', 'c'); full = (& $stage @('a', 'b', 'c') $long 0)
-            away = (& $stage @('a') @('party-stays') 2); back = (& $stage @('a', 'c', 'b') $long 0)
-            drawnBeforeAwayQuestion = @('a', 'b', 'c'); drawnBeforeBackQuestion = @('a')
-            awayQuestionShown = $true; awayQuestionCancelled = $true
-            backQuestionShown = $true; backQuestionCancelled = $true
-            savedPlanRows = @($long + 'party-both-away'); savedPlanClosed = $true; workspaceClosed = $true
-            runsStarted = 0; notes = @(); failures = @(); violations = @() }
-        if ($null -ne $Tamper) { & $Tamper $record }
+        $record = (Read-KbpJson $partyFile).good
+        foreach ($stage in @('full', 'away', 'saved-plan', 'back')) {
+            [IO.File]::WriteAllBytes((Join-Path $directory "party-$stage.png"),
+                [byte[]](@(0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A) + [Text.Encoding]::ASCII.GetBytes($stage)))
+        }
+        $changes = @()
+        if ($null -ne $Case -and $Case.PSObject.Properties['set']) { $changes = @($Case.set.PSObject.Properties) }
+        $removals = @()
+        if ($null -ne $Case -and $Case.PSObject.Properties['remove']) { $removals = @($Case.remove) }
+        foreach ($path in @(@($changes | ForEach-Object Name) + $removals)) {
+            $steps = $path.Split('.'); $owner = $record
+            foreach ($step in @($steps | Select-Object -SkipLast 1)) {
+                $owner = if ($step -match '^[0-9]+$') { $owner[[int]$step] } else { $owner.$step }
+            }
+            if ($removals -ccontains $path) { $owner.PSObject.Properties.Remove($steps[-1]) }
+            else { $owner.($steps[-1]) = $Case.set.PSObject.Properties[$path].Value }
+        }
         Write-KbpJsonAtomic (Join-Path $directory 'party-change.json') $record
         return [ordered]@{ runId = 'party-run'; scenario = 'live-workspace-party'; evidenceDirectory = $directory
             parameters = [ordered]@{} }
     }
     Assert-KbpScenarioOutcome -Request (New-PartyOutcomeCase 'party-good' $null)
-    $partyCases = [ordered]@{
-        'party-other-run' = { param($r) $r.runId = 'other' }
-        'party-no-stand-in-label' = { param($r) $r.standIn = 'capital visit' }
-        'party-cast' = { param($r) $r.runsStarted = 1 }
-        'party-nobody-left' = { param($r) $r.detached = @() }
-        'party-not-back' = { param($r) $r.back.party = @('a'); $r.back.drawnTargets = @('a') }
-        'party-stale-picture-after-cancel' = { param($r) $r.away.drawnTargets = @('a', 'b', 'c') }
-        'party-stale-castings-after-cancel' = { param($r) $r.back.drawnCastings = @('party-stays') }
-        'party-question-over-new-picture' = { param($r) $r.drawnBeforeAwayQuestion = @('a') }
-        'party-question-not-cancelled' = { param($r) $r.backQuestionCancelled = $false }
-        'party-hidden-count' = { param($r) $r.away.drawnHidden = 0 }
-        'party-hidden-in-run' = { param($r) $r.away.longPlan = @('party-stays', 'party-caster-away') }
-        'party-plan-changed' = { param($r) $r.away.storedDiff = 'lost:party-caster-away' }
-        'party-plan-unread' = { param($r) $r.back.storedDiff = $null }
-        'party-row-missing' = { param($r) $r.savedPlanRows = @('party-stays') }
-        'party-left-open' = { param($r) $r.workspaceClosed = $false }
-        'party-violation' = { param($r) $r.violations = @('away:drawn-hidden:0') }
-    }
-    foreach ($case in $partyCases.Keys) {
+    $partyCases = @(@((Read-KbpJson $partyFile).refusedByBoth.PSObject.Properties) +
+        @((Read-KbpJson $partyFile).refusedByLauncher.PSObject.Properties))
+    foreach ($case in $partyCases) {
         $refusal = $null
-        try { Assert-KbpScenarioOutcome -Request (New-PartyOutcomeCase $case $partyCases[$case]) }
+        try { Assert-KbpScenarioOutcome -Request (New-PartyOutcomeCase ('party-' + $case.Name) $case.Value) }
         catch { $refusal = $_.Exception.Message }
-        if ($null -eq $refusal -or $refusal -notlike 'The party scenario run*') {
-            throw "Party scenario outcome case $case was not refused by the launcher's check: $refusal"
+        if ($null -eq $refusal -or
+            -not $refusal.StartsWith('The party scenario run is inconsistent with a PASS (' + $case.Value.launcher, [StringComparison]::Ordinal)) {
+            throw "Party scenario outcome case $($case.Name) was not refused for $($case.Value.launcher): $refusal"
         }
+    }
+    foreach ($spoil in @('missing', 'not-a-png')) {
+        $request = New-PartyOutcomeCase "party-file-$spoil" $null
+        $file = Join-Path $request.evidenceDirectory 'party-away.png'
+        if ($spoil -ceq 'missing') { Remove-Item -LiteralPath $file }
+        else {
+            [IO.File]::WriteAllText($file, 'black')
+            $path = Join-Path $request.evidenceDirectory 'party-change.json'
+            $record = Read-KbpJson $path; $record.captures[1].sha256 = Get-KbpSha256 $file; Write-KbpJsonAtomic $path $record
+        }
+        $refusal = $null
+        try { Assert-KbpScenarioOutcome -Request $request } catch { $refusal = $_.Exception.Message }
+        if ($refusal -notlike 'The party scenario run*(captures.away*') { throw "A party capture that is $spoil was accepted: $refusal" }
     }
     # Native UI finish: the no-input native UI scenario's own record, in
     # both stages; the launcher refuses every tampered one.

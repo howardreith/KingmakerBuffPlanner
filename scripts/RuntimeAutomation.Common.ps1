@@ -1485,6 +1485,95 @@ function Assert-KbpRemovalEvidence {
     }
 }
 
+# A field of the party record, of exactly the JSON type asked for: the text
+# "false" is not a boolean and "0" is not a count. Throws the field's name.
+function Read-KbpPartyField($Owner, [string]$Name, [string]$Type, [string]$At = '') {
+    $property = if ($Owner -is [Management.Automation.PSCustomObject]) { $Owner.PSObject.Properties[$Name] }
+    if ($null -eq $property -or $property.Name -cne $Name) { throw "$At$Name`: missing" }
+    $value = $property.Value
+    $valid = switch ($Type) {
+        'bool' { $value -is [bool] }
+        'count' { $value -is [int] -or $value -is [long] }
+        'text' { $value -is [string] }
+        'object' { $value -is [Management.Automation.PSCustomObject] }
+        'list' { $value -is [array] }
+        'ids' { $value -is [array] -and
+            @($value | Where-Object { $_ -isnot [string] -or [string]::IsNullOrWhiteSpace($_) }).Count -eq 0 -and
+            @($value | Sort-Object -CaseSensitive -Unique).Count -eq $value.Count }
+    }
+    if (-not $valid) { throw "$At$Name`: not $Type" }
+    return ,$value
+}
+
+# Why the party record does not stand for a PASS; nothing when it does. The
+# rules are PartyChangeRecord.Violations, applied again to the raw fields and
+# to the files themselves; party-change-cases.json holds both to the same.
+function Get-KbpPartyRecordProblem {
+    param($Record, [string]$RunId, [string]$Directory)
+    $same = { param($Left, $Right) (@($Left | Sort-Object -CaseSensitive) -join "`n") -ceq (@($Right | Sort-Object -CaseSensitive) -join "`n") }
+    try {
+        if ((Read-KbpPartyField $Record 'schemaVersion' 'count') -ne 2) { return 'schemaVersion' }
+        if ((Read-KbpPartyField $Record 'runId' 'text') -cne $RunId) { return 'runId' }
+        if ((Read-KbpPartyField $Record 'standIn' 'text') -cne ('stand-in:Player.DetachPartyMember+AttachPartyMember+' +
+                'InvalidateCharacterLists;not-a-capital-visit;never-saved')) { return 'standIn' }
+        foreach ($name in @('failures', 'cleanupFailures', 'unresolved', 'violations')) {
+            if ((Read-KbpPartyField $Record $name 'list').Count -ne 0) { return $name }
+        }
+        if ((Read-KbpPartyField $Record 'runsStarted' 'count') -ne 0) { return 'runsStarted' }
+        foreach ($name in @('awayQuestionShown', 'awayQuestionCancelled', 'backQuestionShown', 'backQuestionCancelled',
+                'savedPlanClosed', 'workspaceClosed', 'partyRestored')) {
+            if (-not (Read-KbpPartyField $Record $name 'bool')) { return $name }
+        }
+
+        $stages = @{}; $party = @{}
+        foreach ($name in @('full', 'away', 'back')) {
+            $stages[$name] = Read-KbpPartyField $Record $name 'object'
+            $party[$name] = Read-KbpPartyField $stages[$name] 'party' 'ids' "$name."
+        }
+        if ($party.away.Count -eq 0 -or @($party.away | Where-Object { $party.full -cnotcontains $_ }).Count -ne 0) { return 'away.party' }
+        # Exactly those who left, and nobody else, neither more nor fewer.
+        $detached = Read-KbpPartyField $Record 'detached' 'ids'
+        if ($detached.Count -eq 0 -or
+            -not (& $same $detached @($party.full | Where-Object { $party.away -cnotcontains $_ }))) { return 'detached' }
+        if (-not (& $same $party.back $party.full)) { return 'back.party' }
+        if ((Read-KbpPartyField $Record 'literalSolo' 'bool') -ne ($party.away.Count -eq 1)) { return 'literalSolo' }
+
+        $long = @('party-stays', 'party-caster-away', 'party-target-away')
+        foreach ($expected in @(@('full', $long, 0), @('away', @('party-stays'), 2), @('back', $long, 0))) {
+            $name = $expected[0]; $stage = $stages[$name]
+            if (-not (& $same (Read-KbpPartyField $stage 'graphTargets' 'ids' "$name.") $party[$name])) { return "$name.graphTargets" }
+            foreach ($list in @('graphCastings', 'longPlan')) {
+                if (-not (& $same (Read-KbpPartyField $stage $list 'ids' "$name.") $expected[1])) { return "$name.$list" }
+            }
+            if ((Read-KbpPartyField $stage 'graphHidden' 'count' "$name.") -ne $expected[2]) { return "$name.graphHidden" }
+            if ((Read-KbpPartyField $stage 'storedDiff' 'text' "$name.") -cne '') { return "$name.storedDiff" }
+        }
+        foreach ($pair in @(@('graphBeforeAwayQuestion', 'full'), @('graphBeforeBackQuestion', 'away'))) {
+            if (-not (& $same (Read-KbpPartyField $Record $pair[0] 'ids') $party[$pair[1]])) { return $pair[0] }
+        }
+        if (-not (& $same (Read-KbpPartyField $Record 'savedPlanRows' 'ids') @($long + 'party-both-away'))) { return 'savedPlanRows' }
+
+        # One finished picture of each state, still on disk as recorded.
+        $captures = Read-KbpPartyField $Record 'captures' 'list'
+        $order = @('full', 'away', 'saved-plan', 'back')
+        if ($captures.Count -ne $order.Count) { return 'captures' }
+        $before = ''
+        for ($index = 0; $index -lt $order.Count; $index++) {
+            $capture = $captures[$index]; $name = $order[$index]; $at = "captures.$name."
+            if ((Read-KbpPartyField $capture 'stage' 'text' $at) -cne $name) { return 'captures' }
+            if ((Read-KbpPartyField $capture 'file' 'text' $at) -cne "party-$name.png") { return "captures.$name.file" }
+            if (-not (Read-KbpPartyField $capture 'nonBlack' 'bool' $at)) { return "captures.$name.nonBlack" }
+            $sha = Read-KbpPartyField $capture 'sha256' 'text' $at
+            $file = Join-Path $Directory "party-$name.png"
+            if ($sha -ceq $before -or -not (Test-Path -LiteralPath $file -PathType Leaf) -or (Get-KbpSha256 $file) -cne $sha) { return "captures.$name.sha256" }
+            $bytes = [IO.File]::ReadAllBytes($file)
+            if ($bytes.Length -lt 8 -or [BitConverter]::ToString($bytes, 0, 8) -cne '89-50-4E-47-0D-0A-1A-0A') { return "captures.$name.png" }
+            $before = $sha
+        }
+    }
+    catch { return $_.Exception.Message }
+}
+
 function Assert-KbpScenarioOutcome {
     param([Parameter(Mandatory = $true)]$Request)
     $scenario = [string]$Request.scenario
@@ -1776,38 +1865,10 @@ function Assert-KbpScenarioOutcome {
         return
     }
     if ($scenario -ceq 'live-workspace-party') {
-        # The host's own rules are PartyChangeRecord.Violations; this repeats
-        # the ones a PASS stands on, from the record's own fields.
         $path = Join-Path $directory 'party-change.json'
         if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw 'Party scenario evidence is missing.' }
-        $record = Read-KbpJson $path
-        $joined = { param($Values) (@($Values | ForEach-Object { [string]$_ } | Sort-Object) -join ',') }
-        $detached = @($record.detached | ForEach-Object { [string]$_ })
-        $remaining = @($record.full.party | Where-Object { $detached -cnotcontains [string]$_ })
-        $long = 'party-caster-away,party-stays,party-target-away'
-        $consistent = [string]$record.runId -ceq [string]$Request.runId -and
-            [string]$record.standIn -clike 'stand-in:*' -and
-            @($record.violations).Count -eq 0 -and @($record.failures).Count -eq 0 -and
-            $null -ne $record.runsStarted -and [int]$record.runsStarted -eq 0 -and
-            $detached.Count -gt 0 -and $remaining.Count -gt 0 -and
-            (& $joined $record.away.party) -ceq (& $joined $remaining) -and
-            (& $joined $record.back.party) -ceq (& $joined $record.full.party) -and
-            (& $joined $record.drawnBeforeAwayQuestion) -ceq (& $joined $record.full.party) -and
-            (& $joined $record.drawnBeforeBackQuestion) -ceq (& $joined $record.away.party) -and
-            [bool]$record.awayQuestionShown -and [bool]$record.awayQuestionCancelled -and
-            [bool]$record.backQuestionShown -and [bool]$record.backQuestionCancelled -and
-            (& $joined $record.savedPlanRows) -ceq "party-both-away,$long" -and
-            [bool]$record.savedPlanClosed -and [bool]$record.workspaceClosed
-        foreach ($expected in @(@('full', $long, 0), @('away', 'party-stays', 2), @('back', $long, 0))) {
-            $stage = $record.($expected[0])
-            $consistent = $consistent -and $null -ne $stage -and
-                (& $joined $stage.drawnTargets) -ceq (& $joined $stage.party) -and
-                (& $joined $stage.drawnCastings) -ceq $expected[1] -and
-                (& $joined $stage.longPlan) -ceq $expected[1] -and
-                $null -ne $stage.drawnHidden -and [int]$stage.drawnHidden -eq $expected[2] -and
-                $null -ne $stage.storedDiff -and [string]$stage.storedDiff -ceq ''
-        }
-        if (-not $consistent) { throw "The party scenario run is inconsistent with a PASS: $path" }
+        $problem = Get-KbpPartyRecordProblem -Record (Read-KbpJson $path) -RunId ([string]$Request.runId) -Directory $directory
+        if ($problem) { throw "The party scenario run is inconsistent with a PASS ($problem): $path" }
         return
     }
     if ($scenario -ceq 'live-workspace-physical' -and

@@ -170,6 +170,7 @@
     <Compile Include="..\..\src\KingmakerBuffPlanner\Persistence\PersistenceMessages.cs"><Link>Persistence\PersistenceMessages.cs</Link></Compile>
     <Compile Include="..\..\src\KingmakerBuffPlanner\RuntimeTesting\PhysicalWorkspaceRecord.cs"><Link>RuntimeTesting\PhysicalWorkspaceRecord.cs</Link></Compile>
     <Compile Include="..\..\src\KingmakerBuffPlanner\RuntimeTesting\PartyChangeRecord.cs"><Link>RuntimeTesting\PartyChangeRecord.cs</Link></Compile>
+    <Compile Include="..\..\src\KingmakerBuffPlanner\RuntimeTesting\StandInPartyChange.cs"><Link>RuntimeTesting\StandInPartyChange.cs</Link></Compile>
     <Compile Include="..\..\src\KingmakerBuffPlanner\RuntimeTesting\PhysicalSearchObservation.cs"><Link>RuntimeTesting\PhysicalSearchObservation.cs</Link></Compile>
     <Compile Include="..\..\src\KingmakerBuffPlanner\RuntimeTesting\ProblemNavigationRecord.cs"><Link>RuntimeTesting\ProblemNavigationRecord.cs</Link></Compile>
     <Compile Include="..\..\src\KingmakerBuffPlanner\RuntimeTesting\SpellbookEntryRecord.cs"><Link>RuntimeTesting\SpellbookEntryRecord.cs</Link></Compile>

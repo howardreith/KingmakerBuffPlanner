@@ -1,0 +1,849 @@
+{
+  "note": "Read by the C# tests (PartyChangeRecord.Violations) and by the launcher tests (Get-KbpPartyRecordProblem). refusedByBoth: both must refuse. refusedByLauncher: what only a file can get wrong.",
+  "good": {
+    "schemaVersion": 2,
+    "runId": "party-run",
+    "standIn": "stand-in:Player.DetachPartyMember+AttachPartyMember+InvalidateCharacterLists;not-a-capital-visit;never-saved",
+    "literalSolo": false,
+    "notShown": [
+      "a real capital visit",
+      "a party of one, unless literalSolo is true",
+      "the HUD tooltip a player had on screen",
+      "a physical click on a portrait",
+      "that the screenshots look right: they are only finished, distinct and not black",
+      "controller navigation and focus",
+      "a successful cast with hidden castings"
+    ],
+    "detached": [
+      "b",
+      "b-pet",
+      "c"
+    ],
+    "full": {
+      "party": [
+        "a",
+        "b",
+        "b-pet",
+        "c",
+        "d"
+      ],
+      "graphTargets": [
+        "a",
+        "b",
+        "b-pet",
+        "c",
+        "d"
+      ],
+      "graphCastings": [
+        "party-stays",
+        "party-caster-away",
+        "party-target-away"
+      ],
+      "graphHidden": 0,
+      "longPlan": [
+        "party-stays",
+        "party-caster-away",
+        "party-target-away"
+      ],
+      "storedDiff": "",
+      "computedLongTooltip": "Long"
+    },
+    "away": {
+      "party": [
+        "a",
+        "d"
+      ],
+      "graphTargets": [
+        "a",
+        "d"
+      ],
+      "graphCastings": [
+        "party-stays"
+      ],
+      "graphHidden": 2,
+      "longPlan": [
+        "party-stays"
+      ],
+      "storedDiff": "",
+      "computedLongTooltip": "Long"
+    },
+    "back": {
+      "party": [
+        "a",
+        "c",
+        "b",
+        "b-pet",
+        "d"
+      ],
+      "graphTargets": [
+        "a",
+        "c",
+        "b",
+        "b-pet",
+        "d"
+      ],
+      "graphCastings": [
+        "party-stays",
+        "party-caster-away",
+        "party-target-away"
+      ],
+      "graphHidden": 0,
+      "longPlan": [
+        "party-stays",
+        "party-caster-away",
+        "party-target-away"
+      ],
+      "storedDiff": "",
+      "computedLongTooltip": "Long"
+    },
+    "graphBeforeAwayQuestion": [
+      "a",
+      "b",
+      "b-pet",
+      "c",
+      "d"
+    ],
+    "graphBeforeBackQuestion": [
+      "a",
+      "d"
+    ],
+    "awayQuestionShown": true,
+    "awayQuestionCancelled": true,
+    "backQuestionShown": true,
+    "backQuestionCancelled": true,
+    "savedPlanRows": [
+      "party-stays",
+      "party-caster-away",
+      "party-target-away",
+      "party-both-away"
+    ],
+    "savedPlanClosed": true,
+    "captures": [
+      {
+        "stage": "full",
+        "file": "party-full.png",
+        "sha256": "5c2309bbc03933c055c72fc3a4bfd76b60b41ff1f4273c6c60861642d669a1f2",
+        "nonBlack": true,
+        "luma": "samples=1"
+      },
+      {
+        "stage": "away",
+        "file": "party-away.png",
+        "sha256": "f7b1395c383401cdd3f0d022515f17085b26f0038ba4e7aac36839790a5d0295",
+        "nonBlack": true,
+        "luma": "samples=1"
+      },
+      {
+        "stage": "saved-plan",
+        "file": "party-saved-plan.png",
+        "sha256": "f4f37cb952771c25dde48d2f49198ca234586034eee9cd41c49882afbf68d194",
+        "nonBlack": true,
+        "luma": "samples=1"
+      },
+      {
+        "stage": "back",
+        "file": "party-back.png",
+        "sha256": "0c58f40feb43c1f5f7499ac017f2e52cb5132ec8f989be58da5558b3283d0769",
+        "nonBlack": true,
+        "luma": "samples=1"
+      }
+    ],
+    "workspaceClosed": true,
+    "partyRestored": true,
+    "runsStarted": 0,
+    "notes": [
+      "stays=a,d"
+    ],
+    "failures": [],
+    "cleanupFailures": [],
+    "unresolved": [],
+    "violations": []
+  },
+  "refusedByBoth": {
+    "nobody-left": {
+      "launcher": "detached",
+      "set": {
+        "detached": []
+      }
+    },
+    "no-shrink": {
+      "launcher": "detached",
+      "set": {
+        "detached": [],
+        "away.party": [
+          "a",
+          "b",
+          "b-pet",
+          "c",
+          "d"
+        ],
+        "away.graphTargets": [
+          "a",
+          "b",
+          "b-pet",
+          "c",
+          "d"
+        ],
+        "graphBeforeBackQuestion": [
+          "a",
+          "b",
+          "b-pet",
+          "c",
+          "d"
+        ]
+      }
+    },
+    "unknown-detached": {
+      "launcher": "detached",
+      "set": {
+        "detached": [
+          "b",
+          "b-pet",
+          "c",
+          "x"
+        ]
+      }
+    },
+    "detached-too-few": {
+      "launcher": "detached",
+      "set": {
+        "detached": [
+          "b",
+          "b-pet"
+        ]
+      }
+    },
+    "detached-one-who-stayed": {
+      "launcher": "detached",
+      "set": {
+        "detached": [
+          "b",
+          "b-pet",
+          "c",
+          "d"
+        ]
+      }
+    },
+    "detached-twice": {
+      "launcher": "detached",
+      "set": {
+        "detached": [
+          "b",
+          "b",
+          "b-pet",
+          "c"
+        ]
+      }
+    },
+    "full-twice": {
+      "launcher": "full.party",
+      "set": {
+        "full.party": [
+          "a",
+          "b",
+          "b-pet",
+          "c",
+          "d",
+          "d"
+        ]
+      }
+    },
+    "nobody-stayed": {
+      "launcher": "away.party",
+      "set": {
+        "away.party": [],
+        "away.graphTargets": [],
+        "detached": [
+          "a",
+          "b",
+          "b-pet",
+          "c",
+          "d"
+        ],
+        "graphBeforeBackQuestion": []
+      }
+    },
+    "stranger-joined": {
+      "launcher": "away.party",
+      "set": {
+        "away.party": [
+          "a",
+          "d",
+          "x"
+        ],
+        "away.graphTargets": [
+          "a",
+          "d",
+          "x"
+        ],
+        "graphBeforeBackQuestion": [
+          "a",
+          "d",
+          "x"
+        ]
+      }
+    },
+    "not-back": {
+      "launcher": "back.party",
+      "set": {
+        "back.party": [
+          "a",
+          "d"
+        ],
+        "back.graphTargets": [
+          "a",
+          "d"
+        ]
+      }
+    },
+    "stranger-came-back": {
+      "launcher": "back.party",
+      "set": {
+        "back.party": [
+          "a",
+          "b",
+          "b-pet",
+          "c",
+          "d",
+          "x"
+        ],
+        "back.graphTargets": [
+          "a",
+          "b",
+          "b-pet",
+          "c",
+          "d",
+          "x"
+        ]
+      }
+    },
+    "stale-graph-after-cancel": {
+      "launcher": "away.graphTargets",
+      "set": {
+        "away.graphTargets": [
+          "a",
+          "b",
+          "b-pet",
+          "c",
+          "d"
+        ]
+      }
+    },
+    "stale-castings-after-cancel": {
+      "launcher": "back.graphCastings",
+      "set": {
+        "back.graphCastings": [
+          "party-stays"
+        ]
+      }
+    },
+    "hidden-count": {
+      "launcher": "away.graphHidden",
+      "set": {
+        "away.graphHidden": 0
+      }
+    },
+    "hidden-in-run": {
+      "launcher": "away.longPlan",
+      "set": {
+        "away.longPlan": [
+          "party-stays",
+          "party-caster-away"
+        ]
+      }
+    },
+    "plan-changed": {
+      "launcher": "away.storedDiff",
+      "set": {
+        "away.storedDiff": "lost:party-caster-away"
+      }
+    },
+    "question-over-new-graph": {
+      "launcher": "graphBeforeAwayQuestion",
+      "set": {
+        "graphBeforeAwayQuestion": [
+          "a",
+          "d"
+        ]
+      }
+    },
+    "question-not-shown": {
+      "launcher": "awayQuestionShown",
+      "set": {
+        "awayQuestionShown": false
+      }
+    },
+    "question-not-cancelled": {
+      "launcher": "backQuestionCancelled",
+      "set": {
+        "backQuestionCancelled": false
+      }
+    },
+    "row-missing": {
+      "launcher": "savedPlanRows",
+      "set": {
+        "savedPlanRows": [
+          "party-stays"
+        ]
+      }
+    },
+    "rows-left-open": {
+      "launcher": "savedPlanClosed",
+      "set": {
+        "savedPlanClosed": false
+      }
+    },
+    "capture-missing": {
+      "launcher": "captures",
+      "set": {
+        "captures": [
+          {
+            "stage": "full",
+            "file": "party-full.png",
+            "sha256": "5c2309bbc03933c055c72fc3a4bfd76b60b41ff1f4273c6c60861642d669a1f2",
+            "nonBlack": true,
+            "luma": "samples=1"
+          },
+          {
+            "stage": "away",
+            "file": "party-away.png",
+            "sha256": "f7b1395c383401cdd3f0d022515f17085b26f0038ba4e7aac36839790a5d0295",
+            "nonBlack": true,
+            "luma": "samples=1"
+          },
+          {
+            "stage": "saved-plan",
+            "file": "party-saved-plan.png",
+            "sha256": "f4f37cb952771c25dde48d2f49198ca234586034eee9cd41c49882afbf68d194",
+            "nonBlack": true,
+            "luma": "samples=1"
+          }
+        ]
+      }
+    },
+    "capture-out-of-order": {
+      "launcher": "captures",
+      "set": {
+        "captures": [
+          {
+            "stage": "away",
+            "file": "party-away.png",
+            "sha256": "f7b1395c383401cdd3f0d022515f17085b26f0038ba4e7aac36839790a5d0295",
+            "nonBlack": true,
+            "luma": "samples=1"
+          },
+          {
+            "stage": "full",
+            "file": "party-full.png",
+            "sha256": "5c2309bbc03933c055c72fc3a4bfd76b60b41ff1f4273c6c60861642d669a1f2",
+            "nonBlack": true,
+            "luma": "samples=1"
+          },
+          {
+            "stage": "saved-plan",
+            "file": "party-saved-plan.png",
+            "sha256": "f4f37cb952771c25dde48d2f49198ca234586034eee9cd41c49882afbf68d194",
+            "nonBlack": true,
+            "luma": "samples=1"
+          },
+          {
+            "stage": "back",
+            "file": "party-back.png",
+            "sha256": "0c58f40feb43c1f5f7499ac017f2e52cb5132ec8f989be58da5558b3283d0769",
+            "nonBlack": true,
+            "luma": "samples=1"
+          }
+        ]
+      }
+    },
+    "capture-black": {
+      "launcher": "captures.away",
+      "set": {
+        "captures.1.nonBlack": false
+      }
+    },
+    "capture-of-the-state-before": {
+      "launcher": "captures.away",
+      "set": {
+        "captures.1.sha256": "5c2309bbc03933c055c72fc3a4bfd76b60b41ff1f4273c6c60861642d669a1f2"
+      }
+    },
+    "left-open": {
+      "launcher": "workspaceClosed",
+      "set": {
+        "workspaceClosed": false
+      }
+    },
+    "party-not-restored": {
+      "launcher": "partyRestored",
+      "set": {
+        "partyRestored": false
+      }
+    },
+    "failed-step": {
+      "launcher": "failures",
+      "set": {
+        "failures": [
+          "party:escape-not-taken"
+        ]
+      }
+    },
+    "failed-cleanup": {
+      "launcher": "cleanupFailures",
+      "set": {
+        "cleanupFailures": [
+          "party:attach:b:IOException:x"
+        ]
+      }
+    },
+    "unresolved-member": {
+      "launcher": "unresolved",
+      "set": {
+        "unresolved": [
+          "party:attached:missing:b"
+        ]
+      }
+    }
+  },
+  "refusedByLauncher": {
+    "other-run": {
+      "launcher": "runId",
+      "set": {
+        "runId": "other"
+      }
+    },
+    "old-schema": {
+      "launcher": "schemaVersion",
+      "set": {
+        "schemaVersion": 1
+      }
+    },
+    "schema-as-text": {
+      "launcher": "schemaVersion",
+      "set": {
+        "schemaVersion": "2"
+      }
+    },
+    "other-stand-in": {
+      "launcher": "standIn",
+      "set": {
+        "standIn": "stand-in:Player.DetachPartyMember"
+      }
+    },
+    "claimed-capital-visit": {
+      "launcher": "standIn",
+      "set": {
+        "standIn": "capital visit"
+      }
+    },
+    "cast": {
+      "launcher": "runsStarted",
+      "set": {
+        "runsStarted": 1
+      }
+    },
+    "runs-as-text": {
+      "launcher": "runsStarted",
+      "set": {
+        "runsStarted": "0"
+      }
+    },
+    "violation": {
+      "launcher": "violations",
+      "set": {
+        "violations": [
+          "away:graph-hidden:0"
+        ]
+      }
+    },
+    "false-solo-claim": {
+      "launcher": "literalSolo",
+      "set": {
+        "literalSolo": true
+      }
+    },
+    "plan-unread": {
+      "launcher": "back.storedDiff",
+      "set": {
+        "back.storedDiff": null
+      }
+    },
+    "member-is-a-number": {
+      "launcher": "full.party",
+      "set": {
+        "full.party": [
+          "a",
+          "b",
+          "b-pet",
+          "c",
+          "d",
+          7
+        ]
+      }
+    },
+    "party-is-text": {
+      "launcher": "away.party",
+      "set": {
+        "away.party": "a,d"
+      }
+    },
+    "hidden-as-text": {
+      "launcher": "away.graphHidden",
+      "set": {
+        "away.graphHidden": "2"
+      }
+    },
+    "capture-file-of-another-stage": {
+      "launcher": "captures.back",
+      "set": {
+        "captures.3.file": "party-full.png"
+      }
+    },
+    "capture-hash-of-no-file": {
+      "launcher": "captures.back",
+      "set": {
+        "captures.3.sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    "stage-is-null": {
+      "launcher": "away",
+      "set": {
+        "away": null
+      }
+    },
+    "awayQuestionShown-is-text": {
+      "launcher": "awayQuestionShown",
+      "set": {
+        "awayQuestionShown": "false"
+      }
+    },
+    "awayQuestionCancelled-is-text": {
+      "launcher": "awayQuestionCancelled",
+      "set": {
+        "awayQuestionCancelled": "false"
+      }
+    },
+    "backQuestionShown-is-text": {
+      "launcher": "backQuestionShown",
+      "set": {
+        "backQuestionShown": "false"
+      }
+    },
+    "backQuestionCancelled-is-text": {
+      "launcher": "backQuestionCancelled",
+      "set": {
+        "backQuestionCancelled": "false"
+      }
+    },
+    "savedPlanClosed-is-text": {
+      "launcher": "savedPlanClosed",
+      "set": {
+        "savedPlanClosed": "false"
+      }
+    },
+    "workspaceClosed-is-text": {
+      "launcher": "workspaceClosed",
+      "set": {
+        "workspaceClosed": "false"
+      }
+    },
+    "partyRestored-is-text": {
+      "launcher": "partyRestored",
+      "set": {
+        "partyRestored": "false"
+      }
+    },
+    "nonblack-is-text": {
+      "launcher": "captures.full",
+      "set": {
+        "captures.0.nonBlack": "false"
+      }
+    },
+    "solo-is-text": {
+      "launcher": "literalSolo",
+      "set": {
+        "literalSolo": "false"
+      }
+    },
+    "without-schemaVersion": {
+      "launcher": "schemaVersion",
+      "remove": [
+        "schemaVersion"
+      ]
+    },
+    "without-runId": {
+      "launcher": "runId",
+      "remove": [
+        "runId"
+      ]
+    },
+    "without-standIn": {
+      "launcher": "standIn",
+      "remove": [
+        "standIn"
+      ]
+    },
+    "without-literalSolo": {
+      "launcher": "literalSolo",
+      "remove": [
+        "literalSolo"
+      ]
+    },
+    "without-detached": {
+      "launcher": "detached",
+      "remove": [
+        "detached"
+      ]
+    },
+    "without-full": {
+      "launcher": "full",
+      "remove": [
+        "full"
+      ]
+    },
+    "without-away": {
+      "launcher": "away",
+      "remove": [
+        "away"
+      ]
+    },
+    "without-back": {
+      "launcher": "back",
+      "remove": [
+        "back"
+      ]
+    },
+    "without-graphBeforeAwayQuestion": {
+      "launcher": "graphBeforeAwayQuestion",
+      "remove": [
+        "graphBeforeAwayQuestion"
+      ]
+    },
+    "without-graphBeforeBackQuestion": {
+      "launcher": "graphBeforeBackQuestion",
+      "remove": [
+        "graphBeforeBackQuestion"
+      ]
+    },
+    "without-awayQuestionShown": {
+      "launcher": "awayQuestionShown",
+      "remove": [
+        "awayQuestionShown"
+      ]
+    },
+    "without-awayQuestionCancelled": {
+      "launcher": "awayQuestionCancelled",
+      "remove": [
+        "awayQuestionCancelled"
+      ]
+    },
+    "without-backQuestionShown": {
+      "launcher": "backQuestionShown",
+      "remove": [
+        "backQuestionShown"
+      ]
+    },
+    "without-backQuestionCancelled": {
+      "launcher": "backQuestionCancelled",
+      "remove": [
+        "backQuestionCancelled"
+      ]
+    },
+    "without-savedPlanRows": {
+      "launcher": "savedPlanRows",
+      "remove": [
+        "savedPlanRows"
+      ]
+    },
+    "without-savedPlanClosed": {
+      "launcher": "savedPlanClosed",
+      "remove": [
+        "savedPlanClosed"
+      ]
+    },
+    "without-captures": {
+      "launcher": "captures",
+      "remove": [
+        "captures"
+      ]
+    },
+    "without-workspaceClosed": {
+      "launcher": "workspaceClosed",
+      "remove": [
+        "workspaceClosed"
+      ]
+    },
+    "without-partyRestored": {
+      "launcher": "partyRestored",
+      "remove": [
+        "partyRestored"
+      ]
+    },
+    "without-runsStarted": {
+      "launcher": "runsStarted",
+      "remove": [
+        "runsStarted"
+      ]
+    },
+    "without-failures": {
+      "launcher": "failures",
+      "remove": [
+        "failures"
+      ]
+    },
+    "without-cleanupFailures": {
+      "launcher": "cleanupFailures",
+      "remove": [
+        "cleanupFailures"
+      ]
+    },
+    "without-unresolved": {
+      "launcher": "unresolved",
+      "remove": [
+        "unresolved"
+      ]
+    },
+    "without-violations": {
+      "launcher": "violations",
+      "remove": [
+        "violations"
+      ]
+    },
+    "away-without-party": {
+      "launcher": "away.party",
+      "remove": [
+        "away.party"
+      ]
+    },
+    "away-without-graphTargets": {
+      "launcher": "away.graphTargets",
+      "remove": [
+        "away.graphTargets"
+      ]
+    },
+    "away-without-graphCastings": {
+      "launcher": "away.graphCastings",
+      "remove": [
+        "away.graphCastings"
+      ]
+    },
+    "away-without-graphHidden": {
+      "launcher": "away.graphHidden",
+      "remove": [
+        "away.graphHidden"
+      ]
+    },
+    "away-without-longPlan": {
+      "launcher": "away.longPlan",
+      "remove": [
+        "away.longPlan"
+      ]
+    },
+    "away-without-storedDiff": {
+      "launcher": "away.storedDiff",
+      "remove": [
+        "away.storedDiff"
+      ]
+    }
+  }
+}

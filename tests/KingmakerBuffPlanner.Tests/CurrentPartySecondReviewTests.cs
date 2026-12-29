@@ -443,31 +443,50 @@ namespace KingmakerBuffPlanner.Tests
             Expect(WorkSince(work, hud.Work()) == "0,0,0,0,0", "idle frames worked: " + WorkSince(work, hud.Work()));
         }
 
-        private static PartyChangeRecord GoodPartyRecord()
+        // Shared with the launcher's own judge (Test-RuntimeLauncherFileWhatIf.ps1).
+        private static JObject PartyCases()
+        {
+            return JObject.Parse(File.ReadAllText(Path.Combine(FindRepositoryRoot(), "tests",
+                "KingmakerBuffPlanner.Tests", "Fixtures", "party-change-cases.json")));
+        }
+
+        private static PartyChangeRecord GoodPartyRecord() { return PartyRecordFrom((JObject)PartyCases()["good"]); }
+
+        private static PartyChangeRecord PartyRecordFrom(JObject json)
         {
             var record = new PartyChangeRecord
             {
-                AwayQuestionShown = true, AwayQuestionCancelled = true,
-                BackQuestionShown = true, BackQuestionCancelled = true,
-                SavedPlanClosed = true, WorkspaceClosed = true
+                AwayQuestionShown = (bool)json["awayQuestionShown"],
+                AwayQuestionCancelled = (bool)json["awayQuestionCancelled"],
+                BackQuestionShown = (bool)json["backQuestionShown"],
+                BackQuestionCancelled = (bool)json["backQuestionCancelled"],
+                SavedPlanClosed = (bool)json["savedPlanClosed"],
+                WorkspaceClosed = (bool)json["workspaceClosed"],
+                PartyRestored = (bool)json["partyRestored"]
             };
-            Action<PartyChangeStage, string[], string[], int> fill = (stage, party, castings, hidden) =>
+            Action<List<string>, JToken> fill = (list, values) => list.AddRange(values.Select(value => (string)value));
+            foreach (PartyChangeStage stage in new[] { record.Full, record.Away, record.Back })
             {
-                stage.Party.AddRange(party);
-                stage.DrawnTargets.AddRange(party);
-                stage.DrawnCastings.AddRange(castings);
-                stage.LongPlan.AddRange(castings);
-                stage.DrawnHidden = hidden;
-                stage.StoredDiff = string.Empty;
-            };
-            fill(record.Full, new[] { "a", "b", "c" }, PartyChangeRecord.LongCastings, 0);
-            fill(record.Away, new[] { "a" }, new[] { PartyChangeRecord.Stays }, 2);
-            // The game appends a member who returns: order is not a finding.
-            fill(record.Back, new[] { "a", "c", "b" }, PartyChangeRecord.LongCastings, 0);
-            record.Detached.AddRange(new[] { "b", "c" });
-            record.DrawnBeforeAwayQuestion.AddRange(new[] { "a", "b", "c" });
-            record.DrawnBeforeBackQuestion.Add("a");
-            record.SavedPlanRows.AddRange(PartyChangeRecord.AllCastings);
+                JToken value = json[stage.Name];
+                fill(stage.Party, value["party"]);
+                fill(stage.GraphTargets, value["graphTargets"]);
+                fill(stage.GraphCastings, value["graphCastings"]);
+                fill(stage.LongPlan, value["longPlan"]);
+                stage.GraphHidden = (int?)value["graphHidden"];
+                stage.StoredDiff = (string)value["storedDiff"];
+                stage.ComputedLongTooltip = (string)value["computedLongTooltip"];
+            }
+            fill(record.Detached, json["detached"]);
+            fill(record.GraphBeforeAwayQuestion, json["graphBeforeAwayQuestion"]);
+            fill(record.GraphBeforeBackQuestion, json["graphBeforeBackQuestion"]);
+            fill(record.SavedPlanRows, json["savedPlanRows"]);
+            fill(record.Notes, json["notes"]);
+            fill(record.Failures, json["failures"]);
+            fill(record.CleanupFailures, json["cleanupFailures"]);
+            fill(record.Unresolved, json["unresolved"]);
+            foreach (JToken capture in json["captures"])
+                record.Captures.Add(new PartyChangeCapture((string)capture["stage"], (string)capture["sha256"],
+                    (bool)capture["nonBlack"], (string)capture["luma"]));
             return record;
         }
 
@@ -478,25 +497,43 @@ namespace KingmakerBuffPlanner.Tests
                     string.Join("|", GoodPartyRecord().Violations().ToArray()));
             if (new PartyChangeRecord().Violations().Count == 0)
                 throw new InvalidOperationException("A party run that observed nothing passes.");
+            // What the host writes is what both judges are tested on.
+            JObject cases = PartyCases();
+            JObject written = GoodPartyRecord().ToJson("party-run", 0);
+            if (!JToken.DeepEquals(written, cases["good"]))
+                throw new InvalidOperationException("The fixture is not what the host writes: " + written);
+            foreach (JProperty shared in ((JObject)cases["refusedByBoth"]).Properties())
+            {
+                var json = (JObject)cases["good"].DeepClone();
+                foreach (JProperty change in ((JObject)shared.Value["set"]).Properties())
+                    json.SelectToken(System.Text.RegularExpressions.Regex.Replace(change.Name, "\\.([0-9]+)", "[$1]"), true)
+                        .Replace(change.Value.DeepClone());
+                if (PartyRecordFrom(json).Violations().Count == 0)
+                    throw new InvalidOperationException("The host passes what the launcher refuses: " + shared.Name);
+            }
             var spoiled = new Dictionary<string, Action<PartyChangeRecord>>
             {
                 { "party:nobody-detached", r => r.Detached.Clear() },
-                { "party:away-not-the-remaining-members", r => r.Away.Party.Add("b") },
+                { "party:detached-is-not-who-left", r => r.Away.Party.Add("b") },
                 { "party:back-not-the-full-party", r => r.Back.Party.Remove("b") },
                 // The reviewed defect: the dialog closes over the older picture.
-                { "away:drawn-party-is-not-the-party", r => r.Away.DrawnTargets.Add("b") },
-                { "back:drawn-castings:party-stays", r => r.Back.DrawnCastings.RemoveRange(1, 2) },
-                { "away:drawn-hidden:0", r => r.Away.DrawnHidden = 0 },
+                { "away:graph-party-is-not-the-party", r => r.Away.GraphTargets.Add("b") },
+                { "back:graph-castings:party-stays", r => r.Back.GraphCastings.RemoveRange(1, 2) },
+                { "away:graph-hidden:0", r => r.Away.GraphHidden = 0 },
                 { "away:long-plan:party-stays,party-caster-away",
                     r => r.Away.LongPlan.Add(PartyChangeRecord.CasterAway) },
                 { "away:stored-plan:lost:party-caster-away", r => r.Away.StoredDiff = "lost:party-caster-away" },
                 { "back:stored-plan:not-read", r => r.Back.StoredDiff = null },
-                { "clear-away:picture-was-not-the-older-one", r => r.DrawnBeforeAwayQuestion.Remove("b") },
+                { "clear-away:picture-was-not-the-older-one", r => r.GraphBeforeAwayQuestion.Remove("b") },
                 { "clear-back:question-not-shown", r => r.BackQuestionShown = false },
                 { "clear-away:not-cancelled", r => r.AwayQuestionCancelled = false },
                 { "saved-plan:rows:party-stays", r => r.SavedPlanRows.RemoveRange(1, 3) },
                 { "saved-plan:not-closed", r => r.SavedPlanClosed = false },
-                { "workspace-not-closed", r => r.WorkspaceClosed = false },
+                { "cleanup:workspace-not-closed", r => r.WorkspaceClosed = false },
+                { "cleanup:party-not-restored", r => r.PartyRestored = false },
+                { "party:blank-or-repeated-member", r => r.Detached.Add("b") },
+                { "capture:away:black", r => r.Captures[1] = new PartyChangeCapture("away", new string('1', 64), false, null) },
+                { "capture:away:no-file", r => r.Captures[1] = new PartyChangeCapture("away", null, true, null) },
                 { "party:control-missing:HiddenPlan", r => r.Failures.Add("party:control-missing:HiddenPlan") }
             };
             foreach (KeyValuePair<string, Action<PartyChangeRecord>> shape in spoiled)
@@ -563,8 +600,12 @@ namespace KingmakerBuffPlanner.Tests
                 })
                 if (host.IndexOf(route, StringComparison.Ordinal) < 0)
                     throw new InvalidOperationException("The host does not route the party scenario: " + route);
+            // Whatever ends the run, and no picture taken while the next step runs.
+            if (host.IndexOf("EndPartyScenarioAtShutdown(reason);", StringComparison.Ordinal) <
+                host.IndexOf("internal void Shutdown(string reason)", StringComparison.Ordinal))
+                throw new InvalidOperationException("The host's terminal does not end the party scenario.");
             foreach (string forbidden in new[]
-                { "SaveGame", "RequestPhysical(", "ArmCastingFirstGrant", "PressRoutineForRuntime", "PressPartyControl(\"Clear\")" })
+                { " CaptureScreenshot(", "SaveGame", "RequestPhysical(", "ArmCastingFirstGrant", "PressRoutineForRuntime", "PressPartyControl(\"Clear\")" })
                 if (party.IndexOf(forbidden, StringComparison.Ordinal) >= 0)
                     throw new InvalidOperationException("The party scenario must not use " + forbidden + ".");
         }

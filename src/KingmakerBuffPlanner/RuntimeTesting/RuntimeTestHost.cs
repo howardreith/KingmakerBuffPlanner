@@ -1175,10 +1175,10 @@ namespace KingmakerBuffPlanner.RuntimeTesting
                     const string claim = "the open planner follows a stand-in party change;the saved plan never changes";
                     bool noSubmission = UI.NativeCastingSessionPolicy.Locked &&
                         BuffPlannerUiRoot.CastingRunsStartedForRuntime == 0;
-                    result.Assertions.Add(_partyScenarioWritten && violations.Count == 0
+                    result.Assertions.Add(_partyEnd.Written && violations.Count == 0
                         ? RuntimeTestAssertion.Pass("party-change", claim, PartyChangeRecord.StandIn)
                         : RuntimeTestAssertion.Fail("party-change", claim,
-                            (_partyScenarioWritten ? string.Empty : "record-not-written|") +
+                            (_partyEnd.Written ? string.Empty : "record-not-written|") +
                                 string.Join("|", violations.ToArray())));
                     result.Assertions.Add(noSubmission
                         ? RuntimeTestAssertion.Pass("party-no-native-submission", "session locked;0 runs",
@@ -1186,7 +1186,7 @@ namespace KingmakerBuffPlanner.RuntimeTesting
                         : RuntimeTestAssertion.Fail("party-no-native-submission", "session locked;0 runs",
                             "locked=" + UI.NativeCastingSessionPolicy.Locked + ";runs=" +
                                 BuffPlannerUiRoot.CastingRunsStartedForRuntime));
-                    if (!_partyScenarioWritten || violations.Count != 0 || !noSubmission)
+                    if (!_partyEnd.Written || violations.Count != 0 || !noSubmission)
                     {
                         result.Status = "FAIL";
                         result.Stage = "party-validation";
@@ -5896,6 +5896,11 @@ namespace KingmakerBuffPlanner.RuntimeTesting
             {
                 try { RestoreSpellbookPauseAtShutdown(); }
                 catch (Exception exception) { _log.Error("[KBP-SPELLBOOK] pause cleanup failed at shutdown.", exception); }
+            }
+            if (RuntimeTestProtocol.IsPartyScenario(_request.Scenario))
+            {
+                try { EndPartyScenarioAtShutdown(reason); }
+                catch (Exception exception) { _log.Error("[KBP-PARTY] cleanup failed at shutdown.", exception); }
             }
             if (_qualifiedUiStep > 0 && _qualifiedUiStep < 10)
             {
