@@ -122,7 +122,7 @@ runs in `RuntimeSpellbookRemovalHost`.
 - `live-workspace-party` (`RuntimePartyChangeHost`, rules in the Unity-free
   `PartyChangeRecord`) changes the party under the open planner in memory.
   `StandInPartyChange` returns the members; `PartyScenarioEnd` is the only end,
-  also from `RuntimeTestHost.Shutdown`. It
+  also from `RuntimeTestHost.Shutdown`, and tries a bounded number of times. It
   is a labelled stand-in for a capital visit and presses no routine.
 - The two removal runs write the same removal fields (`AddRemovalFields`). The launcher
   re-reads them through one `Assert-KbpRemovalEvidence`.

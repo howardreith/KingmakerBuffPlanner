@@ -89,10 +89,23 @@ offline.
 | Finding on `c692499` | Now |
 | --- | --- |
 | A6. When the member list was empty or failed, Clear plan refused but the older graph stayed editable. An empty, loading or player-less snapshot counted as a good read | One rule, `CurrentPartyPlanView.Knows`, decides hiding, casting and editing. Whoever finds the party unreadable tells `WorkspaceDisplaySnapshot` (`LostSight`). The last known picture stays for looking at only. The first click after the party is known again renews the picture and is spent on that. Undo, saving and closing do not wait. Nothing new runs in idle frames |
-| A7. `live-workspace-party` returned the members only in one of its steps | `StandInPartyChange` records who was really moved and brings exactly them back, only in the session it started in, and calls itself settled after reading the first party back. `PartyScenarioEnd` is the one end for success, a failed step, an exception, the deadline, an abort, disable and unload. It closes the planner, returns the members, and records the original failure, cleanup failures and what is unresolved separately. A later shutdown finishes what an earlier one could not. Any of it fails the run |
-| A8.1. Screenshots were requested and the next step went on | Each picture is its own step through the bounded end-of-frame capture. Nothing is pressed and nobody moves until the file is written, not black, and the planner still shows what was observed |
+| A7. `live-workspace-party` returned the members only in one of its steps | `StandInPartyChange` records who was really moved and brings exactly them back, only in the session it started in, and calls itself settled after reading the first party back. `PartyScenarioEnd` is the one end for success, a failed step, an exception, the deadline, an abort, disable and unload. It closes the planner, returns the members, and records the original failure, cleanup failures and what is unresolved separately. What is unfinished is tried again within bounds. Any of it fails the run |
+| A8.1. Screenshots were requested and the next step went on | Each picture is its own step through the bounded end-of-frame capture. Nothing is pressed and nobody moves until the file is written, not black, and the planner still shows the observed recipients, castings and hidden count |
 | A8.2. The launcher accepted unknown or repeated detached members, an unchanged party and the text "false" as true | `Get-KbpPartyRecordProblem` applies the host's rules with exact JSON types and hashes the pictures itself. `party-change-cases.json` holds both judges to the same cases |
 | A8.3. "Drawn" named values from the graph model, "tooltip" a freshly computed text | Fields are `graphTargets`, `graphCastings`, `graphHidden`, `computedLongTooltip`. The record says whether the party was literally one character, and lists what a pass does not show |
+
+### After it: self-review and Codex
+
+| Finding on `80ce05c` | Now |
+| --- | --- |
+| The first click after the party changed or became unreadable still acted on the old picture, unless Clear or Run had noticed before | Every command that acts on the party reads the member list first. Another party, or none, only renews the picture. A command costs one light read; idle frames still cost nothing |
+| A failing member reader closed the controller menu, and gave the HUD the Classic tooltip | Only the count is missing |
+| An unfinished cleanup of `live-workspace-party` was given up after one try, and the host was dropped | Five tries, half a second apart, or at once when the host is going away. After that the record and the run's result name what is left |
+| A member already returned, then moved by somebody else, was returned again; the session was checked once for all of them | Each member is owed once. The session is checked before every call |
+| A second error could replace the first; an unwritten record left no trace of who is missing | The first is thrown, the others are recorded. The result itself names what is unfinished |
+| After three black recaptures the scenario went on; a picture of another page with the same people passed | It ends before the next step. The page's castings and hidden count must match too |
+| Both judges: several members in one text; "saved plan unchanged" and "distinct" pictures said more than was compared | The launcher compares members one by one. The words say what is compared: castings and their order, and each picture against the one before |
+| The removal run could not notice a wrong announcement in the footer | Read from the footer itself |
 
 ### Evidence for the third review (offline, on DATA)
 
