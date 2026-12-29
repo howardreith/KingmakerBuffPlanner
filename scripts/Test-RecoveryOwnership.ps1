@@ -367,6 +367,10 @@ try {
             @('with-the-intent-of-another-run', '*temporary save ownership is unproven*', {
                 Write-KbpJsonAtomic "$evidence\heroism-fixture-preparation.json" ([ordered]@{ schemaVersion = 1; runId = 'run-b'
                     workingSha256Before = (Read-KbpJson $preparation).originalSha256; nativeTemporaryFileName = 'Manual_3_KBP_AUTOMATION_WORKING.zks' }) }),
+            @('with-an-intent-of-lists', '*temporary save ownership is unproven*', {
+                New-File "$saves\Manual_3_KBP_AUTOMATION_WORKING.zks" 'somebody''s'
+                Write-KbpJsonAtomic "$evidence\heroism-fixture-preparation.json" ([ordered]@{ schemaVersion = 1; runId = @($id)
+                    workingSha256Before = (Read-KbpJson $preparation).originalSha256; nativeTemporaryFileName = 'Manual_3_KBP_AUTOMATION_WORKING.zks' }) }),
             @('finished-but-not-by-its-status', '*preparation has an unknown state*', { Edit-Json $preparation { param($v) $v | Add-Member -NotePropertyName preparedSha256 -NotePropertyValue ('a' * 64) } }),
             @('in-an-unknown-state', '*preparation has an unknown state*', { Edit-Json $preparation { param($v) $v.status = 'Restored' } }),
             @('behind-a-link', '*is not in the save folder*', { [IO.Directory]::Move($saves, "$lab\elsewhere\saves"); Set-Link $saves "$lab\elsewhere\saves" }),
@@ -447,13 +451,15 @@ try {
             catch { $refusal = $_.Exception.Message }
             Assert-That ($refusal -and @(Compare-Object $bytes @(Get-LabBytes) -CaseSensitive).Count -eq 0) "refusal: $refusal" }
     }
-    Test-Case 'deploys-into-no-link' {
-        Remove-Item -LiteralPath $lab -Recurse -Force; New-File "$game\Kingmaker.exe" 'fixture'; New-File "$lab\elsewhere\a.txt" 'a'
+    foreach ($linked in @('game\Mods', 'state\protected-save-violations', 'evidence')) {
+      Test-Case "deploys-into-no-link-$($linked.Replace('\', '-'))" {
+        Remove-Item -LiteralPath $lab -Recurse -Force; New-File "$game\Kingmaker.exe" 'fixture'; [void][IO.Directory]::CreateDirectory("$lab\elsewhere")
         foreach ($folder in 'state', 'staging', 'backups') { [void][IO.Directory]::CreateDirectory("$lab\$folder") }
-        Set-Link "$game\Mods" "$lab\elsewhere"; $refusal = ''
+        Set-Link "$lab\$linked" "$lab\elsewhere"; $refusal = ''
         try { Enter-KbpRuntimeTransaction -PackagePath $package -KingmakerInstallDir $game -StateRoot "$lab\state" -StagingRoot "$lab\staging" -BackupRoot "$lab\backups" -RunId $id -FixtureMode | Out-Null }
         catch { $refusal = $_.Exception.Message }
         Assert-That ($refusal -like '*is a link to somewhere else*' -and -not (Test-Path -LiteralPath "$lab\state\deployment.lock")) "refusal: $refusal" }
+    }
     Test-Case 'empty-mods-folder' {
         Remove-Item -LiteralPath $lab -Recurse -Force; Reset-Lab -EmptyMods
         $refusal = Invoke-Manual; Assert-That (-not $refusal) "refused: $refusal"; Assert-Recovered }

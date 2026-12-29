@@ -1200,6 +1200,7 @@ function Enter-KbpRuntimeTransaction {
     # Refused here, before anything exists, if a recovery would refuse it.
     $own = Get-KbpTransactionPaths $RunId $StateRoot $StagingRoot $BackupRoot $game
     Assert-KbpNoLink $own
+    Assert-KbpNoRecordLink $RunId $StateRoot $script:KbpRuntimeEvidenceRoot
     $token = [Guid]::NewGuid().ToString('N')
     $lockPath = $own.lockPath
     $transactionRoot = $own.transactionRoot
@@ -1463,6 +1464,13 @@ function Assert-KbpNoLink($Paths) {
     if ($link) { throw "A run-owned folder is a link to somewhere else: $link" }
 }
 
+# Nor where a recovery writes what it found.
+function Assert-KbpNoRecordLink([string]$RunId, [string]$StateRoot, [string]$EvidenceRoot) {
+    $link = Find-KbpLinkedPath @((Join-Path (Get-KbpAbsolutePath $EvidenceRoot) $RunId),
+        (Join-Path (Get-KbpAbsolutePath $StateRoot) "protected-save-violations\$RunId.json"))
+    if ($link) { throw "A run-owned folder is a link to somewhere else: $link" }
+}
+
 function Assert-KbpTransactionPaths($State, $Paths) {
     foreach ($name in @('gameRoot', 'modsPath', 'originalBackup', 'stagedQuarantine', 'stagingRunRoot', 'lockPath', 'ownedPackagePath')) {
         $recorded = $State.PSObject.Properties[$name]
@@ -1536,10 +1544,7 @@ function Assert-KbpRecoveryRecords {
         [string]$RegistryKeyPath = $script:KbpGameRegistryKey, [string]$EvidenceRoot = $script:KbpRuntimeEvidenceRoot)
     $paths = Get-KbpTransactionPaths $RunId $StateRoot $StagingRoot $BackupRoot $KingmakerInstallDir
     $state = Read-KbpTransactionRecord $RunId $paths
-    # Where a recovery writes what it found.
-    $link = Find-KbpLinkedPath @((Join-Path (Get-KbpAbsolutePath $EvidenceRoot) $RunId),
-        (Join-Path (Get-KbpAbsolutePath $StateRoot) "protected-save-violations\$RunId.json"))
-    if ($link) { throw "A run-owned folder is a link to somewhere else: $link" }
+    Assert-KbpNoRecordLink $RunId $StateRoot $EvidenceRoot
     $found = @{}
     foreach ($name in @('display-registry.json', 'display-physical.json', 'protected-saves-before.json')) {
         $path = Join-Path $paths.transactionRoot $name

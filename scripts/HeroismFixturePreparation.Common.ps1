@@ -36,9 +36,11 @@ function Restore-KbpHeroismWorkingBackup {
     if (Test-Path -LiteralPath $intentPath) {
         $intent = Read-KbpJson $intentPath
         if ($intent.PSObject.Properties.Name -contains 'nativeTemporaryFileName') {
-            $temporaryName = [string]$intent.nativeTemporaryFileName
-            if ([int]$intent.schemaVersion -ne 1 -or [string]$intent.runId -cne $RunId -or
-                [string]$intent.workingSha256Before -cne $ExpectedSha256 -or
+            # As text: a list would be joined into the same one.
+            $temporaryName = $intent.nativeTemporaryFileName
+            if ($intent.schemaVersion -isnot [int] -or $intent.schemaVersion -ne 1 -or $temporaryName -isnot [string] -or
+                $intent.runId -isnot [string] -or -not (Test-KbpSameText $intent.runId $RunId) -or
+                $intent.workingSha256Before -isnot [string] -or -not (Test-KbpSameText $intent.workingSha256Before $ExpectedSha256) -or
                 $temporaryName -cnotmatch '^Manual_[0-9]+_KBP_AUTOMATION_WORKING\.zks$' -or
                 $temporaryName -ceq (Split-Path -Leaf $WorkingPath) -or $null -eq $BeforeSnapshot -or
                 $BeforeSnapshot.Contains($temporaryName)) { throw 'Native temporary save ownership is unproven; refusing cleanup.' }
