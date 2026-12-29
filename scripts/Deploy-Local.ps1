@@ -1,7 +1,7 @@
 [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'High')]
 param(
     [Parameter(Mandatory = $true)][string]$PackagePath,
-    [Parameter(Mandatory = $true)][ValidatePattern('^[A-Za-z0-9._-]{1,100}$')][string]$RunId,
+    [Parameter(Mandatory = $true)][ValidatePattern('\A[A-Za-z0-9._-]{0,99}[A-Za-z0-9_-]\z', Options = 'None')][string]$RunId,
     [ValidatePattern('^[a-z0-9-]{1,100}$')][string]$CompatibilityProfileId = 'native-only',
     [ValidateSet('0.31.1', '0.32.4', 'owner-0.33.0', '0.33.4')][string]$LoaderId = 'owner-0.33.0',
     [string]$KingmakerInstallDir,

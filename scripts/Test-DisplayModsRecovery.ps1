@@ -28,7 +28,8 @@ function Assert-Refuses([scriptblock]$Action,[string]$Pattern) {
 function Recover { Invoke-KbpDisplayRecovery $id $script:KbpRuntimeStateRoot $script:KbpRuntimeEvidenceRoot -ModsOnly }
 function Finish { Invoke-KbpDisplayRecovery $id $script:KbpRuntimeStateRoot $script:KbpRuntimeEvidenceRoot }
 
-$temp = [IO.Path]::GetTempPath()
+$script:KbpGameRegistryKey = 'HKCU:\fixture'
+$temp = Join-Path (Get-KbpRepositoryRoot) 'artifacts\runtime-harness-tests'
 $boundary = Join-Path $temp ('kbp-mods-recovery-' + [Guid]::NewGuid().ToString('N'))
 $original = [pscustomobject]@{ primarySize='1920x1080'; primaryWidth=1920; primaryHeight=1080
     virtualLeft=0; virtualTop=0; virtualWidth=1920; virtualHeight=1080; monitorCount=1 }
@@ -37,7 +38,7 @@ $mismatch.virtualLeft = -20  # Same primary size; the whole snapshot matters.
 $passed = 0
 try {
     foreach ($case in @('partial','before-first','after-first','after-second','owner','sentinel','missing',
-        'modified','running','foreign','pending','save-drift','registry','display-flag-as-text','status-not-a-text','additional-failure','ordinary','whatif')) {
+        'modified','running','foreign','pending','save-drift','registry','display-flag-as-text','registry-key','baseline-run-as-list','relative-path','status-not-a-text','additional-failure','ordinary','whatif')) {
         $script:KbpLabRoot = Join-Path $boundary $case
         $script:KbpRuntimeStateRoot = Join-Path $script:KbpLabRoot 'state'
         $script:KbpRuntimeEvidenceRoot = Join-Path $script:KbpLabRoot 'evidence'
@@ -106,6 +107,9 @@ try {
             'registry' { $v=Read-KbpJson $reg; $v.restored=$false; Write-KbpJsonAtomic $reg $v; $rejection='*registry*' }
             'save-drift' { [IO.File]::WriteAllText((Join-Path $saveRoot 'new.zks'),'unexpected'); $rejection='*saves differ*' }
             'display-flag-as-text' { $v=Read-KbpJson $physical; $v.restored='false'; Write-KbpJsonAtomic $physical $v; $rejection='*snapshot file is invalid*' }
+            'registry-key' { $v=Read-KbpJson $reg; $v.keyPath='HKCU:\fixture-b'; Write-KbpJsonAtomic $reg $v; $rejection='*Registry snapshot file does not belong*' }
+            'baseline-run-as-list' { $v=Read-KbpJson $base; $v.runId=@($id); Write-KbpJsonAtomic $base $v; $rejection='*baseline cannot be read*' }
+            'relative-path' { $v=Read-KbpJson $statePath; $v.modsPath='.\Mods'; Write-KbpJsonAtomic $statePath $v; $rejection='*modsPath is not the run*' }
             'status-not-a-text' { $v=Read-KbpJson (Get-ChildItem -LiteralPath $script:KbpRuntimeStateRoot -Filter transaction.json -Recurse).FullName
                 $v.status=$true; Write-KbpJsonAtomic (Get-ChildItem -LiteralPath $script:KbpRuntimeStateRoot -Filter transaction.json -Recurse).FullName $v; $rejection='*ineligible*' }
             'additional-failure' { $v=Read-KbpJson $completion; $v.restorationFailure+=' | missing dependency'; Write-KbpJsonAtomic $completion $v; $rejection='*isolated display*' }
@@ -116,7 +120,8 @@ try {
             Assert-Result (Test-KbpManifestEqual $before @(Get-KbpDirectoryManifest $script:KbpLabRoot)) 'Refusal changed fixture bytes.'
         } elseif ($case -ceq 'whatif') {
             $before = @(Get-KbpDirectoryManifest $script:KbpLabRoot)
-            & (Join-Path $PSScriptRoot 'Restore-Local.ps1') -RunId $id -StateRoot $script:KbpRuntimeStateRoot -EvidenceRoot $script:KbpRuntimeEvidenceRoot -RestoreModsOnly -WhatIf
+            & (Join-Path $PSScriptRoot 'Restore-Local.ps1') -RunId $id -StateRoot $script:KbpRuntimeStateRoot -EvidenceRoot $script:KbpRuntimeEvidenceRoot `
+                -StagingRoot $script:KbpRuntimeStagingRoot -BackupRoot $script:KbpRuntimeBackupRoot -KingmakerInstallDir $game -RestoreModsOnly -WhatIf
             Assert-Result (Test-KbpManifestEqual $before @(Get-KbpDirectoryManifest $script:KbpLabRoot)) 'WhatIf changed fixture bytes.'
         } elseif ($case -ceq 'ordinary') {
             $script:currentDisplay = $original

@@ -1,6 +1,6 @@
 [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'High')]
 param(
-    [Parameter(Mandatory = $true)][ValidatePattern('^[A-Za-z0-9._-]{1,100}$')][string]$RunId,
+    [Parameter(Mandatory = $true)][ValidatePattern('\A[A-Za-z0-9._-]{0,99}[A-Za-z0-9_-]\z', Options = 'None')][string]$RunId,
     # Recover the original Mods under the held lock after an isolated display mismatch.
     [switch]$RestoreModsOnly,
     # The launcher compares the protected saves itself (before calling this).
@@ -30,6 +30,14 @@ if ([string]::IsNullOrEmpty($BackupRoot)) { $BackupRoot = $script:KbpRuntimeBack
 if ([string]::IsNullOrEmpty($RegistryKeyPath)) { $RegistryKeyPath = $script:KbpGameRegistryKey }
 elseif (-not (Test-KbpHarnessTestPath $StateRoot)) { throw 'Only a harness test names another registry key.' }
 if ([string]::IsNullOrEmpty($KingmakerInstallDir)) { $KingmakerInstallDir = Get-KbpGamePath }
+# Another state, staging, backup or evidence folder is a harness test's, and
+# then all of them are, the game included: what is there may be deleted.
+if (-not ((Test-KbpSamePath $StateRoot $script:KbpRuntimeStateRoot) -and (Test-KbpSamePath $StagingRoot $script:KbpRuntimeStagingRoot) -and
+        (Test-KbpSamePath $BackupRoot $script:KbpRuntimeBackupRoot) -and (Test-KbpSamePath $EvidenceRoot $script:KbpRuntimeEvidenceRoot))) {
+    foreach ($named in @($StateRoot, $StagingRoot, $BackupRoot, $EvidenceRoot, $KingmakerInstallDir)) {
+        if (-not (Test-KbpHarnessTestPath $named)) { throw "Only a harness test names other roots, all of them its own: $named" }
+    }
+}
 $roots = @{ StateRoot = $StateRoot; StagingRoot = $StagingRoot; BackupRoot = $BackupRoot; KingmakerInstallDir = $KingmakerInstallDir }
 
 $statePath = Join-Path $StateRoot ('transactions\' + $RunId + '\transaction.json')

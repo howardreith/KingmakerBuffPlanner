@@ -1151,7 +1151,7 @@ function Enter-KbpRuntimeTransaction {
         [Parameter(Mandatory = $true)][string]$StateRoot,
         [Parameter(Mandatory = $true)][string]$StagingRoot,
         [Parameter(Mandatory = $true)][string]$BackupRoot,
-        [Parameter(Mandatory = $true)][ValidatePattern('^[A-Za-z0-9._-]{1,100}$')][string]$RunId,
+        [Parameter(Mandatory = $true)][ValidatePattern('\A[A-Za-z0-9._-]{0,99}[A-Za-z0-9_-]\z', Options = 'None')][string]$RunId,
         [switch]$FixtureMode,
         [int[]]$KnownKingmakerProcessIds,
         $CompatibilityProfile,
@@ -1183,11 +1183,14 @@ function Enter-KbpRuntimeTransaction {
     }
     Assert-KbpNoUnresolvedTransaction $StateRoot -GameRoot $game
 
+    # Refused here, before anything exists, if a recovery would refuse it.
+    $own = Get-KbpTransactionPaths $RunId $StateRoot $StagingRoot $BackupRoot $game
+    Assert-KbpNoLink $own
     $token = [Guid]::NewGuid().ToString('N')
-    $lockPath = Join-Path $StateRoot 'deployment.lock'
-    $transactionRoot = Join-Path $StateRoot ('transactions\' + $RunId)
-    $stagingRunRoot = Join-Path $StagingRoot $RunId
-    $backupRunRoot = Join-Path $BackupRoot $RunId
+    $lockPath = $own.lockPath
+    $transactionRoot = $own.transactionRoot
+    $stagingRunRoot = $own.stagingRunRoot
+    $backupRunRoot = $own.backupRunRoot
     foreach ($path in @($transactionRoot, $stagingRunRoot, $backupRunRoot)) {
         if (Test-Path -LiteralPath $path) { throw "Run-owned path already exists: $path" }
     }
@@ -1200,14 +1203,14 @@ function Enter-KbpRuntimeTransaction {
         Confirm-KbpLockedWithoutForeignLease -LockPath $lockPath -RunId $RunId -Token $token -SkipForeignLease:$FixtureMode `
             -FixtureLockPath $fixtureLock
     }
-    $statePath = Join-Path $transactionRoot 'transaction.json'
+    $statePath = $own.statePath
     try {
     New-Item -ItemType Directory -Path $transactionRoot | Out-Null
     New-Item -ItemType Directory -Path $backupRunRoot | Out-Null
-    $mods = Join-Path $game 'Mods'
+    $mods = $own.modsPath
     $profileMods = if ($null -eq $CompatibilityProfile) { @() } else { @($CompatibilityProfile.mods) }
     $originalExisted = Test-Path -LiteralPath $mods -PathType Container
-    $originalManifest = if ($originalExisted) { @(Get-KbpDirectoryManifest $mods) } else { @() }
+    $originalManifest = @(if ($originalExisted) { Get-KbpDirectoryManifest $mods })
     if ($null -ne $CompatibilityProfile -and -not $originalExisted -and
         $profileMods.Count -ne 0) {
         throw 'Compatibility profile requires an existing exact fixture tree.'
@@ -1231,9 +1234,9 @@ function Enter-KbpRuntimeTransaction {
             liveTotalBytes = if ($liveExisted) { [long]$liveIdentity.totalBytes } else { [long]0 }
         }
     })
-    $originalBackup = Join-Path $backupRunRoot 'Mods.original'
-    $stagedQuarantine = Join-Path $backupRunRoot 'Mods.staged'
-    $ownedPackage = Join-Path $backupRunRoot 'package.zip'
+    $originalBackup = $own.originalBackup
+    $stagedQuarantine = $own.stagedQuarantine
+    $ownedPackage = $own.ownedPackagePath
     [IO.File]::Copy($package, $ownedPackage)
     $ownedPackageSha256 = Get-KbpSha256 $ownedPackage
     if ($ExpectedPackageSha256 -and $ownedPackageSha256 -cne $ExpectedPackageSha256) {
@@ -1243,7 +1246,7 @@ function Enter-KbpRuntimeTransaction {
     $state = [ordered]@{
         schemaVersion = 1; runId = $RunId; token = $token; status = 'Preparing'
         createdAtUtc = [DateTime]::UtcNow.ToString('o'); packagePath = $package; ownedPackagePath = $ownedPackage
-        packageSha256 = $ownedPackageSha256; gameRoot = $game; modsPath = $mods
+        packageSha256 = $ownedPackageSha256; gameRoot = $own.gameRoot; modsPath = $mods
         originalExisted = $originalExisted; originalManifest = $originalManifest
         originalBackup = $originalBackup; stagedQuarantine = $stagedQuarantine
         stagingRunRoot = $stagingRunRoot; lockPath = $lockPath
@@ -1435,10 +1438,10 @@ function Get-KbpTransactionPaths([string]$RunId, [string]$StateRoot, [string]$St
     }
 }
 
-function Assert-KbpNoLink([string]$Path) {
-    if ((Test-Path -LiteralPath $Path) -and ((Get-Item -LiteralPath $Path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-        throw "A run-owned folder is a link to somewhere else: $Path"
-    }
+# Neither a folder of the run nor any folder above it leads somewhere else.
+function Assert-KbpNoLink($Paths) {
+    $link = Find-KbpLinkedPath @($Paths.transactionRoot, $Paths.stagedQuarantine, $Paths.originalBackup, $Paths.stagingRunRoot, $Paths.modsPath)
+    if ($link) { throw "A run-owned folder is a link to somewhere else: $link" }
 }
 
 function Assert-KbpTransactionPaths($State, $Paths) {
@@ -1446,11 +1449,14 @@ function Assert-KbpTransactionPaths($State, $Paths) {
         $recorded = $State.PSObject.Properties[$name]
         # Older records have no package copy.
         if ($null -eq $recorded -and $name -ceq 'ownedPackagePath') { continue }
-        if ($null -eq $recorded -or $recorded.Value -isnot [string] -or -not (Test-KbpSamePath $recorded.Value $Paths.$name)) {
+        # As written, not as it could be resolved: .NET and PowerShell start a
+        # relative path in different folders.
+        if ($null -eq $recorded -or $recorded.Value -isnot [string] -or
+            -not [string]::Equals($recorded.Value.TrimEnd('\'), $Paths.$name, [StringComparison]::OrdinalIgnoreCase)) {
             throw "Runtime transaction $name is not the run's own: expected $($Paths.$name)"
         }
     }
-    foreach ($name in @('transactionRoot', 'backupRunRoot', 'stagingRunRoot', 'stagedQuarantine')) { Assert-KbpNoLink $Paths.$name }
+    Assert-KbpNoLink $Paths
 }
 
 function Assert-KbpTransactionIdentity($State, [string]$RunId) {
@@ -1481,6 +1487,7 @@ function Read-KbpTransactionRecord([string]$RunId, $Paths) {
     }
     $needed = @('originalManifest', 'observedStagedManifest', 'restoredAtUtc') + @(if ($state.status -cin 'OriginalMoved', 'Active') { 'stagedManifest' })
     foreach ($name in $needed) { if ($null -eq $state.PSObject.Properties[$name]) { throw "Runtime transaction $name is missing." } }
+    $listed = 0
     foreach ($entry in @($state.originalManifest)) {
         # No Mods folder before the run is kept as null or as an empty object.
         if ($null -eq $entry -or ($entry -is [Management.Automation.PSCustomObject] -and @($entry.PSObject.Properties).Count -eq 0)) { continue }
@@ -1488,6 +1495,11 @@ function Read-KbpTransactionRecord([string]$RunId, $Paths) {
             $null -eq $entry.PSObject.Properties['kind'] -or $entry.path -isnot [string] -or $entry.kind -isnot [string]) {
             throw 'Runtime transaction originalManifest is invalid.'
         }
+        $listed++
+    }
+    # An empty Mods folder is an empty list; anything else says nothing.
+    if ($state.originalExisted -and $listed -eq 0 -and $state.originalManifest -isnot [array]) {
+        throw 'Runtime transaction originalManifest is invalid.'
     }
     Assert-KbpTransactionPaths $state $Paths
     return $state
@@ -1545,6 +1557,25 @@ function Restore-KbpRuntimeTransaction {
     try {
         if (-not $state.originalExisted -and (Test-Path -LiteralPath $own.originalBackup)) {
             throw 'A backup of the original Mods contradicts the record that there was none.'
+        }
+        # What is about to be moved is looked at first, all of it.
+        if ($state.originalExisted -and (Test-Path -LiteralPath $own.originalBackup) -and
+            -not (Test-KbpManifestEqual @($state.originalManifest) @(Get-KbpDirectoryManifest $own.originalBackup))) {
+            throw 'Original Mods backup does not match its manifest.'
+        }
+        if (Test-Path -LiteralPath $own.stagedQuarantine) {
+            $quarantineSentinel = Read-KbpJson (Join-Path $own.stagedQuarantine '.kbp-runtime-sentinel.json')
+            if (-not (Test-KbpSameText $quarantineSentinel.runId $RunId) -or -not (Test-KbpSameText $quarantineSentinel.token $state.token)) {
+                throw 'Staged quarantine ownership is ambiguous.'
+            }
+            # Set aside by an earlier attempt, which may not have come to
+            # writing down that it had changed.
+            $setAside = @(Get-KbpDirectoryManifest $own.stagedQuarantine)
+            if (-not $state.stagedMutationObserved -and ($null -eq $state.PSObject.Properties['stagedManifest'] -or
+                    -not (Test-KbpManifestEqual @($state.stagedManifest) $setAside))) {
+                $state.stagedMutationObserved = $true
+                $state.observedStagedManifest = $setAside
+            }
         }
         if (Test-Path -LiteralPath $mods -PathType Container) {
             $sentinelPath = Join-Path $mods '.kbp-runtime-sentinel.json'
@@ -1611,12 +1642,12 @@ function Restore-KbpRuntimeTransaction {
                 $state | Add-Member -NotePropertyName stagedQuarantineKept -NotePropertyValue $true -Force
             }
             else {
-                Assert-KbpNoLink $own.stagedQuarantine
+                Assert-KbpNoLink $own
                 Remove-Item -LiteralPath $own.stagedQuarantine -Recurse -Force
             }
         }
         if (Test-Path -LiteralPath $own.stagingRunRoot -PathType Container) {
-            Assert-KbpNoLink $own.stagingRunRoot
+            Assert-KbpNoLink $own
             Remove-Item -LiteralPath $own.stagingRunRoot -Recurse -Force
         }
         $state.status = 'Restored'

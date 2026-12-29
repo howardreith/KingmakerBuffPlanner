@@ -109,6 +109,7 @@ $boundary = Join-Path $harnessTests ('closure-' + [Guid]::NewGuid().ToString('N'
 $lab = Join-Path $boundary 'lab'
 $master = Join-Path $boundary 'master'
 $script:KbpLabRoot = $lab
+$script:KbpGameRegistryKey = 'HKCU:\fixture'
 $script:KbpRuntimeStateRoot = Join-Path $lab 'runtime-state'
 $script:KbpRuntimeEvidenceRoot = Join-Path $lab 'runtime-evidence'
 $script:KbpRuntimeBackupRoot = Join-Path $lab 'runtime-backups'

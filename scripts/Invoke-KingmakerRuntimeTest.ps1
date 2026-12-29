@@ -12,7 +12,7 @@ param(
     [switch]$DiagnosticDisableHudDiscovery,
     [bool]$ExitAfterCompletion = $true,
     [string]$SteamPath = 'C:\Program Files (x86)\Steam\steam.exe',
-    [ValidatePattern('^[A-Za-z0-9._-]{1,100}$')][string]$RunId,
+    [ValidatePattern('\A[A-Za-z0-9._-]{0,99}[A-Za-z0-9_-]\z', Options = 'None')][string]$RunId,
     # Supervised manual-inspection hold (live-workspace-manual only): the
     # harness performs NO synthetic input; the host acknowledges
     # manual-ready and holds for the operator until manual-done.json /
@@ -1217,14 +1217,18 @@ finally {
         }
         else {
             try {
+                # Before any save is put back or compared: a damaged record or
+                # a lost lock leaves both to Restore-Local.ps1.
+                $records = Assert-KbpRecoveryRecords -RunId $runId
+                if (-not (Test-KbpRunLockHeld -State $records.state -RunId $runId)) {
+                    throw "the deployment lock is missing or not this run's"
+                }
                 if ($Scenario -ceq 'live-heroism-fixture-prepare' -and -not $runSucceeded -and
                     (Test-Path -LiteralPath (Join-Path $evidence 'heroism-preparation-transaction.json'))) {
                     Restore-KbpHeroismWorkingBackup -WorkingPath $savePair.working.path -EvidenceDirectory $evidence `
                         -ExpectedSha256 $savePair.working.sha256 -RunId $runId -BeforeSnapshot $protectedBefore
                 }
                 $comparison = if ($null -ne $protectedBaselinePath) {
-                    # A damaged record leaves the comparison pending, for Restore-Local.ps1.
-                    [void](Assert-KbpRecoveryRecords -RunId $runId)
                     Complete-KbpProtectedSaveComparison -BaselinePath $protectedBaselinePath -RunId $runId -EvidenceDirectory $evidence
                 } else {
                     Invoke-KbpProtectedSaveComparison -Before $protectedBefore -RunId $runId -Scenario $Scenario `

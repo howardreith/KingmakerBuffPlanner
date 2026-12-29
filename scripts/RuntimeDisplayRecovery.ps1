@@ -48,11 +48,14 @@ function Invoke-KbpDisplayRecovery([string]$RunId, [string]$StateRoot, [string]$
         $s.token -cnotmatch '\A[a-f0-9]{32}\z' -or -not (Test-KbpTrue $s.originalExisted)) {
         throw 'Display recovery transaction identity or paths disagree.'
     }
-    try { Assert-KbpTransactionPaths $s (Get-KbpTransactionPaths $RunId $StateRoot $script:KbpRuntimeStagingRoot $script:KbpRuntimeBackupRoot (Get-KbpGamePath)) }
+    try {
+        $own = Get-KbpTransactionPaths $RunId $StateRoot $script:KbpRuntimeStagingRoot $script:KbpRuntimeBackupRoot (Get-KbpGamePath)
+        Assert-KbpTransactionPaths $s $own
+    }
     catch { throw "Display recovery transaction identity or paths disagree: $($_.Exception.Message)" }
     $resuming = $null -ne $s.PSObject.Properties['modsRecovery']
     if ($s.status -isnot [string]) { throw 'Transaction phase is ineligible for display recovery.' }
-    if ($s.status -ceq 'Restored' -and $resuming -and -not (Test-Path -LiteralPath $s.lockPath)) { return $s }
+    if ($s.status -ceq 'Restored' -and $resuming -and -not (Test-Path -LiteralPath $own.lockPath)) { return $s }
     Assert-KbpDisplayRecoveryOwner $s
     if ((-not $resuming -and ($s.status -cne 'Active' -or -not $ModsOnly -or $s.restorationVerified)) -or
         ($resuming -and $s.status -cnotin @('RecoveringMods','ModsRestoredPendingDisplay','Restored'))) {
@@ -64,17 +67,19 @@ function Invoke-KbpDisplayRecovery([string]$RunId, [string]$StateRoot, [string]$
     $display = Read-KbpPhysicalDisplaySnapshotFile $displayPath
     $registryPath = Join-Path $dir 'display-registry.json'
     $registry = Read-KbpRegistrySnapshotFile $registryPath
+    Assert-KbpRegistrySnapshotOwner $registry $RunId $script:KbpGameRegistryKey $registryPath
     $baselinePath = Join-Path $dir 'protected-saves-before.json'
     $savePath = Join-Path $ev 'protected-saves.json'
     $completionPath = Join-Path $ev 'run-completion.json'
-    $baseline = Read-KbpJson $baselinePath
+    $baseline = Get-KbpProtectedSaveBaseline $baselinePath $RunId
+    if ($null -eq $baseline) { throw 'The protected-save baseline cannot be read.' }
     $saves = Read-KbpJson $savePath
     $completion = Read-KbpJson $completionPath
     foreach ($record in @($baseline,$saves,$completion,$display,$registry)) {
-        if (-not (Test-KbpSameText $record.runId $RunId)) { throw 'Foreign display recovery receipt.' }
+        if ($record.runId -isnot [string] -or -not (Test-KbpSameText $record.runId $RunId)) { throw 'Foreign display recovery receipt.' }
     }
     Assert-KbpDisplayOnlyFailure $completion $RunId
-    $lockTime = [DateTimeOffset](Read-KbpJson $s.lockPath).createdAtUtc
+    $lockTime = [DateTimeOffset](Read-KbpJson $own.lockPath).createdAtUtc
     $activated = [DateTimeOffset]$s.activatedAtUtc
     $completed = [DateTimeOffset]$completion.completedAtUtc
     $registryEvidence = Read-KbpJson $registryPath
@@ -110,7 +115,7 @@ function Invoke-KbpDisplayRecovery([string]$RunId, [string]$StateRoot, [string]$
 
     $proof = [ordered]@{ completion = Get-KbpSha256 $completionPath; registry = Get-KbpSha256 $registryPath
         saveBaseline = Get-KbpSha256 $baselinePath; saveComparison = Get-KbpSha256 $savePath
-        lock = Get-KbpSha256 $s.lockPath; originalManifest = Get-KbpRecoveryManifestDigest $s.originalManifest }
+        lock = Get-KbpSha256 $own.lockPath; originalManifest = Get-KbpRecoveryManifestDigest $s.originalManifest }
     if ($resuming) {
         foreach ($key in $proof.Keys) {
             if ($s.modsRecovery.proof.$key -cne $proof[$key]) { throw "Recovery evidence changed: $key" }
@@ -122,8 +127,8 @@ function Invoke-KbpDisplayRecovery([string]$RunId, [string]$StateRoot, [string]$
         }
     }
 
-    $live = Test-Path -LiteralPath $s.modsPath -PathType Container
-    foreach ($path in @($s.modsPath,$s.originalBackup,$s.stagedQuarantine,$s.stagingRunRoot,$dir,$ev)) {
+    $live = Test-Path -LiteralPath $own.modsPath -PathType Container
+    foreach ($path in @($own.modsPath,$own.originalBackup,$own.stagedQuarantine,$own.stagingRunRoot,$dir,$ev)) {
         while ($path) {
             if ((Test-Path -LiteralPath $path) -and
                 ((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
@@ -132,16 +137,16 @@ function Invoke-KbpDisplayRecovery([string]$RunId, [string]$StateRoot, [string]$
             $path = Split-Path -Parent $path
         }
     }
-    $backup = Test-Path -LiteralPath $s.originalBackup -PathType Container
-    $kept = Test-Path -LiteralPath $s.stagedQuarantine -PathType Container
+    $backup = Test-Path -LiteralPath $own.originalBackup -PathType Container
+    $kept = Test-Path -LiteralPath $own.stagedQuarantine -PathType Container
     if (-not (($backup -and $live -and -not $kept) -or
             ($resuming -and $kept -and ($live -xor $backup)))) { throw 'Ambiguous live Mods, backup or quarantine layout.' }
-    $original = if ($backup) { $s.originalBackup } else { $s.modsPath }
+    $original = if ($backup) { $own.originalBackup } else { $own.modsPath }
     if (-not (Test-KbpManifestEqual $s.originalManifest @(Get-KbpDirectoryManifest $original))) {
         throw 'Original Mods manifest/hash mismatch.'
     }
     Assert-KbpExternallyStagedLiveRestored $s $original
-    $candidate = if ($kept) { $s.stagedQuarantine } else { $s.modsPath }
+    $candidate = if ($kept) { $own.stagedQuarantine } else { $own.modsPath }
     $sentinel = Read-KbpJson (Join-Path $candidate '.kbp-runtime-sentinel.json')
     if ($sentinel.schemaVersion -ne 1 -or $sentinel.runId -cne $RunId -or $sentinel.token -cne $s.token -or
         $sentinel.statePath -cne $statePath) { throw 'Candidate sentinel does not own this transaction.' }
@@ -158,15 +163,15 @@ function Invoke-KbpDisplayRecovery([string]$RunId, [string]$StateRoot, [string]$
     } elseif (-not (Test-KbpManifestEqual $s.observedStagedManifest $observed) -or
         (Get-KbpRecoveryManifestDigest $observed) -cne $s.modsRecovery.stagedManifest) { throw 'Retained candidate evidence changed.' }
 
-    if (-not $kept) { Move-KbpRecoveryDirectory $s $s.modsPath $s.stagedQuarantine }
-    if ($backup) { Move-KbpRecoveryDirectory $s $s.originalBackup $s.modsPath }
-    if (-not $kept -and -not (Test-KbpManifestEqual $observed @(Get-KbpDirectoryManifest $s.stagedQuarantine))) {
+    if (-not $kept) { Move-KbpRecoveryDirectory $s $own.modsPath $own.stagedQuarantine }
+    if ($backup) { Move-KbpRecoveryDirectory $s $own.originalBackup $own.modsPath }
+    if (-not $kept -and -not (Test-KbpManifestEqual $observed @(Get-KbpDirectoryManifest $own.stagedQuarantine))) {
         throw 'Quarantined candidate manifest/hash mismatch.'
     }
-    if (-not (Test-KbpManifestEqual $s.originalManifest @(Get-KbpDirectoryManifest $s.modsPath))) {
+    if (-not (Test-KbpManifestEqual $s.originalManifest @(Get-KbpDirectoryManifest $own.modsPath))) {
         throw 'Restored Mods manifest/hash mismatch.'
     }
-    Assert-KbpExternallyStagedLiveRestored $s $s.modsPath
+    Assert-KbpExternallyStagedLiveRestored $s $own.modsPath
     Assert-KbpDisplayRecoveryOwner $s
     $receiptPath = Join-Path $ev 'mods-recovery.json'
     if (-not (Test-Path -LiteralPath $receiptPath)) {
@@ -175,7 +180,7 @@ function Invoke-KbpDisplayRecovery([string]$RunId, [string]$StateRoot, [string]$
         Write-KbpJsonAtomic $receiptPath ([ordered]@{ schemaVersion = 1; runId = $RunId; verifiedAtUtc = [DateTime]::UtcNow.ToString('o')
             harnessCommit = $head; recoveryScriptSha256 = Get-KbpSha256 $PSCommandPath; packageSha256 = $s.packageSha256
             verifiedManifestEntries = @($s.originalManifest).Count; verifiedLiveManifestSha256 = $proof.originalManifest
-            proof = $proof; candidateManifestSha256 = $s.modsRecovery.stagedManifest; candidateEvidence = $s.stagedQuarantine
+            proof = $proof; candidateManifestSha256 = $s.modsRecovery.stagedManifest; candidateEvidence = $own.stagedQuarantine
             stagedMutationObserved = $s.stagedMutationObserved; originalDisplaySha256 = $s.modsRecovery.displaySha256
             remainingObligation = 'Physical display verification and full transaction finalization'; displayDifferences = $diff })
     }
@@ -193,14 +198,14 @@ function Invoke-KbpDisplayRecovery([string]$RunId, [string]$StateRoot, [string]$
     # Keep the original byte-exact snapshot even after the active copy is confirmed.
     $verified = Confirm-KbpPhysicalDisplaySnapshotFile -Path $displayPath -CurrentSnapshot (Get-KbpSessionDisplaySnapshot) -Reverify
     Assert-KbpDisplayRecoveryOwner $s
-    if (Test-Path -LiteralPath $s.stagingRunRoot) {
+    if (Test-Path -LiteralPath $own.stagingRunRoot) {
         # The candidate was renamed out of staging. Never remove unexpected contents.
-        [IO.Directory]::Delete($s.stagingRunRoot, $false)
+        [IO.Directory]::Delete($own.stagingRunRoot, $false)
     }
     $s.status = 'Restored'
     $s.restorationVerified = [bool]$verified.restored
     $s.restoredAtUtc = [DateTime]::UtcNow.ToString('o')
     Write-KbpJsonAtomic $statePath $s
-    Remove-KbpOwnedLock $s.lockPath $RunId $s.token
+    Remove-KbpOwnedLock $own.lockPath $RunId $s.token
     return $s
 }
