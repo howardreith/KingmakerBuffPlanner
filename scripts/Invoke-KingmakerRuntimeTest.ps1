@@ -1188,7 +1188,7 @@ finally {
                 try {
                     $displayDifferences = if ($null -ne $displayRegistryPath -and
                         (Test-Path -LiteralPath $displayRegistryPath)) {
-                        @(Restore-KbpRegistrySnapshotFile -Path $displayRegistryPath)
+                        @(Restore-KbpRegistrySnapshotFile -Path $displayRegistryPath -RunId $runId)
                     } else { @() }
                     $physicalDisplay = if ($null -ne $displayPhysicalPath -and
                         (Test-Path -LiteralPath $displayPhysicalPath)) {

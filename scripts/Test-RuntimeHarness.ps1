@@ -1452,17 +1452,77 @@ try {
         foreach ($word in @('"false"', '"true"')) {
             [IO.File]::WriteAllText($snapshotPath, ($intact -creplace '("restored":\s*)false', ('$1' + $word)))
             $refusal = ''
-            try { Restore-KbpRegistrySnapshotFile -Path $snapshotPath -KnownKingmakerProcessIds @() | Out-Null } catch { $refusal = $_.Exception.Message }
+            try { Restore-KbpRegistrySnapshotFile -Path $snapshotPath -RunId 'display-run' -KeyPath $regKey -KnownKingmakerProcessIds @() | Out-Null } catch { $refusal = $_.Exception.Message }
             if ($refusal -notlike 'Registry snapshot file is invalid*' -or [int]$reg.GetValue('W') -ne 1600) { throw "A snapshot marked $word was used: $refusal" }
         }
         # Nor does a kind that only looks right leave the values before it restored.
         [IO.File]::WriteAllText($snapshotPath, ($intact -creplace '("kind":\s*)"MultiString"', ('$1"Multi' + [char]0xAD + 'String"')))
         $refusal = ''
-        try { Restore-KbpRegistrySnapshotFile -Path $snapshotPath -KnownKingmakerProcessIds @() | Out-Null } catch { $refusal = $_.Exception.Message }
+        try { Restore-KbpRegistrySnapshotFile -Path $snapshotPath -RunId 'display-run' -KeyPath $regKey -KnownKingmakerProcessIds @() | Out-Null } catch { $refusal = $_.Exception.Message }
         if ($refusal -notlike '*cannot be restored: M' -or [int]$reg.GetValue('W') -ne 1600 -or $null -ne $reg.GetValue('S')) { throw "A snapshot with an unknown kind was used: $refusal" }
+        # Another run's snapshot, another key, and data that is not what its
+        # kind keeps: refused before the first value, and never marked restored.
+        $damage = [ordered]@{
+            'another run' = { param($v) $v.runId = 'display-other' }
+            'a run that looks alike' = { param($v) $v.runId = 'display-r' + [char]0xAD + 'un' }
+            'no run' = { param($v) $v.runId = $null }
+            'another key' = { param($v) $v.keyPath = $regKey + 'x' }
+            'another schema' = { param($v) $v.schemaVersion = '1' }
+            'a null String' = { param($v) $v.values.S.data = $null }
+            'a number as String' = { param($v) $v.values.S.data = 5 }
+            'a null DWord' = { param($v) $v.values.W.data = $null }
+            'an empty DWord' = { param($v) $v.values.W.data = '' }
+            'a true DWord' = { param($v) $v.values.W.data = $true }
+            'a null QWord' = { param($v) $v.values.Q.data = $null }
+            'a null Binary' = { param($v) $v.values.B.data = $null }
+            'a null None' = { param($v) $v.values.N.data = $null }
+            'a null MultiString' = { param($v) $v.values.M.data = $null }
+            'a text as MultiString' = { param($v) $v.values.M.data = 'a' }
+            'a null in a MultiString' = { param($v) $v.values.M.data = @('a', $null) }
+        }
+        $untouched = Get-KbpRegistryValueSnapshot -KeyPath $regKey
+        foreach ($name in @($damage.psbase.Keys)) {
+            [IO.File]::WriteAllText($snapshotPath, $intact)
+            $file = Read-KbpJson $snapshotPath; & $damage[$name] $file; Write-KbpJsonAtomic $snapshotPath $file
+            $written = Get-KbpSha256 $snapshotPath
+            $refusal = ''
+            try { Restore-KbpRegistrySnapshotFile -Path $snapshotPath -RunId 'display-run' -KeyPath $regKey -KnownKingmakerProcessIds @() | Out-Null } catch { $refusal = $_.Exception.Message }
+            if ($refusal -notlike 'Registry snapshot file *' -and $refusal -notlike 'Registry value data is not that of a *' -or
+                (Get-KbpSha256 $snapshotPath) -cne $written -or
+                @(Compare-KbpRegistrySnapshot -Before $untouched -After (Get-KbpRegistryValueSnapshot -KeyPath $regKey)).Count -ne 0) {
+                throw "A registry snapshot with $name was used: $refusal"
+            }
+        }
+        # The same through Restore-Local: a transaction of another run or schema.
+        $displayState = Join-Path $snapshotDirectory 'transaction.json'
         [IO.File]::WriteAllText($snapshotPath, $intact)
-        $restoredValues = @(Restore-KbpRegistrySnapshotFile -Path $snapshotPath -KnownKingmakerProcessIds @())
-        $again = @(Restore-KbpRegistrySnapshotFile -Path $snapshotPath -KnownKingmakerProcessIds @())
+        $written = Get-KbpSha256 $snapshotPath
+        foreach ($wrong in @(@('display-other', 1), @('display-run', 0), @('display-run', $true), @($null, 1))) {
+            Write-KbpJsonAtomic $displayState ([ordered]@{ schemaVersion = $wrong[1]; runId = $wrong[0]; status = 'Active' })
+            $refusal = ''
+            try { & (Join-Path $PSScriptRoot 'Restore-Local.ps1') -RunId 'display-run' -StateRoot $guardRoot -EvidenceRoot (Join-Path $guardRoot 'evidence') -Confirm:$false } catch { $refusal = $_.Exception.Message }
+            if ($refusal -notlike '*identity is invalid*' -or (Get-KbpSha256 $snapshotPath) -cne $written) { throw "Restore-Local used transaction $($wrong -join '/'): $refusal" }
+        }
+        # A sound transaction beside another run's registry or display snapshot.
+        Write-KbpJsonAtomic $displayState ([ordered]@{ schemaVersion = 1; runId = 'display-run'; status = 'Active' })
+        $file = Read-KbpJson $snapshotPath; $file.runId = 'display-other'; Write-KbpJsonAtomic $snapshotPath $file
+        $written = Get-KbpSha256 $snapshotPath
+        $refusal = ''
+        try { & (Join-Path $PSScriptRoot 'Restore-Local.ps1') -RunId 'display-run' -StateRoot $guardRoot -EvidenceRoot (Join-Path $guardRoot 'evidence') -Confirm:$false } catch { $refusal = $_.Exception.Message }
+        if ($refusal -notlike 'Registry snapshot file does not belong to run display-run*' -or (Get-KbpSha256 $snapshotPath) -cne $written) { throw "Restore-Local used another run's registry snapshot: $refusal" }
+        $displayPath = Join-Path $snapshotDirectory 'display-physical.json'
+        Save-KbpPhysicalDisplaySnapshotFile -Path $displayPath -RunId 'display-other' -ExpectedWindowSize '1280x720' -Snapshot ([pscustomobject]@{
+            primarySize = '1920x1080'; primaryWidth = 1920; primaryHeight = 1080; virtualLeft = 0; virtualTop = 0; virtualWidth = 1920; virtualHeight = 1080; monitorCount = 1 })
+        $writtenDisplay = Get-KbpSha256 $displayPath
+        $refusal = ''
+        try { & (Join-Path $PSScriptRoot 'Restore-Local.ps1') -RunId 'display-run' -StateRoot $guardRoot -EvidenceRoot (Join-Path $guardRoot 'evidence') -Confirm:$false } catch { $refusal = $_.Exception.Message }
+        if ($refusal -notlike 'Physical display snapshot file does not belong to run display-run*' -or (Get-KbpSha256 $snapshotPath) -cne $written -or
+            (Get-KbpSha256 $displayPath) -cne $writtenDisplay) { throw "Restore-Local used another run's display snapshot: $refusal" }
+        Remove-Item -LiteralPath $displayPath, $displayState -Force
+        if (@(Compare-KbpRegistrySnapshot -Before $untouched -After (Get-KbpRegistryValueSnapshot -KeyPath $regKey)).Count -ne 0) { throw 'A refused recovery changed the registry.' }
+        [IO.File]::WriteAllText($snapshotPath, $intact)
+        $restoredValues = @(Restore-KbpRegistrySnapshotFile -Path $snapshotPath -RunId 'display-run' -KeyPath $regKey -KnownKingmakerProcessIds @())
+        $again = @(Restore-KbpRegistrySnapshotFile -Path $snapshotPath -RunId 'display-run' -KeyPath $regKey -KnownKingmakerProcessIds @())
         Assert-KbpNoUnresolvedTransaction $guardRoot
         if (-not $guarded -or $restoredValues.Count -ne 6 -or $again.Count -ne 0 -or
             [int]$reg.GetValue('W') -ne 1920 -or (@($reg.GetValue('M')) -join ',') -cne 'a,b' -or
@@ -2104,12 +2164,12 @@ try {
         $directory = Join-Path $Root ('transactions\' + $Run)
         New-Item -ItemType Directory -Path $directory -Force | Out-Null
         New-Item -ItemType Directory -Path (Join-Path $rlEvidence $Run) -Force | Out-Null
-        # A stand-in: schema 0 is never restorable, so a restoration fails at
-        # once, before any lease wait or Mods path; its lock is a test file.
+        # A stand-in: it names no Mods folder, so a restoration fails at once,
+        # before any lease wait; its lock is a test file.
         $lock = Join-Path $rlRoot ($Run + '.lock')
         if ($HoldLock) { New-KbpOwnedLock $lock $Run 't' }
         Write-KbpJsonAtomic (Join-Path $directory 'transaction.json') ([ordered]@{
-            schemaVersion = 0; runId = $Run; status = $Status; lockPath = $lock; token = 't' })
+            schemaVersion = 1; runId = $Run; status = $Status; lockPath = $lock; token = 't' })
         return (Save-KbpProtectedSaveBaseline -TransactionDirectory $directory -RunId $Run -Scenario 'live-cast-qual' `
             -FixtureFamily 'Automation' -WorkingFileName 'Manual_2_WORKING.zks' -SaveRoot $RecordedSaveRoot `
             -Snapshot (Get-KbpSaveFolderSnapshot -SaveRoot $saveFolder))

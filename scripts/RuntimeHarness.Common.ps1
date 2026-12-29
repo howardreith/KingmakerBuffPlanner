@@ -213,7 +213,10 @@ function Read-KbpRegistrySnapshotFile {
     param([Parameter(Mandatory = $true)][string]$Path)
     $file = Read-KbpJson $Path
     # Only a JSON false may put old values back, and only a true says it is done.
-    if ([int]$file.schemaVersion -ne 1 -or [string]::IsNullOrWhiteSpace([string]$file.keyPath) -or $file.restored -isnot [bool]) {
+    if ($file.schemaVersion -isnot [int] -or $file.schemaVersion -ne 1 -or
+        $file.runId -isnot [string] -or [string]::IsNullOrWhiteSpace($file.runId) -or
+        $file.keyPath -isnot [string] -or [string]::IsNullOrWhiteSpace($file.keyPath) -or
+        $file.restored -isnot [bool] -or $file.values -isnot [Management.Automation.PSCustomObject]) {
         throw "Registry snapshot file is invalid: $Path"
     }
     $snapshot = New-KbpNameMap
@@ -224,6 +227,11 @@ function Read-KbpRegistrySnapshotFile {
         if ($kind.Count -ne 1) { throw "Registry value kind $($property.Value.kind) cannot be restored: $($property.Name)" }
         $kind = $kind[0]
         $data = $property.Value.data
+        # Data is kept as text, a list only for MultiString. A conversion would
+        # turn anything else, or nothing at all, into a value nobody had.
+        $wellFormed = if ($kind -ceq 'MultiString') { $data -is [array] -and @($data | Where-Object { $_ -isnot [string] }).Count -eq 0 }
+            else { $data -is [string] -and ($kind -cnotin 'DWord', 'QWord' -or $data -cmatch '\A-?[0-9]{1,19}\z') }
+        if (-not $wellFormed) { throw "Registry value data is not that of a ${kind}: $($property.Name)" }
         $value = switch ($kind) {
             { $_ -cin 'Binary', 'None' } { ,[Convert]::FromBase64String([string]$data) }
             'DWord' { [int][string]$data }
@@ -248,9 +256,14 @@ function Complete-KbpRegistrySnapshotFile {
 }
 
 # Puts back a saved snapshot that is not restored yet; the game must not run.
+# Only the run that took it may, and only into the key it is meant for.
 function Restore-KbpRegistrySnapshotFile {
-    param([Parameter(Mandatory = $true)][string]$Path, [int[]]$KnownKingmakerProcessIds)
+    param([Parameter(Mandatory = $true)][string]$Path, [Parameter(Mandatory = $true)][string]$RunId,
+        [string]$KeyPath = $script:KbpGameRegistryKey, [int[]]$KnownKingmakerProcessIds)
     $saved = Read-KbpRegistrySnapshotFile -Path $Path
+    if (-not (Test-KbpSameText $saved.runId $RunId) -or -not (Test-KbpSameText $saved.keyPath $KeyPath)) {
+        throw "Registry snapshot file does not belong to run ${RunId}: $Path"
+    }
     if ($saved.restored) { return }
     if ($PSBoundParameters.ContainsKey('KnownKingmakerProcessIds')) {
         Assert-KbpNotRunning -KnownProcessIds $KnownKingmakerProcessIds
@@ -1379,6 +1392,14 @@ function Move-KbpDirectoryWithRetry {
     }
 }
 
+function Assert-KbpTransactionIdentity($State, [string]$RunId) {
+    if ($State.schemaVersion -isnot [int] -or $State.schemaVersion -ne 1 -or
+        $State.runId -isnot [string] -or -not (Test-KbpSameText $State.runId $RunId)) {
+        throw "Runtime transaction state identity is invalid: it is not run $RunId."
+    }
+    if ($State.status -isnot [string]) { throw "Runtime transaction state has no status: $RunId" }
+}
+
 function Restore-KbpRuntimeTransaction {
     param(
         [Parameter(Mandatory = $true)][string]$RunId,
@@ -1391,12 +1412,14 @@ function Restore-KbpRuntimeTransaction {
     } else { Assert-KbpNotRunning }
     $statePath = Join-Path $StateRoot ('transactions\' + $RunId + '\transaction.json')
     $state = Read-KbpJson $statePath
-    if ($state.schemaVersion -ne 1 -or $state.runId -cne $RunId) { throw 'Runtime transaction state identity is invalid.' }
+    Assert-KbpTransactionIdentity $state $RunId
     if ($null -ne $state.PSObject.Properties['modsRecovery']) {
         throw "Display recovery for $RunId must be finalized through Restore-Local.ps1."
     }
-    if ($state.status -isnot [string]) { throw 'Runtime transaction state has no status.' }
     if ($state.status -ceq 'Restored') { return $state }
+    if ($null -eq $state.PSObject.Properties['modsPath'] -or [string]::IsNullOrWhiteSpace([string]$state.modsPath)) {
+        throw 'Runtime transaction state identity is invalid: it names no Mods folder.'
+    }
     Assert-KbpOwnedLock $state.lockPath $RunId $state.token
     # Serialized with the owner's other lab (review C3): this run's Mods
     # folder is never moved while that lab's runtime lease is held.

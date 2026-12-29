@@ -40,8 +40,8 @@ if ($CloseUnverifiableComparison -and -not $pending) {
 if (-not $PSCmdlet.ShouldProcess($RunId, 'restore and hash-verify the exact pre-run Mods state')) { return }
 function Invoke-LocalRecovery {
     $transaction = Read-KbpJson $statePath
-    # Nothing is compared, recorded or put back for a damaged one.
-    if ($transaction.status -isnot [string]) { throw "Runtime transaction state has no status: $statePath" }
+    # Nothing is compared, recorded or put back for a damaged one, or another run's.
+    Assert-KbpTransactionIdentity $transaction $RunId
     if ($RestoreModsOnly -or $null -ne $transaction.PSObject.Properties['modsRecovery']) {
         if ($SkipProtectedSaveComparison -or $CloseUnverifiableComparison) { throw 'Display recovery requires clean save evidence.' }
         . (Join-Path $PSScriptRoot 'RuntimeDisplayRecovery.ps1')
@@ -51,12 +51,16 @@ function Invoke-LocalRecovery {
     }
 # A display-mode run's saved game registry comes back first (the game must
 # not run); an already restored snapshot is left as it is.
+$physicalDisplayPath = Join-Path (Split-Path -Parent $statePath) 'display-physical.json'
+if ((Test-Path -LiteralPath $physicalDisplayPath -PathType Leaf) -and
+    -not (Test-KbpSameText (Read-KbpPhysicalDisplaySnapshotFile $physicalDisplayPath).runId $RunId)) {
+    throw "Physical display snapshot file does not belong to run ${RunId}: $physicalDisplayPath"
+}
 $registryPath = Join-Path (Split-Path -Parent $statePath) 'display-registry.json'
 if (Test-Path -LiteralPath $registryPath -PathType Leaf) {
-    $registryRestored = @(Restore-KbpRegistrySnapshotFile -Path $registryPath)
+    $registryRestored = @(Restore-KbpRegistrySnapshotFile -Path $registryPath -RunId $RunId)
     Write-Host "Game registry restoration: verified=True run=$RunId values=$($registryRestored.Count)"
 }
-$physicalDisplayPath = Join-Path (Split-Path -Parent $statePath) 'display-physical.json'
 if (Test-Path -LiteralPath $physicalDisplayPath -PathType Leaf) {
     $displayTransactionActive = [string](Read-KbpJson $statePath).status -cne 'Restored'
     $physicalDisplay = Confirm-KbpPhysicalDisplaySnapshotFile -Path $physicalDisplayPath `
