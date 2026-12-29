@@ -10,13 +10,13 @@ $script:KbpClosureOrdinaryFiles = @('Settings.xml', 'Settings.json', 'loaded_blu
 # Written by the game at every start (its window size and session counter).
 $script:KbpClosureOrdinaryRegistry = '^(unity\.player_session_count|unity\.player_sessionid|ScreenResolution|Screenmanager Resolution (Width|Height|Use Native))_h[0-9]+$'
 
-# Someone else's activity, and every other unresolved matter. Cheap: asked
-# before the comparison, after it, and once more just before the record.
+# Someone else's activity, and every other unresolved matter: asked before
+# the comparison, after it, and once more just before the record. The lab's
+# whole history is searched first; the locks, the lease and the game, which
+# are read at once, come last.
 function Get-KbpClosureActivity([string]$RunId) {
     $stateRoot = $script:KbpRuntimeStateRoot
-    foreach ($guard in @({ Assert-KbpNotRunning }, { Assert-KbpNoForeignRuntimeLease },
-            { Assert-KbpFixtureLockAbsent (Get-KbpDefaultFixtureLockPath $stateRoot) },
-            { Assert-KbpNoPendingProtectedSaveComparison $stateRoot },
+    foreach ($guard in @({ Assert-KbpNoPendingProtectedSaveComparison $stateRoot },
             { Assert-KbpNoUnacknowledgedSaveViolation $stateRoot })) {
         try { & $guard | Out-Null } catch { $_.Exception.Message }
     }
@@ -31,23 +31,32 @@ function Get-KbpClosureActivity([string]$RunId) {
     if (Test-Path -LiteralPath (Join-Path $stateRoot 'deployment.lock')) {
         'A deployment lock exists. If it is this run''s own, Restore-Local.ps1 finishes the run; otherwise another operation is active.'
     }
+    foreach ($guard in @({ Assert-KbpFixtureLockAbsent (Get-KbpDefaultFixtureLockPath $stateRoot) },
+            { Assert-KbpNoForeignRuntimeLease }, { Assert-KbpNotRunning })) {
+        try { & $guard | Out-Null } catch { $_.Exception.Message }
+    }
 }
 
 # What the comparison looks at, by names, sizes and times instead of
 # contents, and the other lab's activity: two equal ones say that nothing
 # moved between them, also when whoever did it is gone again. Never shown and
 # not part of the digest the owner approves. The other lab comes last.
-function Get-KbpClosureWindow([string]$ModsPath, [string]$SaveRoot, [string]$RegistryKey) {
+function Get-KbpClosureWindow([string]$RunId, [string]$ModsPath, [string]$SaveRoot, [string]$RegistryKey) {
     $window = [ordered]@{}
     $window['display'] = Get-KbpClosureDisplayDigest (Get-KbpSessionDisplaySnapshot)
     $window['registry'] = Get-KbpClosureRegistryDigest (Get-KbpRegistryValueSnapshot $RegistryKey)
     # The closure's own folder is where its unfinished record lies.
     $own = Join-Path $script:KbpRuntimeStateRoot 'administrative-closures'
-    foreach ($place in @(@('live Mods', $ModsPath), @('saves', $SaveRoot), @('runtime state', $script:KbpRuntimeStateRoot))) {
-        $window[$place[0]] = Get-KbpTextSha256 (@(Get-ChildItem -LiteralPath $place[1] -Recurse -Force | Where-Object { $_.FullName -ine $own -and
+    foreach ($place in @(@('live Mods', $ModsPath), @('saves', $SaveRoot), @('runtime state', $script:KbpRuntimeStateRoot),
+            @('receipts', (Join-Path $script:KbpRuntimeEvidenceRoot $RunId)), @('backups', (Join-Path $script:KbpRuntimeBackupRoot $RunId)),
+            @('staged files', (Join-Path $script:KbpRuntimeStagingRoot $RunId)))) {
+        $window[$place[0]] = if (-not (Test-Path -LiteralPath $place[1])) { 'missing' } else {
+            Get-KbpTextSha256 ((Get-KbpOrdinalSorted @(Get-ChildItem -LiteralPath $place[1] -Recurse -Force -ErrorAction Stop | Where-Object {
+                -not [string]::Equals($_.FullName, $own, [StringComparison]::OrdinalIgnoreCase) -and
                 -not $_.FullName.StartsWith($own + '\', [StringComparison]::OrdinalIgnoreCase) } | ForEach-Object {
-            if ($_.PSIsContainer) { $_.FullName } else { $_.FullName + '|' + $_.Length + '|' + $_.LastWriteTimeUtc.Ticks }
-        } | Sort-Object) -join "`n")
+                if ($_.PSIsContainer) { $_.FullName } else { $_.FullName + '|' + $_.Length + '|' + $_.LastWriteTimeUtc.Ticks }
+            })) -join "`n")
+        }
     }
     $window['another project'] = Get-KbpTextSha256 (Get-KbpForeignActivitySignature)
     return $window
@@ -58,11 +67,20 @@ function Get-KbpClosureInterference([string]$RunId, $Before, $After) {
     foreach ($name in $Before.Keys) {
         if ($Before[$name] -cne $After[$name]) { "Something changed during the check: $name." }
     }
+    # Also what lies between the first look at the identity and the first of
+    # these signatures.
+    Get-KbpClosureIdentityBlocker $RunId
     Get-KbpClosureActivity $RunId
 }
 
+function Get-KbpClosureIdentityBlocker([string]$RunId) {
+    $problem = $null
+    try { $problem = Get-KbpClosureIdentityProblems $script:KbpRuntimeStateRoot $RunId } catch { $problem = $_.Exception.Message }
+    if ($problem) { "Not the recorded transaction: $problem." }
+}
+
 function Get-KbpClosureRegistryDigest($Snapshot) {
-    return (Get-KbpTextSha256 (@($Snapshot.Keys | ForEach-Object { $_ + '=' + $Snapshot[$_].canonical } | Sort-Object -CaseSensitive) -join "`n"))
+    return (Get-KbpTextSha256 ((Get-KbpOrdinalSorted @($Snapshot.Keys | ForEach-Object { $_ + '=' + $Snapshot[$_].canonical })) -join "`n"))
 }
 
 function Get-KbpClosureDisplayDigest($Snapshot) {
@@ -92,9 +110,8 @@ function Get-KbpClosureAssessment([string]$RunId) {
     $observed = [ordered]@{}
     $window = $null
     foreach ($blocker in @(Get-KbpClosureActivity $RunId)) { $blockers.Add($blocker) }
-    $problem = $null
-    try { $problem = Get-KbpClosureIdentityProblems $stateRoot $RunId } catch { $problem = $_.Exception.Message }
-    if ($problem) { $blockers.Add("Not the recorded transaction: $problem.") }
+    $problem = Get-KbpClosureIdentityBlocker $RunId
+    if ($problem) { $blockers.Add($problem) }
     else {
         try {
             $pin = $script:KbpClosableTransactions[$RunId]
@@ -116,30 +133,33 @@ function Get-KbpClosureAssessment([string]$RunId) {
 
             $registryPath = Join-Path $directory 'display-registry.json'
             $registry = Read-KbpRegistrySnapshotFile $registryPath
-            $registryTimes = Read-KbpJson $registryPath
             $baseline = Read-KbpJson (Join-Path $directory 'protected-saves-before.json')
             $display = Read-KbpPhysicalDisplaySnapshotFile (Join-Path $directory 'display-physical.json')
             if ($registry.runId -cne $RunId -or $baseline.runId -cne $RunId -or $display.runId -cne $RunId) { $blockers.Add('A snapshot names another run.') }
             if (-not $registry.restored) { $blockers.Add('The game registry snapshot was not restored.') }
             else { $verified.Add('The registry and protected-save snapshots are the files the recovery was proved with.') }
-            $settled = [DateTimeOffset]$registryTimes.restoredAtUtc
+            $settled = [DateTimeOffset]::Parse($pin.modsRestoredBeforeUtc, [Globalization.CultureInfo]::InvariantCulture)
             $observed['harnessCommit'] = Get-KbpClosureHarnessCommit
             $observed['gameInstallation'] = Get-KbpTextSha256 ([IO.Path]::GetFullPath($state.gameRoot).TrimEnd('\').ToLowerInvariant())
-            $places = @($state.modsPath, $baseline.saveRoot, $registry.keyPath)
+            $places = @($RunId, $state.modsPath, $baseline.saveRoot, $registry.keyPath)
             $window = Get-KbpClosureWindow @places
+            # What was read above is what the signatures now stand for.
+            if (-not (Test-KbpSameText ($evidence | ConvertTo-Json) (Get-KbpClosureEvidenceHashes $stateRoot $RunId | ConvertTo-Json))) {
+                $blockers.Add('Something changed during the check: the evidence.')
+            }
 
             # Mods and saves: later ordinary use is told apart from a change
             # nobody can explain.
             $live = @(Get-KbpDirectoryManifest $state.modsPath)
-            $observed['liveMods'] = Get-KbpRecoveryManifestDigest $live
-            $before = @{}; foreach ($entry in $state.originalManifest) { $before[[string]$entry.path] = $entry }
-            $after = @{}; foreach ($entry in $live) { $after[[string]$entry['path']] = $entry }
+            $observed['liveMods'] = Get-KbpManifestEntriesSha256 $live
+            $before = New-KbpNameMap; foreach ($entry in $state.originalManifest) { $before.Add([string]$entry.path, $entry) }
+            $after = New-KbpNameMap; foreach ($entry in $live) { $after.Add([string]$entry['path'], $entry) }
             $ordinary = 0
-            foreach ($path in @(@($before.Keys) + @($after.Keys) | Sort-Object -Unique)) {
-                if (-not $after.ContainsKey($path)) { $blockers.Add("Live Mods lacks $path."); continue }
-                if (-not $before.ContainsKey($path)) { $blockers.Add("Live Mods has an unrecorded $path."); continue }
+            foreach ($path in @(Get-KbpOrdinalSorted @(@($before.Keys) + @($after.Keys | Where-Object { -not $before.Contains($_) })))) {
+                if (-not $after.Contains($path)) { $blockers.Add("Live Mods lacks $path."); continue }
+                if (-not $before.Contains($path)) { $blockers.Add("Live Mods has an unrecorded $path."); continue }
                 $old = $before[$path]; $new = $after[$path]
-                if (($old | ConvertTo-Json -Compress) -ceq ($new | ConvertTo-Json -Compress)) { continue }
+                if (Test-KbpSameText ($old | ConvertTo-Json -Compress) ($new | ConvertTo-Json -Compress)) { continue }
                 $isFile = $old.kind -ceq 'file' -and $new['kind'] -ceq 'file'
                 if ($isFile -and $script:KbpClosureOrdinaryFiles -ccontains (Split-Path -Leaf $path) -and
                     [DateTimeOffset]$new['lastWriteTimeUtc'] -gt $settled) {
@@ -152,12 +172,13 @@ function Get-KbpClosureAssessment([string]$RunId) {
             $comparisons['mods'] = "$($live.Count) entries now, $($pin.originalEntries) recorded, $ordinary settings or log files written later"
 
             if (-not $baseline.compared -or @($baseline.blocking).Count -ne 0 -or @($baseline.files).Count -ne $pin.protectedSaves) { $blockers.Add('The protected-save comparison of the run was not clean.') }
-            $recorded = [ordered]@{}; foreach ($file in $baseline.files) { $recorded[[string]$file.name] = $file }
+            $recorded = New-KbpNameMap; foreach ($file in $baseline.files) { $recorded.Add([string]$file.name, $file) }
             $newSaves = 0; $sameSaves = $recorded.Count
             $saves = Get-KbpSaveFolderSnapshot $baseline.saveRoot
             foreach ($kind in @('protectedSaves', 'newerSaves')) {
-                $observed[$kind] = Get-KbpTextSha256 (@($saves.Keys | Where-Object { $recorded.Contains($_) -eq ($kind -ceq 'protectedSaves') } |
-                    ForEach-Object { $_ + '|' + $saves[$_].length + '|' + $saves[$_].sha256 }) -join "`n")
+                $observed[$kind] = Get-KbpTextSha256 ((Get-KbpOrdinalSorted @($saves.Keys | Where-Object { $recorded.Contains($_) -eq ($kind -ceq 'protectedSaves') } |
+                    ForEach-Object { $_ + '|' + $saves[$_].length + '|' + $saves[$_].sha256 + '|' +
+                        (Get-Item -LiteralPath (Join-Path $baseline.saveRoot $_) -Force).LastWriteTimeUtc.Ticks })) -join "`n")
             }
             foreach ($violation in (Compare-KbpSaveFolderSnapshot $recorded $saves)) {
                 $kind, $name = $violation -split ':', 2
@@ -192,9 +213,10 @@ function Get-KbpClosureAssessment([string]$RunId) {
                 if ($observed[$name] -ceq 'missing') { $missing.Add("runtime-evidence\$RunId\$name") }
                 else { $verified.Add("$name is the recorded one.") }
             }
-            # A returned candidate that contradicts its manifest was refused
-            # with the identity above; the recorded one has its digest.
-            $observed['keptCandidate'] = if (Test-Path -LiteralPath $state.stagedQuarantine) { $pin.candidateManifestSha256 } else { 'missing' }
+            # Contradicting ones are refused with the identity, now and again
+            # below; bound is what lies there.
+            $observed['keptCandidate'] = if (Test-Path -LiteralPath $state.stagedQuarantine) {
+                Get-KbpManifestEntriesSha256 @(Get-KbpDirectoryManifest $state.stagedQuarantine) } else { 'missing' }
             if ($observed['keptCandidate'] -ceq 'missing') { $missing.Add("runtime-backups\$RunId\Mods.staged (the kept candidate)") }
             else { $verified.Add('The kept candidate matches its manifest.') }
 
@@ -294,7 +316,7 @@ function Invoke-KbpAdministrativeClosure {
         $path = Get-KbpClosureRecordPath $script:KbpRuntimeStateRoot $RunId
         $assessment = Get-KbpClosureAssessment $RunId
         if (-not $assessment.eligible) { throw ('The transaction cannot be closed: ' + ($assessment.blockers -join ' | ')) }
-        if ($assessment.closureRecord -ceq 'accepted') { return (Read-KbpJson $path) }
+        if ($assessment.closureRecord -ceq 'accepted') { return (Read-KbpClosureRecord $path) }
         if ($assessment.previewSha256 -cne $PreviewSha256) { throw 'The state is not the one that was previewed; review a new preview.' }
         if (-not $PSCmdlet.ShouldProcess($RunId, 'close the unverifiable transaction administratively (writes one record)')) { return }
         Assert-KbpClosureTyped $RunId
@@ -322,7 +344,7 @@ function Invoke-KbpAdministrativeClosure {
         }
         $problem = Get-KbpClosureRecordProblem $script:KbpRuntimeStateRoot $RunId
         if ($problem) { throw "The closure record was written but is not accepted: $problem." }
-        return (Read-KbpJson $path)
+        return (Read-KbpClosureRecord $path)
     }
     finally {
         if ($held) { $mutex.ReleaseMutex() }

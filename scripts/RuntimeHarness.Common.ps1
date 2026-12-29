@@ -122,7 +122,7 @@ function Get-KbpRegistryCanonical([string]$Kind, $Value) {
 # comparable canonical form.
 function Get-KbpRegistryValueSnapshot {
     param([Parameter(Mandatory = $true)][string]$KeyPath)
-    $snapshot = [ordered]@{}
+    $snapshot = New-KbpNameMap
     $key = Get-Item -LiteralPath $KeyPath -ErrorAction Stop
     try {
         foreach ($name in @($key.GetValueNames() | Sort-Object)) {
@@ -203,7 +203,7 @@ function Read-KbpRegistrySnapshotFile {
     if ([int]$file.schemaVersion -ne 1 -or [string]::IsNullOrWhiteSpace([string]$file.keyPath)) {
         throw "Registry snapshot file is invalid: $Path"
     }
-    $snapshot = [ordered]@{}
+    $snapshot = New-KbpNameMap
     foreach ($property in @($file.values.PSObject.Properties)) {
         $kind = [string]$property.Value.kind
         $data = $property.Value.data
@@ -470,9 +470,30 @@ function Get-KbpDirectoryManifest([string]$Path) {
     return @([ordered]@{ path = '.'; kind = 'directory' }) + $directories + $files
 }
 
+# The operators of Windows PowerShell compare and sort by language: they
+# ignore a soft hyphen and depend on the culture. Evidence is compared and
+# ordered by its characters, a path the way Windows does.
+function Test-KbpSameText([string]$Left, [string]$Right) { return [string]::Equals($Left, $Right, [StringComparison]::Ordinal) }
+function Test-KbpSamePath([string]$Left, [string]$Right) {
+    if ([string]::IsNullOrWhiteSpace($Left) -or [string]::IsNullOrWhiteSpace($Right)) { return $false }
+    return [string]::Equals([IO.Path]::GetFullPath($Left).TrimEnd('\'), [IO.Path]::GetFullPath($Right).TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase)
+}
+function Get-KbpOrdinalSorted([string[]]$Values) {
+    $sorted = [string[]]@($Values)
+    [Array]::Sort($sorted, [StringComparer]::Ordinal)
+    return $sorted
+}
+# By file or value name, in the order of adding; two names Windows tells
+# apart stay two.
+function New-KbpNameMap { return ,[Collections.Specialized.OrderedDictionary]::new([StringComparer]::OrdinalIgnoreCase) }
+
 function Test-KbpManifestEqual($Expected, $Actual) {
-    return (($Expected | ConvertTo-Json -Depth 8 -Compress) -ceq
-        ($Actual | ConvertTo-Json -Depth 8 -Compress))
+    return (Test-KbpSameText ($Expected | ConvertTo-Json -Depth 8 -Compress) ($Actual | ConvertTo-Json -Depth 8 -Compress))
+}
+
+# The same entries give the same digest in any order.
+function Get-KbpManifestEntriesSha256($Manifest) {
+    return (Get-KbpTextSha256 ((Get-KbpOrdinalSorted @($Manifest | ForEach-Object { $_ | ConvertTo-Json -Depth 8 -Compress })) -join "`n"))
 }
 
 function Get-KbpDirectoryContentIdentity([string]$Path) {
@@ -711,10 +732,17 @@ function Assert-KbpFixtureLockAbsent([string]$FixtureLockPath) {
         "the save folder before the lock is removed.")
 }
 
+# Every file of that name below the state root, hidden ones too. A folder
+# that cannot be read refuses: what is in it could be an unfinished run.
+function Get-KbpStateFiles([string]$StateRoot, [string]$Name) {
+    if (-not (Test-Path -LiteralPath $StateRoot)) { return }
+    return @(Get-ChildItem -LiteralPath $StateRoot -Filter $Name -File -Recurse -Force -ErrorAction Stop)
+}
+
 # Final review C2: a run whose protected-save comparison is still pending is
 # unresolved until Restore-Local.ps1 -RunId finishes it.
 function Assert-KbpNoPendingProtectedSaveComparison([string]$StateRoot) {
-    foreach ($baselineFile in @(Get-ChildItem -LiteralPath $StateRoot -Filter protected-saves-before.json -File -Recurse -ErrorAction SilentlyContinue)) {
+    foreach ($baselineFile in @(Get-KbpStateFiles $StateRoot 'protected-saves-before.json')) {
         $baselineRun = Split-Path -Leaf (Split-Path -Parent $baselineFile.FullName)
         try { $baseline = Read-KbpJson $baselineFile.FullName }
         catch {
@@ -736,7 +764,7 @@ function Assert-KbpNoUnacknowledgedSaveViolation {
     param([string]$StateRoot = $script:KbpRuntimeStateRoot)
     $folder = Join-Path $StateRoot 'protected-save-violations'
     if (-not (Test-Path -LiteralPath $folder -PathType Container)) { return }
-    foreach ($record in @(Get-ChildItem -LiteralPath $folder -Filter '*.json' -File | Sort-Object Name)) {
+    foreach ($record in @(Get-ChildItem -LiteralPath $folder -Filter '*.json' -File -Force -ErrorAction Stop | Sort-Object Name)) {
         # Focused re-review: a record or acknowledgement missing a field
         # still blocks, with the record's own name in the message; last
         # review: so does one that cannot be read at all.
@@ -791,6 +819,9 @@ $script:KbpClosableTransactions = @{
         candidateManifestSha256 = 'a9a113ff2f87724b4bc0b550e84f46417933e03171db70d3ecad8b99c30d0110'
         candidateEntries = 1116
         protectedSaves = 95
+        # The Mods folder was put back at 15:54 UTC on November 19. Its
+        # receipt is lost, so this is the end of that minute.
+        modsRestoredBeforeUtc = '2026-11-19T15:55:00Z'
     }
 }
 $script:KbpClosureEvidenceFiles = @('transaction.json', 'display-physical.json', 'display-physical.original.json',
@@ -800,6 +831,15 @@ $script:KbpClosureStatement = 'The recorded original state of this run can no lo
 
 function Get-KbpClosureRecordPath([string]$StateRoot, [string]$RunId) {
     return (Join-Path $StateRoot ('administrative-closures\' + $RunId + '.json'))
+}
+
+function Test-KbpClosableRun([string]$RunId) {
+    return @($script:KbpClosableTransactions.Keys | Where-Object { Test-KbpSameText $_ $RunId }).Count -ne 0
+}
+
+# As it was written: UTF-8, whatever this Windows calls its default.
+function Read-KbpClosureRecord([string]$Path) {
+    return ([IO.File]::ReadAllText($Path, [Text.UTF8Encoding]::new($false, $true)) | ConvertFrom-Json)
 }
 
 # A value at a dotted path, or $null when any part of it is missing.
@@ -850,7 +890,8 @@ function Get-KbpClosureCandidateProblem($State) {
     if (-not (Test-Path -LiteralPath $State.stagedQuarantine)) { return }
     if (-not (Test-Path -LiteralPath $State.stagedQuarantine -PathType Container) -or
         (Find-KbpLinkedPath $State.stagedQuarantine) -or
-        -not (Test-KbpManifestEqual $State.observedStagedManifest @(Get-KbpDirectoryManifest $State.stagedQuarantine))) {
+        (Get-KbpManifestEntriesSha256 $State.observedStagedManifest) -cne
+        (Get-KbpManifestEntriesSha256 @(Get-KbpDirectoryManifest $State.stagedQuarantine))) {
         return 'the kept candidate contradicts its manifest'
     }
 }
@@ -861,9 +902,9 @@ function Get-KbpClosureCandidateProblem($State) {
 # GameRoot: the installation the caller is about to change, when it says so.
 function Get-KbpClosureIdentityProblems([string]$StateRoot, [string]$RunId, [string]$GameRoot) {
     # Exact spelling: a hashtable key alone would ignore case.
-    if (@($script:KbpClosableTransactions.Keys) -cnotcontains $RunId) { return "run $RunId is not a named closable transaction" }
+    if (-not (Test-KbpClosableRun $RunId)) { return "run $RunId is not a named closable transaction" }
     $pin = $script:KbpClosableTransactions[$RunId]
-    if ([IO.Path]::GetFullPath($StateRoot).TrimEnd('\') -ine $script:KbpRuntimeStateRoot) { return 'the state root is not the lab root' }
+    if (-not (Test-KbpSamePath $StateRoot $script:KbpRuntimeStateRoot)) { return 'the state root is not the lab root' }
     $directory = Join-Path $StateRoot ('transactions\' + $RunId)
     $backup = Join-Path $script:KbpRuntimeBackupRoot $RunId
     $evidence = Join-Path $script:KbpRuntimeEvidenceRoot $RunId
@@ -886,15 +927,15 @@ function Get-KbpClosureIdentityProblems([string]$StateRoot, [string]$RunId, [str
     }
     foreach ($field in $expected.Keys) {
         $actual = Get-KbpJsonValue $state $field
-        if ((ConvertTo-Json $actual -Compress) -cne (ConvertTo-Json $expected[$field] -Compress)) { return "transaction field $field differs from the recorded recovery" }
+        if (-not (Test-KbpSameText (ConvertTo-Json $actual -Compress) (ConvertTo-Json $expected[$field] -Compress))) { return "transaction field $field differs from the recorded recovery" }
     }
     $game = [string](Get-KbpJsonValue $state 'gameRoot')
-    if ([string]::IsNullOrWhiteSpace($game) -or $state.modsPath -cne (Join-Path $game 'Mods')) { return 'the transaction does not name its Mods folder' }
+    if ([string]::IsNullOrWhiteSpace($game) -or -not (Test-KbpSameText $state.modsPath (Join-Path $game 'Mods'))) { return 'the transaction does not name its Mods folder' }
     # What the transaction says about itself does not decide which game is
     # meant: that is the configured installation, and the one being changed.
     try { $configured = Get-KbpGamePath } catch { return "the configured game installation cannot be established ($($_.Exception.Message))" }
     foreach ($root in @($configured, $GameRoot) | Where-Object { $_ }) {
-        if ([IO.Path]::GetFullPath($root).TrimEnd('\') -ine [IO.Path]::GetFullPath($game).TrimEnd('\')) { return 'the transaction belongs to another game installation' }
+        if (-not (Test-KbpSamePath $root $game)) { return 'the transaction belongs to another game installation' }
     }
     $link = Find-KbpLinkedPath $state.modsPath
     if ($link) { return "ambiguous link in the game path: $link" }
@@ -921,11 +962,22 @@ function Get-KbpClosureRecordProblem([string]$StateRoot, [string]$RunId, [string
     try {
         $path = Get-KbpClosureRecordPath $StateRoot $RunId
         if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return 'there is no closure record' }
-        $record = Read-KbpJson $path
-        foreach ($field in @('acknowledgement.reviewedBy', 'acknowledgement.note', 'acknowledgement.acknowledgedAtUtc',
-                'closedAtUtc', 'previewSha256', 'harnessCommit', 'missingEvidence', 'differences', 'comparisons', 'observed')) {
+        $record = Read-KbpClosureRecord $path
+        # Real JSON types: Windows PowerShell finds text equal to true, and an
+        # empty list different from nothing.
+        foreach ($field in @('acknowledgement.reviewedBy', 'acknowledgement.note', 'acknowledgement.acknowledgedAtUtc', 'closedAtUtc')) {
             $value = Get-KbpJsonValue $record $field
-            if ($null -eq $value -or ($value -is [string] -and [string]::IsNullOrWhiteSpace($value))) { return "the closure record lacks $field" }
+            if ($value -isnot [string] -or [string]::IsNullOrWhiteSpace($value)) { return "the closure record lacks $field" }
+        }
+        foreach ($pair in @(@('contentSha256', 64), @('previewSha256', 64), @('harnessCommit', 40))) {
+            $value = Get-KbpJsonValue $record $pair[0]
+            if ($value -isnot [string] -or $value -cnotmatch "\A[0-9a-f]{$($pair[1])}\z") { return "the closure record lacks $($pair[0])" }
+        }
+        foreach ($field in @('missingEvidence', 'differences')) {
+            if ((Get-KbpJsonValue $record $field) -isnot [array]) { return "the closure record lacks $field" }
+        }
+        foreach ($field in @('comparisons', 'observed')) {
+            if ((Get-KbpJsonValue $record $field) -isnot [Management.Automation.PSCustomObject]) { return "the closure record lacks $field" }
         }
         $expected = [ordered]@{
             'schemaVersion' = 1; 'kind' = 'kbp-administrative-closure'; 'disposition' = 'ClosedUnverifiable'; 'runId' = $RunId
@@ -933,11 +985,11 @@ function Get-KbpClosureRecordProblem([string]$StateRoot, [string]$RunId, [string
             'physicalDisplayVerified' = $false; 'acknowledgement.runId' = $RunId; 'acknowledgement.statement' = $script:KbpClosureStatement
         }
         foreach ($field in $expected.Keys) {
-            if ((ConvertTo-Json (Get-KbpJsonValue $record $field) -Compress) -cne (ConvertTo-Json $expected[$field] -Compress)) { return "the closure record has an unexpected $field" }
+            if (-not (Test-KbpSameText (ConvertTo-Json (Get-KbpJsonValue $record $field) -Compress) (ConvertTo-Json $expected[$field] -Compress))) { return "the closure record has an unexpected $field" }
         }
-        if ((Get-KbpJsonValue $record 'contentSha256') -cne (Get-KbpClosureContentSha256 $record)) { return 'the closure record was altered or is incomplete' }
+        if (-not (Test-KbpSameText (Get-KbpJsonValue $record 'contentSha256') (Get-KbpClosureContentSha256 $record))) { return 'the closure record was altered or is incomplete' }
         $current = Get-KbpClosureEvidenceHashes $StateRoot $RunId
-        if ((ConvertTo-Json (Get-KbpJsonValue $record 'evidence') -Compress) -cne (ConvertTo-Json $current -Compress)) { return 'the evidence changed after the closure' }
+        if (-not (Test-KbpSameText (ConvertTo-Json (Get-KbpJsonValue $record 'evidence') -Compress) (ConvertTo-Json $current -Compress))) { return 'the evidence changed after the closure' }
         return (Get-KbpClosureIdentityProblems $StateRoot $RunId $GameRoot)
     }
     catch { return "the closure record cannot be checked ($($_.Exception.Message))" }
@@ -946,7 +998,7 @@ function Get-KbpClosureRecordProblem([string]$StateRoot, [string]$RunId, [string
 # Everything under the state root that keeps a run from starting, in the
 # order it is reported.
 function Get-KbpUnresolvedTransactions([string]$StateRoot) {
-    foreach ($stateFile in @(Get-ChildItem -LiteralPath $StateRoot -Filter transaction.json -File -Recurse -ErrorAction SilentlyContinue)) {
+    foreach ($stateFile in @(Get-KbpStateFiles $StateRoot 'transaction.json')) {
         $state = Read-KbpJson $stateFile.FullName
         if ($state.status -cne 'Restored') {
             [pscustomobject]@{ kind = 'transaction'; path = $stateFile.FullName
@@ -954,7 +1006,7 @@ function Get-KbpUnresolvedTransactions([string]$StateRoot) {
         }
     }
     # A display-mode run whose game registry was not restored yet.
-    foreach ($snapshotFile in @(Get-ChildItem -LiteralPath $StateRoot -Filter display-registry.json -File -Recurse -ErrorAction SilentlyContinue)) {
+    foreach ($snapshotFile in @(Get-KbpStateFiles $StateRoot 'display-registry.json')) {
         $snapshotState = Read-KbpJson $snapshotFile.FullName
         if (-not [bool]$snapshotState.restored) {
             [pscustomobject]@{ kind = 'registry'; path = $snapshotFile.FullName
@@ -962,7 +1014,7 @@ function Get-KbpUnresolvedTransactions([string]$StateRoot) {
         }
     }
     # A windowed run whose physical-display verification did not complete.
-    foreach ($snapshotFile in @(Get-ChildItem -LiteralPath $StateRoot -Filter display-physical.json -File -Recurse -ErrorAction SilentlyContinue)) {
+    foreach ($snapshotFile in @(Get-KbpStateFiles $StateRoot 'display-physical.json')) {
         $snapshotState = Read-KbpPhysicalDisplaySnapshotFile $snapshotFile.FullName
         if (-not [bool]$snapshotState.restored) {
             [pscustomobject]@{ kind = 'physical-display'; path = $snapshotFile.FullName
@@ -971,7 +1023,7 @@ function Get-KbpUnresolvedTransactions([string]$StateRoot) {
     }
     # Review K6: an interrupted or unrecoverable install rollback is an
     # unresolved transaction too.
-    foreach ($installFile in @(Get-ChildItem -LiteralPath $StateRoot -Filter install.json -File -Recurse -ErrorAction SilentlyContinue)) {
+    foreach ($installFile in @(Get-KbpStateFiles $StateRoot 'install.json')) {
         $record = Read-KbpJson $installFile.FullName
         if (@('RollingBack', 'RollbackRecoveryNeeded') -ccontains [string]$record.status) {
             [pscustomobject]@{ kind = 'install'; path = $installFile.FullName
@@ -985,7 +1037,7 @@ function Get-KbpUnresolvedTransactions([string]$StateRoot) {
 function Get-KbpClosableRunOf([string]$StateRoot, $Entry) {
     $name = switch ($Entry.kind) { 'transaction' { 'transaction.json' } 'physical-display' { 'display-physical.json' } default { return } }
     foreach ($runId in $script:KbpClosableTransactions.Keys) {
-        if ($Entry.path -ieq [IO.Path]::GetFullPath((Join-Path $StateRoot ('transactions\' + $runId + '\' + $name)))) { return $runId }
+        if (Test-KbpSamePath $Entry.path (Join-Path $StateRoot ('transactions\' + $runId + '\' + $name))) { return $runId }
     }
 }
 
@@ -1012,8 +1064,8 @@ function Assert-KbpNoUnresolvedTransaction([string]$StateRoot, [string]$FixtureL
         $runId = Get-KbpClosableRunOf $StateRoot $entry
         if (-not $runId -or -not $closed.ContainsKey($runId)) { throw $entry.message }
     }
-    foreach ($file in @(Get-ChildItem -LiteralPath (Join-Path $StateRoot 'administrative-closures') -Filter *.json -File -Force -ErrorAction SilentlyContinue)) {
-        if (@($script:KbpClosableTransactions.Keys) -cnotcontains $file.BaseName) { throw "An administrative closure record names no closable run: $($file.Name)" }
+    foreach ($file in @(Get-KbpStateFiles (Join-Path $StateRoot 'administrative-closures') '*.json')) {
+        if (-not (Test-KbpClosableRun $file.BaseName)) { throw "An administrative closure record names no closable run: $($file.Name)" }
     }
 }
 

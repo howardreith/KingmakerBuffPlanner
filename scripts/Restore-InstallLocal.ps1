@@ -79,7 +79,11 @@ Assert-KbpPathWithin -Path $backupPlanner -Root $BackupRoot
 $priorVersion = [string]$install.expectedPriorVersion
 $mods = [string]$install.modsPath
 if ([string]::IsNullOrWhiteSpace($mods)) { $mods = Join-Path $gameRootFull 'Mods' }
-Assert-KbpPathWithin -Path $mods -Root $gameRootFull -AllowRoot
+# Exactly this installation's folder: the guards below ask about $GameRoot.
+if (-not (Test-KbpSamePath $mods (Join-Path $gameRootFull 'Mods')) -or
+    ($install.PSObject.Properties['gameRoot'] -and -not (Test-KbpSamePath $install.gameRoot $gameRootFull))) {
+    throw "The installation record belongs to another game installation than ${gameRootFull}: $mods"
+}
 if (-not (Test-Path -LiteralPath $mods -PathType Container)) { throw "Live Mods directory is missing: $mods" }
 $planner = Join-Path $mods 'KingmakerBuffPlanner'
 if (-not (Test-Path -LiteralPath $planner -PathType Container)) {
@@ -114,6 +118,8 @@ while ($true) {
     if (++$attempt -gt 20) { throw "Too many earlier rollback attempts for '$InstallId'." }
 }
 
+# Also a -WhatIf inherited from the caller, which ShouldProcess reads here.
+$WhatIfPreference = $requestedWhatIf
 if (-not $PSCmdlet.ShouldProcess($planner,
         "roll installation '$InstallId' back to the preserved $priorVersion planner, keeping newer UserSettings profiles")) {
     Write-Host 'Rollback preflight PASS; WhatIf made no install, state, staging, backup, evidence, game, or mod mutation.'

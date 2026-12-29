@@ -286,8 +286,8 @@ function Get-KbpDisposableSavePair {
 function Get-KbpSaveFolderSnapshot {
     param([Parameter(Mandatory = $true)][string]$SaveRoot)
     if (-not (Test-Path -LiteralPath $SaveRoot -PathType Container)) { throw "Save root is unavailable: $SaveRoot" }
-    $snapshot = [ordered]@{}
-    foreach ($file in @(Get-ChildItem -LiteralPath $SaveRoot -File -Force | Sort-Object Name)) {
+    $snapshot = New-KbpNameMap
+    foreach ($file in @(Get-ChildItem -LiteralPath $SaveRoot -File -Force -ErrorAction Stop | Sort-Object Name)) {
         $snapshot[$file.Name] = [pscustomobject]@{ length = $file.Length; sha256 = Get-KbpSha256 $file.FullName }
     }
     return $snapshot

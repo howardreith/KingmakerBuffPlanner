@@ -213,8 +213,8 @@ try {
                 $m = Invoke-Deploy $entry $g $id
                 $cleared = $m.Output -notmatch 'Installed loader does not match'
                 $preflight = $m.ExitCode -eq 0 -and $m.Output -match 'Deployment preflight PASS'
-                $hostGuard = $m.ExitCode -ne 0 -and $m.Output -match 'Unresolved runtime transaction exists|Pathfinder: Kingmaker is running'
-                $guardText = if ($hostGuard) { [regex]::Match($m.Output, '(Unresolved runtime transaction exists[^.]*|Pathfinder: Kingmaker is running \(PID\(s\): [0-9, ]+\))').Value } else { '' }
+                $hostGuard = $m.ExitCode -ne 0 -and $m.Output -match 'Unresolved runtime transaction (exists|[\w.-]+: its administrative closure)|Pathfinder: Kingmaker is running'
+                $guardText = if ($hostGuard) { [regex]::Match($m.Output, '(Unresolved runtime transaction (?:exists|[\w.-]+: its administrative closure)[^.]*|Pathfinder: Kingmaker is running \(PID\(s\): [0-9, ]+\))').Value } else { '' }
                 Add-Case "$entry-whatif-row-$id-clears-loader-check" ($cleared -and ($preflight -or $hostGuard)) $(if ($preflight) { 'Deployment preflight PASS' } else { "loader check cleared; independent host guard afterwards: $guardText (exit $($m.ExitCode))" })
             }
         }

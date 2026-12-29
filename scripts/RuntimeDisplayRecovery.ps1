@@ -95,7 +95,7 @@ function Invoke-KbpDisplayRecovery([string]$RunId, [string]$StateRoot, [string]$
         (Test-Path -LiteralPath (Join-Path $StateRoot "protected-save-violations\$RunId.json"))) {
         throw 'Missing clean protected-save comparison under the transaction lock.'
     }
-    $before = [ordered]@{}
+    $before = New-KbpNameMap
     foreach ($file in $baseline.files) { $before.Add($file.name,$file) }
     $policy = Get-KbpProtectedSavePolicy $baseline.scenario $baseline.fixtureFamily $baseline.workingFileName
     $after = Get-KbpSaveFolderSnapshot $baseline.saveRoot

@@ -146,6 +146,33 @@ try {
     Assert-True ([string](Read-Record $f).status -ceq 'Installed') 'WhatIf changed the record.'
     $passed++
 
+    # ---------- WhatIf inherited from the caller, with -Confirm:$false ----------
+    $f = New-Fixture 'whatif-inherited' ''
+    $arguments = $f.arguments
+    & { $WhatIfPreference = $true; & $restoreScript @arguments } | Out-Null
+    Assert-True (Test-Path -LiteralPath (Join-Path $f.planner 'Info.json')) 'An inherited WhatIf removed the installed planner.'
+    Assert-True (@(Get-ChildItem -LiteralPath $f.staging).Count -eq 0 -and -not (Test-Path -LiteralPath (Join-Path $f.state 'deployment.lock')) -and
+        [string](Read-Record $f).status -ceq 'Installed' -and (Get-Identity $f.planner) -ceq $f.installedIdentity) 'An inherited WhatIf changed something.'
+    $passed++
+
+    # ---------- The record names another installation than the one asked for ----------
+    foreach ($kind in @('inside-the-game-folder', 'another-game-root')) {
+        $f = New-Fixture $kind ''
+        $other = Join-Path $f.game 'OtherGame\Mods'
+        New-Item -ItemType Directory -Path (Split-Path -Parent $other) | Out-Null
+        $record = Read-Record $f
+        if ($kind -ceq 'inside-the-game-folder') { Copy-Item -LiteralPath $f.mods -Destination $other -Recurse; $record.modsPath = $other }
+        else { $record | Add-Member -NotePropertyName gameRoot -NotePropertyValue (Join-Path $f.game 'OtherGame') }
+        $record | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $f.installDir 'install.json')
+        $before = Get-Identity $f.game
+        $arguments = $f.arguments
+        $refusal = ''
+        try { & $restoreScript @arguments | Out-Null } catch { $refusal = $_.Exception.Message }
+        Assert-True ($refusal -like '*belongs to another game installation*') "$kind was not refused: $refusal"
+        Assert-True ((Get-Identity $f.game) -ceq $before -and @(Get-ChildItem -LiteralPath $f.staging).Count -eq 0) "$kind changed something."
+        $passed++
+    }
+
     # ---------- L5: target declares no candidate format (pre-contract build) ----------
     $f = New-Fixture 'no-declaration' ''
     $arguments = $f.arguments
