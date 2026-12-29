@@ -1,10 +1,11 @@
 # Castings for the current party
 
-Local development checkpoint, 2026-12-28, both reviews corrected 2026-12-29. Branch
+Local development checkpoint, 2026-12-28, three reviews corrected 2026-12-29. Branch
 `codex/kingmaker-buff-planner-current-party` from `origin/main` `788ced0`
 (0.6.25, version unchanged). Product `57ca702` (current party), `a1dd17b`
-(forgotten known spells), `07d84ae` (first review) and `340440a` (second
-review). `e64d234` adds a runtime scenario and changes no player behaviour.
+(forgotten known spells), `07d84ae` (first review), `340440a` (second review)
+and `d19c3df` (third review). `e64d234` and `575e117` add and correct a runtime
+scenario and change no player behaviour.
 Merge, version, tag and release are separate tasks.
 
 ## Player report
@@ -83,6 +84,57 @@ offline.
 | A failed save in the complete-plan list said to close "Resources" | "Close this window to ...", in both languages |
 | The HUD tooltip kept the old casting mode until hover | The mode is part of the compared state |
 
+## Third review of PR #36 (`d19c3df`, `575e117`)
+
+| Finding on `c692499` | Now |
+| --- | --- |
+| A6. When the member list was empty or failed, Clear plan refused but the older graph stayed editable. An empty, loading or player-less snapshot counted as a good read | One rule, `CurrentPartyPlanView.Knows`, decides hiding, casting and editing. Whoever finds the party unreadable tells `WorkspaceDisplaySnapshot` (`LostSight`). The last known picture stays for looking at only. The first click after the party is known again renews the picture and is spent on that. Undo, saving and closing do not wait. Nothing new runs in idle frames |
+| A7. `live-workspace-party` returned the members only in one of its steps | `StandInPartyChange` records who was really moved and brings exactly them back, only in the session it started in, and calls itself settled after reading the first party back. `PartyScenarioEnd` is the one end for success, a failed step, an exception, the deadline, an abort, disable and unload. It closes the planner, returns the members, and records the original failure, cleanup failures and what is unresolved separately. A later shutdown finishes what an earlier one could not. Any of it fails the run |
+| A8.1. Screenshots were requested and the next step went on | Each picture is its own step through the bounded end-of-frame capture. Nothing is pressed and nobody moves until the file is written, not black, and the planner still shows what was observed |
+| A8.2. The launcher accepted unknown or repeated detached members, an unchanged party and the text "false" as true | `Get-KbpPartyRecordProblem` applies the host's rules with exact JSON types and hashes the pictures itself. `party-change-cases.json` holds both judges to the same cases |
+| A8.3. "Drawn" named values from the graph model, "tooltip" a freshly computed text | Fields are `graphTargets`, `graphCastings`, `graphHidden`, `computedLongTooltip`. The record says whether the party was literally one character, and lists what a pass does not show |
+
+### Evidence for the third review (offline, on DATA)
+
+| Check | Result |
+| --- | --- |
+| A6 on the reviewed code | Seven new cases. With the member list null, empty or throwing, the stale click edited the saved plan. With an empty, loading or player-less snapshot, Clear plan asked its question about an unknown party, and the planner opened for editing |
+| A6 now | Each of seven failures, found while opening Clear and while pressing it, with the cleric leaving and returning: refused, no edit, no autosave, same Undo history, exact plan; then renewed, then followed |
+| A7 | Failure after the first, second and no detachment, before, halfway through and after the return, during the cleanup, a stale party list, another campaign, player or no game, somebody else's change, repeated shutdown. The members return exactly once and nobody else is touched. The class did not exist before, so there is no red run |
+| A8.2 on the reviewed launcher | Accepted all seven malformed records tried: unknown, repeated or no detached members, "false" twice, a count as text, another stand-in |
+| A8.2 now | 1 record accepted, 87 refused, each for its own field. 30 of them are also refused by the C# judge |
+| Complete offline suite at `575e117` | 973 passed, 0 failed |
+| `Test-Development.ps1` at `575e117` | 271 passed, 0 failed, same prefixes as below |
+| Source, package, launcher arguments | 47/0, 13/0, 40/0. Localization has no errors, 1128 keys in each language |
+| Runtime harness | NOT RUN on this commit. The suite starts a dummy process named `Kingmaker.exe`, and another project held the game on DATA. It last passed 38/0 on the reviewed `c692499` |
+| Launcher meta-test, scratch copy | Partial. What it reached passed in the disposable merge described below, including 14 launcher refusals and the party records. The three layers that start the launcher were skipped, not passed: `-File -WhatIf`, the refused `-File` run and the selection-only probe `-WhatIf`. Its closing "PASS=13" line does not account for them |
+
+Clean build at `575e117`: DLL
+`a6dffb2274eb03469015b64987f993457c9b4aa86d6995daa0e4441aeb3ef52c`, MVID
+`2b7f6584-bdaf-43a5-b823-71ee2b3b555f`, package
+`86f88c9062df9247a7599063af52e4e88ef2a29a368a13007907ca0fe9118326`.
+
+The offline tests drive the production cleanup classes with a stand-in for the
+game's party lists. The thin adapter to the real `Player`
+(`NativeStandInParty`), the captures and the host's own route into the cleanup
+are tied by compilation and source checks only. They have never run in the
+game. If the game process is killed, nobody can return the members, but the
+change is in memory and the save folder is compared as strictly as before.
+
+### Compatibility with PR #37
+
+`575e117` and `a4bbe8f` merge without conflicts. In a disposable checkout of
+that merge the offline suite passed 973/0, the closure suite 131/0,
+local-install restore 16/0, display transaction 10/0, Mods recovery 16/0 and
+the party records 1/87. The merge was not pushed and the pull requests stay
+separate.
+
+The order, each step needing the one before and none of it authorized yet:
+independent review of #37; the owner's separate authorization to merge it; its
+harness taken into this branch; a new eligible read-only preview; the owner's
+separate approval of the live disposition; that closure alone; checking
+admission; the three skipped launcher layers; the guarded runs below.
+
 ## Evidence for the second review (offline, on DATA)
 
 | Check | Result |
@@ -154,8 +206,12 @@ casts or saves, and leaves the save folder unchanged. **Its party change is a
 stand-in**, not a capital visit: the game's own `DetachPartyMember`,
 `AttachPartyMember` and `InvalidateCharacterLists`, in memory. It needs two
 characters who know the same free spellbook buff, which the fixture's bard and
-sorcerer do. Its rules are tested offline in C# and in the launcher; the
-sequence itself has never run.
+sorcerer do. Its rules and its cleanup are tested offline; the sequence itself
+has never run. A pass would not show a real capital visit, the tooltip a player
+had on screen, a physical click on a portrait, controller focus, a cast with
+hidden castings, or that the pictures look right. It shows a party of one only
+if `literalSolo` is true: the main character stays, and if somebody else is the
+staying caster, they stay too.
 
 ```powershell
 .\scripts\Invoke-KingmakerRuntimeTest.ps1 -Scenario live-workspace-party -TimeoutSeconds 600 -WhatIf

@@ -120,7 +120,9 @@ runs in `RuntimeSpellbookRemovalHost`.
   `BuffPlannerUiRoot.PressRoutineForRuntime`, the HUD button's own entry.
   It exists for desktops where the game cannot take the foreground.
 - `live-workspace-party` (`RuntimePartyChangeHost`, rules in the Unity-free
-  `PartyChangeRecord`) changes the party under the open planner in memory. It
+  `PartyChangeRecord`) changes the party under the open planner in memory.
+  `StandInPartyChange` returns the members; `PartyScenarioEnd` is the only end,
+  also from `RuntimeTestHost.Shutdown`. It
   is a labelled stand-in for a capital visit and presses no routine.
 - The two removal runs write the same removal fields (`AddRemovalFields`). The launcher
   re-reads them through one `Assert-KbpRemovalEvidence`.
