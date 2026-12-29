@@ -822,6 +822,53 @@ try {
         'removal-scenario-violation' = { param($d) $r = Read-KbpJson (Join-Path $d 'removal-reconcile.json')
             $r.violations = @('removal:notice:none'); Write-KbpJsonAtomic (Join-Path $d 'removal-reconcile.json') $r }
     }
+    # The party scenario's own record.
+    function New-PartyOutcomeCase([string]$Name, [scriptblock]$Tamper) {
+        $directory = Join-Path $outcomeRoot $Name
+        New-Item -ItemType Directory -Path $directory | Out-Null
+        $long = @('party-stays', 'party-caster-away', 'party-target-away')
+        $stage = { param($Party, $Castings, $Hidden) [ordered]@{ party = $Party; drawnTargets = $Party
+            drawnCastings = $Castings; drawnHidden = $Hidden; longPlan = $Castings; storedDiff = ''; longTooltip = 'Long' } }
+        $record = [ordered]@{ schemaVersion = 1; runId = 'party-run'; standIn = 'stand-in:Player.DetachPartyMember'
+            detached = @('b', 'c'); full = (& $stage @('a', 'b', 'c') $long 0)
+            away = (& $stage @('a') @('party-stays') 2); back = (& $stage @('a', 'c', 'b') $long 0)
+            drawnBeforeAwayQuestion = @('a', 'b', 'c'); drawnBeforeBackQuestion = @('a')
+            awayQuestionShown = $true; awayQuestionCancelled = $true
+            backQuestionShown = $true; backQuestionCancelled = $true
+            savedPlanRows = @($long + 'party-both-away'); savedPlanClosed = $true; workspaceClosed = $true
+            runsStarted = 0; notes = @(); failures = @(); violations = @() }
+        if ($null -ne $Tamper) { & $Tamper $record }
+        Write-KbpJsonAtomic (Join-Path $directory 'party-change.json') $record
+        return [ordered]@{ runId = 'party-run'; scenario = 'live-workspace-party'; evidenceDirectory = $directory
+            parameters = [ordered]@{} }
+    }
+    Assert-KbpScenarioOutcome -Request (New-PartyOutcomeCase 'party-good' $null)
+    $partyCases = [ordered]@{
+        'party-other-run' = { param($r) $r.runId = 'other' }
+        'party-no-stand-in-label' = { param($r) $r.standIn = 'capital visit' }
+        'party-cast' = { param($r) $r.runsStarted = 1 }
+        'party-nobody-left' = { param($r) $r.detached = @() }
+        'party-not-back' = { param($r) $r.back.party = @('a'); $r.back.drawnTargets = @('a') }
+        'party-stale-picture-after-cancel' = { param($r) $r.away.drawnTargets = @('a', 'b', 'c') }
+        'party-stale-castings-after-cancel' = { param($r) $r.back.drawnCastings = @('party-stays') }
+        'party-question-over-new-picture' = { param($r) $r.drawnBeforeAwayQuestion = @('a') }
+        'party-question-not-cancelled' = { param($r) $r.backQuestionCancelled = $false }
+        'party-hidden-count' = { param($r) $r.away.drawnHidden = 0 }
+        'party-hidden-in-run' = { param($r) $r.away.longPlan = @('party-stays', 'party-caster-away') }
+        'party-plan-changed' = { param($r) $r.away.storedDiff = 'lost:party-caster-away' }
+        'party-plan-unread' = { param($r) $r.back.storedDiff = $null }
+        'party-row-missing' = { param($r) $r.savedPlanRows = @('party-stays') }
+        'party-left-open' = { param($r) $r.workspaceClosed = $false }
+        'party-violation' = { param($r) $r.violations = @('away:drawn-hidden:0') }
+    }
+    foreach ($case in $partyCases.Keys) {
+        $refusal = $null
+        try { Assert-KbpScenarioOutcome -Request (New-PartyOutcomeCase $case $partyCases[$case]) }
+        catch { $refusal = $_.Exception.Message }
+        if ($null -eq $refusal -or $refusal -notlike 'The party scenario run*') {
+            throw "Party scenario outcome case $case was not refused by the launcher's check: $refusal"
+        }
+    }
     # Native UI finish: the no-input native UI scenario's own record, in
     # both stages; the launcher refuses every tampered one.
     function New-NativeUiOutcomeCase([string]$Name, [string]$Stage, [scriptblock]$Tamper) {

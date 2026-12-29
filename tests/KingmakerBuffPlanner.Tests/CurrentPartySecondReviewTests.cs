@@ -8,7 +8,9 @@ using KingmakerBuffPlanner.Domain.Planning;
 using KingmakerBuffPlanner.Domain.Providers;
 using KingmakerBuffPlanner.Persistence;
 using KingmakerBuffPlanner.Planning;
+using KingmakerBuffPlanner.RuntimeTesting;
 using KingmakerBuffPlanner.UI;
+using Newtonsoft.Json.Linq;
 
 namespace KingmakerBuffPlanner.Tests
 {
@@ -28,6 +30,8 @@ namespace KingmakerBuffPlanner.Tests
             Run("current-party-selection-after-refusal-and-removal", () => TestSelectionAfterRefusal(root));
             Run("current-party-complete-plan-recovery-names-its-window", () => TestPlanRecoveryWording(root));
             Run("current-party-hud-shows-a-mode-change-without-hover", () => TestHudModeChange(root));
+            Run("current-party-live-scenario-judgement", TestPartyScenarioJudgement);
+            Run("current-party-live-scenario-admission-and-routing", TestPartyScenarioAdmission);
         }
 
         // The open workspace without Unity: the root's cached snapshot and
@@ -434,6 +438,132 @@ namespace KingmakerBuffPlanner.Tests
             int[] work = hud.Work();
             for (int frame = 0; frame < 300; frame++) hud.Refresh.Tick();
             Expect(WorkSince(work, hud.Work()) == "0,0,0,0,0", "idle frames worked: " + WorkSince(work, hud.Work()));
+        }
+
+        private static PartyChangeRecord GoodPartyRecord()
+        {
+            var record = new PartyChangeRecord
+            {
+                AwayQuestionShown = true, AwayQuestionCancelled = true,
+                BackQuestionShown = true, BackQuestionCancelled = true,
+                SavedPlanClosed = true, WorkspaceClosed = true
+            };
+            Action<PartyChangeStage, string[], string[], int> fill = (stage, party, castings, hidden) =>
+            {
+                stage.Party.AddRange(party);
+                stage.DrawnTargets.AddRange(party);
+                stage.DrawnCastings.AddRange(castings);
+                stage.LongPlan.AddRange(castings);
+                stage.DrawnHidden = hidden;
+                stage.StoredDiff = string.Empty;
+            };
+            fill(record.Full, new[] { "a", "b", "c" }, PartyChangeRecord.LongCastings, 0);
+            fill(record.Away, new[] { "a" }, new[] { PartyChangeRecord.Stays }, 2);
+            // The game appends a member who returns: order is not a finding.
+            fill(record.Back, new[] { "a", "c", "b" }, PartyChangeRecord.LongCastings, 0);
+            record.Detached.AddRange(new[] { "b", "c" });
+            record.DrawnBeforeAwayQuestion.AddRange(new[] { "a", "b", "c" });
+            record.DrawnBeforeBackQuestion.Add("a");
+            record.SavedPlanRows.AddRange(PartyChangeRecord.AllCastings);
+            return record;
+        }
+
+        private static void TestPartyScenarioJudgement()
+        {
+            if (GoodPartyRecord().Violations().Count != 0)
+                throw new InvalidOperationException("A clean party run is refused: " +
+                    string.Join("|", GoodPartyRecord().Violations().ToArray()));
+            if (new PartyChangeRecord().Violations().Count == 0)
+                throw new InvalidOperationException("A party run that observed nothing passes.");
+            var spoiled = new Dictionary<string, Action<PartyChangeRecord>>
+            {
+                { "party:nobody-detached", r => r.Detached.Clear() },
+                { "party:away-not-the-remaining-members", r => r.Away.Party.Add("b") },
+                { "party:back-not-the-full-party", r => r.Back.Party.Remove("b") },
+                // The reviewed defect: the dialog closes over the older picture.
+                { "away:drawn-party-is-not-the-party", r => r.Away.DrawnTargets.Add("b") },
+                { "back:drawn-castings:party-stays", r => r.Back.DrawnCastings.RemoveRange(1, 2) },
+                { "away:drawn-hidden:0", r => r.Away.DrawnHidden = 0 },
+                { "away:long-plan:party-stays,party-caster-away",
+                    r => r.Away.LongPlan.Add(PartyChangeRecord.CasterAway) },
+                { "away:stored-plan:lost:party-caster-away", r => r.Away.StoredDiff = "lost:party-caster-away" },
+                { "back:stored-plan:not-read", r => r.Back.StoredDiff = null },
+                { "clear-away:picture-was-not-the-older-one", r => r.DrawnBeforeAwayQuestion.Remove("b") },
+                { "clear-back:question-not-shown", r => r.BackQuestionShown = false },
+                { "clear-away:not-cancelled", r => r.AwayQuestionCancelled = false },
+                { "saved-plan:rows:party-stays", r => r.SavedPlanRows.RemoveRange(1, 3) },
+                { "saved-plan:not-closed", r => r.SavedPlanClosed = false },
+                { "workspace-not-closed", r => r.WorkspaceClosed = false },
+                { "party:control-missing:HiddenPlan", r => r.Failures.Add("party:control-missing:HiddenPlan") }
+            };
+            foreach (KeyValuePair<string, Action<PartyChangeRecord>> shape in spoiled)
+            {
+                PartyChangeRecord record = GoodPartyRecord();
+                shape.Value(record);
+                if (!record.Violations().Contains(shape.Key))
+                    throw new InvalidOperationException("The party run was not refused with " + shape.Key + ": " +
+                        string.Join("|", record.Violations().ToArray()));
+            }
+        }
+
+        // No game here: the request the launcher writes, and source wiring.
+        private static void TestPartyScenarioAdmission()
+        {
+            const string scenario = "live-workspace-party";
+            if (!RuntimeTestProtocol.IsPartyScenario(scenario) || !RuntimeTestProtocol.IsWorkspaceScenario(scenario) ||
+                !RuntimeTestProtocol.IsNoInputWorkspaceScenario(scenario) ||
+                RuntimeTestProtocol.IsPhysicalWorkspaceScenario(scenario) ||
+                RuntimeTestProtocol.IsAdvancedFamilyScenario(scenario) ||
+                RuntimeTestProtocol.IsCastingQualificationScenario(scenario))
+                throw new InvalidOperationException("The party scenario is classified wrongly.");
+            JObject launcher = JObject.Parse(File.ReadAllText(Path.Combine(FindRepositoryRoot(), "tests",
+                "KingmakerBuffPlanner.Tests", "Fixtures", "kbp042-removal-01-runtime-request.json")));
+            int serial = 0;
+            Func<Action<JToken>, string> admit = change =>
+            {
+                string id = "party-scenario-" + ++serial;
+                string directory = Path.Combine(_protocolEvidenceRoot, id);
+                Directory.CreateDirectory(directory);
+                var request = (JObject)launcher.DeepClone();
+                request["runId"] = id;
+                request["scenario"] = scenario;
+                request["evidenceDirectory"] = directory;
+                request["expectedCommit"] = BuildInfo.Commit;
+                request["expectedModVersion"] = BuildInfo.Version;
+                ((JObject)request["parameters"]).Remove("physicalExpectation");
+                if (change != null) change(request["parameters"]);
+                string path = Path.Combine(directory, "runtime-request.json");
+                File.WriteAllText(path, request.ToString());
+                string rejection;
+                return ReadProtocol(new[] { "Kingmaker.exe", RuntimeTestProtocol.ActivationFlag, path },
+                    out rejection) == null ? rejection : string.Empty;
+            };
+            string accepted = admit(null);
+            if (accepted.Length != 0)
+                throw new InvalidOperationException("The party scenario request is rejected: " + accepted);
+            if (admit(p => p["cfAllowance"] = "{}") != "invalid-request:live-save-parameters" ||
+                admit(p => p["workingSaveName"] = "Felix main campaign") != "invalid-request:live-save-names" ||
+                admit(p =>
+                {
+                    p["workingSaveName"] = "KBP_ADVANCED_WORKING";
+                    p["baselineSaveName"] = "KBP_ADVANCED_BASELINE";
+                }) != "invalid-request:live-save-family-scenario")
+                throw new InvalidOperationException("The party scenario admits an allowance or another save.");
+
+            string runtime = Path.Combine(FindRepositoryRoot(), "src", "KingmakerBuffPlanner", "RuntimeTesting");
+            string host = File.ReadAllText(Path.Combine(runtime, "RuntimeTestHost.cs"));
+            string party = File.ReadAllText(Path.Combine(runtime, "RuntimePartyChangeHost.cs"));
+            foreach (string route in new[]
+                {
+                    "_liveUiPhase = PartyScenarioPrePhase;", "_liveUiPhase = PartyScenarioOpenPhase;",
+                    "return UpdatePartyScenarioBeforeOpen();", "return UpdatePartyScenarioOpened();"
+                })
+                if (host.IndexOf(route, StringComparison.Ordinal) < 0)
+                    throw new InvalidOperationException("The host does not route the party scenario: " + route);
+            foreach (string forbidden in new[]
+                { "SaveGame", "RequestPhysical(", "ArmCastingFirstGrant", "PressRoutineForRuntime", "PressPartyControl(\"Clear\")" })
+                if (party.IndexOf(forbidden, StringComparison.Ordinal) >= 0)
+                    throw new InvalidOperationException("The party scenario must not use " + forbidden + ".");
         }
     }
 }

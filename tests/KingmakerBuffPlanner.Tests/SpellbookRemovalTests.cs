@@ -382,7 +382,8 @@ namespace KingmakerBuffPlanner.Tests
             string native = File.ReadAllText(Path.Combine(runtime, "RuntimeNativeUiHost.cs"))
                 .Replace("\r\n", "\n");
             var phases = new Dictionary<int, string>();
-            foreach (string source in new[] { host, removal, native })
+            string party = File.ReadAllText(Path.Combine(runtime, "RuntimePartyChangeHost.cs"));
+            foreach (string source in new[] { host, removal, native, party })
             {
                 foreach (System.Text.RegularExpressions.Match match in
                     System.Text.RegularExpressions.Regex.Matches(source,
@@ -400,7 +401,8 @@ namespace KingmakerBuffPlanner.Tests
             foreach (string required in new[]
             {
                 "HoverScenarioPhase", "HoverReopenPhase", "RemovalScenarioPrePhase",
-                "RemovalScenarioOpenPhase", "NativeUiPrePhase", "NativeUiOpenPhase"
+                "RemovalScenarioOpenPhase", "PartyScenarioPrePhase", "PartyScenarioOpenPhase",
+                "NativeUiPrePhase", "NativeUiOpenPhase"
             })
                 if (!phases.Values.Contains(required))
                     throw new InvalidOperationException("Named live UI phase is missing: " + required + ".");
@@ -409,6 +411,10 @@ namespace KingmakerBuffPlanner.Tests
                     @"_liveUiPhase == RemovalScenarioPrePhase &&\s*RuntimeTestProtocol\.IsRemovalScenario") ||
                 !System.Text.RegularExpressions.Regex.IsMatch(host,
                     @"_liveUiPhase == RemovalScenarioOpenPhase &&\s*RuntimeTestProtocol\.IsRemovalScenario") ||
+                !System.Text.RegularExpressions.Regex.IsMatch(host,
+                    @"_liveUiPhase == PartyScenarioPrePhase &&\s*RuntimeTestProtocol\.IsPartyScenario") ||
+                !System.Text.RegularExpressions.Regex.IsMatch(host,
+                    @"_liveUiPhase == PartyScenarioOpenPhase &&\s*RuntimeTestProtocol\.IsPartyScenario") ||
                 !System.Text.RegularExpressions.Regex.IsMatch(host,
                     @"_liveUiPhase == NativeUiPrePhase &&\s*RuntimeTestProtocol\.IsNativeUiScenario") ||
                 !System.Text.RegularExpressions.Regex.IsMatch(host,

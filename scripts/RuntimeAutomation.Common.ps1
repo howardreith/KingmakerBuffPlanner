@@ -190,7 +190,7 @@ function New-KbpRuntimeRequest {
         [ValidateSet('native-only', 'call-of-the-wild', 'human-reproduction', 'full-user', 'advanced-gunslinger-0136')][string]$ProfileId = 'native-only',
         [object[]]$ExpectedOptionalMods = @(), [string[]]$ExpectedBlueprintGuids = @(),
         [hashtable]$Parameters = @{}, $ExpectedLoader,
-        [ValidateSet('mod-load-smoke', 'native-buff-catalog', 'ui-root-smoke', 'live-ui-bootstrap', 'ui-native-contract-probe', 'final-no-save-core', 'performance-probe', 'launch-render-diagnostic', 'menu-input-diagnostic', 'live-workspace-qual', 'live-workspace-reload', 'live-workspace-import', 'live-workspace-manual', 'live-cast-probe-select', 'live-cast-probe', 'live-advanced-inspect', 'live-cast-qual-select', 'live-cast-qual', 'live-classic-select', 'live-classic-cast', 'live-workspace-physical', 'live-workspace-removal', 'live-workspace-native-ui', 'live-heroism-fixture-prepare')][string]$Scenario = 'mod-load-smoke')
+        [ValidateSet('mod-load-smoke', 'native-buff-catalog', 'ui-root-smoke', 'live-ui-bootstrap', 'ui-native-contract-probe', 'final-no-save-core', 'performance-probe', 'launch-render-diagnostic', 'menu-input-diagnostic', 'live-workspace-qual', 'live-workspace-reload', 'live-workspace-import', 'live-workspace-manual', 'live-cast-probe-select', 'live-cast-probe', 'live-advanced-inspect', 'live-cast-qual-select', 'live-cast-qual', 'live-classic-select', 'live-classic-cast', 'live-workspace-physical', 'live-workspace-removal', 'live-workspace-party', 'live-workspace-native-ui', 'live-heroism-fixture-prepare')][string]$Scenario = 'mod-load-smoke')
     # This ValidateSet must equal the launcher's -Scenario set exactly
     # (Test-RuntimeHarness builds a request for every launcher scenario).
     return [ordered]@{
@@ -1775,6 +1775,41 @@ function Assert-KbpScenarioOutcome {
         Assert-KbpRemovalEvidence -Record $record -Path $path -Label 'removal scenario run'
         return
     }
+    if ($scenario -ceq 'live-workspace-party') {
+        # The host's own rules are PartyChangeRecord.Violations; this repeats
+        # the ones a PASS stands on, from the record's own fields.
+        $path = Join-Path $directory 'party-change.json'
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw 'Party scenario evidence is missing.' }
+        $record = Read-KbpJson $path
+        $joined = { param($Values) (@($Values | ForEach-Object { [string]$_ } | Sort-Object) -join ',') }
+        $detached = @($record.detached | ForEach-Object { [string]$_ })
+        $remaining = @($record.full.party | Where-Object { $detached -cnotcontains [string]$_ })
+        $long = 'party-caster-away,party-stays,party-target-away'
+        $consistent = [string]$record.runId -ceq [string]$Request.runId -and
+            [string]$record.standIn -clike 'stand-in:*' -and
+            @($record.violations).Count -eq 0 -and @($record.failures).Count -eq 0 -and
+            $null -ne $record.runsStarted -and [int]$record.runsStarted -eq 0 -and
+            $detached.Count -gt 0 -and $remaining.Count -gt 0 -and
+            (& $joined $record.away.party) -ceq (& $joined $remaining) -and
+            (& $joined $record.back.party) -ceq (& $joined $record.full.party) -and
+            (& $joined $record.drawnBeforeAwayQuestion) -ceq (& $joined $record.full.party) -and
+            (& $joined $record.drawnBeforeBackQuestion) -ceq (& $joined $record.away.party) -and
+            [bool]$record.awayQuestionShown -and [bool]$record.awayQuestionCancelled -and
+            [bool]$record.backQuestionShown -and [bool]$record.backQuestionCancelled -and
+            (& $joined $record.savedPlanRows) -ceq "party-both-away,$long" -and
+            [bool]$record.savedPlanClosed -and [bool]$record.workspaceClosed
+        foreach ($expected in @(@('full', $long, 0), @('away', 'party-stays', 2), @('back', $long, 0))) {
+            $stage = $record.($expected[0])
+            $consistent = $consistent -and $null -ne $stage -and
+                (& $joined $stage.drawnTargets) -ceq (& $joined $stage.party) -and
+                (& $joined $stage.drawnCastings) -ceq $expected[1] -and
+                (& $joined $stage.longPlan) -ceq $expected[1] -and
+                $null -ne $stage.drawnHidden -and [int]$stage.drawnHidden -eq $expected[2] -and
+                $null -ne $stage.storedDiff -and [string]$stage.storedDiff -ceq ''
+        }
+        if (-not $consistent) { throw "The party scenario run is inconsistent with a PASS: $path" }
+        return
+    }
     if ($scenario -ceq 'live-workspace-physical' -and
         [string]$Request.parameters.physicalExpectation -ceq 'spellbook') {
         Assert-KbpSpellbookEntryOutcome -Request $Request
@@ -2457,13 +2492,13 @@ function Get-KbpProtectedSavePolicy {
         @('live-cast-qual', 'live-cast-qual-select', 'live-advanced-inspect', 'live-cast-probe',
             'live-workspace-reload', 'live-workspace-import', 'live-classic-select',
             'live-classic-cast', 'live-workspace-physical', 'live-workspace-removal',
-            'live-workspace-native-ui') -ccontains $Scenario
+            'live-workspace-party', 'live-workspace-native-ui') -ccontains $Scenario
     return [pscustomobject]@{
         allowedChanged = if ($strict) { @() } else { @($WorkingFileName) }
         newFilesBlocking = $FixtureFamily -ceq 'Advanced' -or
             @('live-cast-qual', 'live-cast-probe', 'live-workspace-reload', 'live-workspace-import',
                 'live-classic-cast', 'live-workspace-physical', 'live-workspace-removal',
-                'live-workspace-native-ui', 'live-heroism-fixture-prepare') -ccontains $Scenario
+                'live-workspace-party', 'live-workspace-native-ui', 'live-heroism-fixture-prepare') -ccontains $Scenario
     }
 }
 
