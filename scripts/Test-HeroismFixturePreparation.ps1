@@ -83,4 +83,14 @@ Refused { Restore-KbpHeroismWorkingBackup $working $evidence $original 'test' $b
 Write-KbpJsonAtomic $recordPath ([ordered]@{ schemaVersion=1; runId='test'; workingSha256Before=$original
     nativeTemporaryFileName=(Split-Path -Leaf $working) })
 Refused { Restore-KbpHeroismWorkingBackup $working $evidence $original 'test' $before }
+Assert-KbpHeroismWorkingPath $working
+$linkedSaves = Join-Path $fixture 'linked-saves'
+cmd /c mklink /J "$linkedSaves" "$saves" | Out-Null
+if (-not (Test-Path -LiteralPath $linkedSaves)) { throw 'No junction.' }
+Refused { Assert-KbpHeroismWorkingPath (Join-Path $linkedSaves (Split-Path -Leaf $working)) }
+[IO.Directory]::Delete($linkedSaves)
+$launcher = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Invoke-KingmakerRuntimeTest.ps1'))
+$checkedAt = $launcher.IndexOf('Assert-KbpHeroismWorkingPath $savePair.working.path')
+if ($checkedAt -lt 0 -or $checkedAt -gt $launcher.IndexOf("'Deploy-Local.ps1'")) { throw 'The launcher does not check the save folder before it deploys.' }
+$script:passed++
 Write-Host "Heroism fixture backup/rollback/policy/evidence: PASS=$script:passed FAIL=0 (isolated offline files; no native qualification)."

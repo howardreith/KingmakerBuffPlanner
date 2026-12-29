@@ -1,5 +1,11 @@
 Set-StrictMode -Version Latest
 
+# Before anything is deployed: a recovery puts no save back through a link.
+function Assert-KbpHeroismWorkingPath([string]$WorkingPath) {
+    $link = Find-KbpLinkedPath $WorkingPath
+    if ($link) { throw "Heroism preparation needs the save folder itself, not a link: $link" }
+}
+
 function Save-KbpHeroismWorkingBackup {
     param([string]$WorkingPath, [string]$EvidenceDirectory, [string]$ExpectedSha256, [string]$RunId)
     if ((Split-Path -Leaf $WorkingPath) -cnotmatch '^Manual_[0-9]+_KBP_AUTOMATION_WORKING\.zks$') {

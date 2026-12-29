@@ -351,6 +351,7 @@ $savePair = if ($Scenario -ceq 'live-ui-bootstrap' -or $Scenario -ceq 'live-work
     $Scenario -ceq 'live-workspace-removal' -or $Scenario -ceq 'live-workspace-native-ui' -or
     $Scenario -ceq 'live-heroism-fixture-prepare') {
     Get-KbpDisposableSavePair -Family $FixtureFamily } else { $null }
+if ($Scenario -ceq 'live-heroism-fixture-prepare') { Assert-KbpHeroismWorkingPath $savePair.working.path }
 $advancedBinding = if ($FixtureFamily -ceq 'Advanced') { Assert-KbpAdvancedFixtureBinding -Pair $savePair } else { $null }
 $advancedInspectionRunId = if ($FixtureFamily -ceq 'Advanced' -and $Scenario -ceq 'live-cast-qual') {
     Assert-KbpAdvancedInspectionPassed -Binding $advancedBinding -Pair $savePair `
