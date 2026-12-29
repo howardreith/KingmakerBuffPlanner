@@ -228,8 +228,8 @@ identical before and after.
 `scripts/Test-AdministrativeClosure.ps1` builds a run in a disposable folder
 with the production recovery code, removes what the lab lost, and exercises
 closing, admission and a complete following transaction. It never uses the lab.
-Every refusal is checked to leave the fixture byte-identical, or, where the
-test itself changes the fixture during the closing, to leave no record. Those
+The refusal cases check that the fixture stays byte-identical, or, where the
+test itself changes the fixture during the closing, that no record is left. Those
 tests start other activity at four moments: the first look at the display, the
 last comparison, the look after it, and the look just before the record, and
 once more during the last search of the history. Each must have happened, and
