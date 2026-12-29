@@ -34,7 +34,7 @@ namespace KingmakerBuffPlanner.Tests
             Run("current-party-stand-in-sees-back-late", TestStandInSeenBackLate);
             Run("current-party-resources-after-a-party-change", () => TestResourcesAfterPartyChange(root));
             Run("current-party-failing-reader-costs-only-the-count", () => TestFailingReader(root));
-            Run("spellbook-removal-announcement-is-read-from-the-notice", TestRemovalAnnouncement);
+            Run("spellbook-removal-announcement-is-recognised", TestRemovalAnnouncement);
         }
 
         // What the member reader can say, and what discovery can return,
@@ -499,12 +499,20 @@ namespace KingmakerBuffPlanner.Tests
             game.Breaks = call => { if (call == "detach:cleric") game.Unreadable = true; return call == "detach:cleric"; };
             string thrown = null;
             try { change.Take(Leaving); } catch (InvalidOperationException exception) { thrown = exception.Message; }
-            Expect(thrown == "detach:cleric" && change.Moved.SequenceEqual(new[] { "cleric" }) && change.Errors.Count == 1,
+            Expect(thrown == "detach:cleric" && change.Moved.Count == 0 && change.Errors.Count == 1,
                 "the first error is lost: " + thrown);
             Expect(!change.Restore() && change.Unresolved.Count != 0, "settled without reading");
             game.Unreadable = false;
             game.Breaks = call => false;
             Expect(change.Restore() && game.State() == new FakeParty().State() && game.Count("attach:cleric") == 1, "then: " + game.State());
+            // Refused, and nobody could see it: not said to have left.
+            var refused = new FakeParty();
+            var unsure = new StandInPartyChange(refused);
+            refused.Refuses = call => { refused.Unreadable = call == "detach:cleric"; return refused.Unreadable; };
+            ExpectThrows(() => unsure.Take(Leaving), "went on after a refusal");
+            refused.Unreadable = false;
+            Expect(unsure.Moved.Count == 0 && unsure.Restore() && refused.State() == new FakeParty().State() &&
+                refused.Count("attach:cleric") == 0, "claimed to have left: " + refused.State());
             // An error from before the end is in the record all the same.
             PartyChangeRecord record = GoodPartyRecord();
             Expect(new PartyScenarioEnd(record, () => null, () => { }) { Party = change }.End(null) && change.Errors.Count != 0 &&
@@ -603,7 +611,7 @@ namespace KingmakerBuffPlanner.Tests
             // Neither a disabled nor an unloaded mod gets another update.
             string main = WithoutComments(ProductionSource("Main.cs")), over = MemberBody(main, "private static void EndRuntimeTest(");
             int shutdown = over.IndexOf("_runtimeTest.Shutdown(reason);", StringComparison.Ordinal);
-            Expect(shutdown >= 0 && shutdown < over.IndexOf("_runtimeTest.Update();", StringComparison.Ordinal) &&
+            Expect(shutdown >= 0 && shutdown < over.IndexOf("if (_runtimeTest.Update()) _runtimeTest = null;", StringComparison.Ordinal) &&
                 MemberBody(main, "private static bool OnToggle(").Contains("if (!value) EndRuntimeTest(") &&
                 MemberBody(main, "private static bool OnUnload(").Contains("EndRuntimeTest("), "a run that was switched off leaves no result");
         }

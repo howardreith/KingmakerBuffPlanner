@@ -310,7 +310,7 @@ namespace KingmakerBuffPlanner.RuntimeTesting
             return false;
         }
 
-        // The planner is open: its footer must announce no removal; then the
+        // The planner is open: its notice must announce no removal; then the
         // production close releases the input lease.
         private bool UpdateRemovalScenarioOpened()
         {
@@ -554,13 +554,13 @@ namespace KingmakerBuffPlanner.RuntimeTesting
             return string.Empty;
         }
 
-        // The planner opened after the press: whether its footer announces a
+        // The planner opened after the press: whether its notice announces a
         // removal, read from the view the player sees.
         private void RecordRemovalNotice(CastingWorkspaceScreenView view)
         {
-            string footer = view == null ? null : view.FooterResultTextForRuntime;
-            _physicalRecord.RemovalFooter = footer;
-            _physicalRecord.RemovalNoticeShown = PhysicalWorkspaceRecord.AnnouncesRemoval(footer);
+            string shown = view == null ? null : view.FooterResultTextForRuntime;
+            _physicalRecord.RemovalFooter = shown;
+            _physicalRecord.RemovalNoticeShown = PhysicalWorkspaceRecord.AnnouncesRemoval(shown);
             CaptureScreenshot(Path.Combine(_request.EvidenceDirectory, "physical-removal-notice.png"));
         }
     }

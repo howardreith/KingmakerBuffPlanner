@@ -174,7 +174,7 @@ namespace KingmakerBuffPlanner.RuntimeTesting
         // game's own spend (the spell spent with, slots before and after,
         // S and T still known); the castings authored, what the HUD press
         // removed, what the stored plan holds after it, the archive, the
-        // notice and whether the opened planner's footer shows it.
+        // notice and whether the opened planner's header shows it.
         public List<string> RemovalAuthored { get; } = new List<string>();
         public string RemovalKnownCaster { get; set; }
         public string RemovalKnownBook { get; set; }
@@ -196,16 +196,17 @@ namespace KingmakerBuffPlanner.RuntimeTesting
         public List<string> RemovalRemoved { get; } = new List<string>();
         public bool RemovalArchived { get; set; }
         public List<string> RemovalStored { get; } = new List<string>();
+        // The header notice's text; the name is from when it was in the footer.
         public string RemovalFooter { get; set; }
         public bool RemovalNoticeShown { get; set; }
 
-        // Whether a footer tells the player that castings were removed, by the
+        // Whether a notice tells the player that castings were removed, by the
         // fixed end of either removal message; whatever the session itself says.
-        internal static bool AnnouncesRemoval(string footer)
+        internal static bool AnnouncesRemoval(string notice)
         {
-            return !string.IsNullOrEmpty(footer) && new[] { "spellbook.removal.durable", "spellbook.removal.unsaved" }
+            return !string.IsNullOrEmpty(notice) && new[] { "spellbook.removal.durable", "spellbook.removal.unsaved" }
                 .Select(key => PlannerText.Get(key, "\n", "\n")).Select(text => text.Substring(text.LastIndexOf('\n') + 1).Trim())
-                .Any(end => footer.IndexOf(end, StringComparison.Ordinal) >= 0);
+                .Any(end => notice.IndexOf(end, StringComparison.Ordinal) >= 0);
         }
         // "Readiness:reasons" of the forgotten spell's castings. Admission is
         // what the Long press's own gate decided. The other two are compiled

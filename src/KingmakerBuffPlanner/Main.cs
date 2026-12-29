@@ -127,7 +127,8 @@ namespace KingmakerBuffPlanner
             if (_runtimeTest == null) return;
             try { _runtimeTest.Shutdown(reason); }
             catch (Exception exception) { _log.Error("[KBP-PROBE] shutdown failed:" + reason, exception); }
-            try { _runtimeTest.Update(); }
+            // Then it is over: nothing may follow what that result says.
+            try { if (_runtimeTest.Update()) _runtimeTest = null; }
             catch (Exception exception) { _log.Error("[KBP-PROBE] shutdown result failed:" + reason, exception); }
         }
 

@@ -67,7 +67,13 @@ namespace KingmakerBuffPlanner.RuntimeTesting
                 _taken.Add(id);
                 _owed.Add(id);
                 try { _game.Detach(id); }
-                finally { if (!SeenBack(id)) Moved.Add(id); }
+                finally
+                {
+                    // Not known either way: still owed, but not said to be gone.
+                    bool? here = IsHere(id);
+                    if (here == true) _owed.Remove(id);
+                    else if (here == false) Moved.Add(id);
+                }
                 if (!Moved.Contains(id)) throw new InvalidOperationException("party:not-detached:" + id);
             }
             RequireSession();
@@ -133,19 +139,25 @@ namespace KingmakerBuffPlanner.RuntimeTesting
             SeenBack(id);
         }
 
-        // In the party, so owed no more. Another session's party says nothing
-        // about it, a list that cannot be read shows nobody, and neither ever
-        // hides the error of the call before it.
+        // In the party, so owed no more.
         private bool SeenBack(string id)
         {
-            try { if (!SameSession() || !_game.Attached().Contains(id)) return false; }
+            bool back = IsHere(id) == true;
+            if (back) _owed.Remove(id);
+            return back;
+        }
+
+        // Null when it cannot be seen: another session's party says nothing
+        // about it, and a list that cannot be read never hides the error of
+        // the call before it.
+        private bool? IsHere(string id)
+        {
+            try { return SameSession() ? _game.Attached().Contains(id) : (bool?)null; }
             catch (Exception exception)
             {
                 Errors.Add("party:not-read:" + id + ":" + exception.GetType().Name + ":" + exception.Message);
-                return false;
+                return null;
             }
-            _owed.Remove(id);
-            return true;
         }
 
         private bool AnotherSession()
