@@ -119,7 +119,10 @@ runs in `RuntimeSpellbookRemovalHost`.
 - The no-input scenario `live-workspace-removal` presses through
   `BuffPlannerUiRoot.PressRoutineForRuntime`, the HUD button's own entry.
   It exists for desktops where the game cannot take the foreground.
-- Both write the same removal fields (`AddRemovalFields`). The launcher
+- `live-workspace-party` (`RuntimePartyChangeHost`, rules in the Unity-free
+  `PartyChangeRecord`) changes the party under the open planner in memory. It
+  is a labelled stand-in for a capital visit and presses no routine.
+- The two removal runs write the same removal fields (`AddRemovalFields`). The launcher
   re-reads them through one `Assert-KbpRemovalEvidence`.
 - The host's request validation and the launcher share one expectation list,
   held equal by `physical-expectation-launcher-host-parity`. Routing is the

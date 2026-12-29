@@ -243,7 +243,8 @@ for example when one of them is alone in the capital.
   party**, and running it casts nothing. You can still add castings.
 - **Clear plan** clears every routine and says how many hidden castings that
   includes. One **Undo** restores them all. If the party changes before you
-  confirm, or cannot be read, nothing is cleared and you are asked again.
+  confirm, nothing is cleared and you are asked again. If the planner cannot
+  read the party, you cannot edit the plan until it can. **Undo** still works.
 - **Needs a caster** now means only that no caster was ever chosen. Someone
   who is here but cannot cast (no slots left, spell not known, target
   unconscious) is still shown with the real reason.

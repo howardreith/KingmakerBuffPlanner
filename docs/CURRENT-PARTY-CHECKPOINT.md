@@ -1,9 +1,11 @@
 # Castings for the current party
 
-Local development checkpoint, 2026-12-28, first review corrected 2026-12-29. Branch
+Local development checkpoint, 2026-12-28, both reviews corrected 2026-12-29. Branch
 `codex/kingmaker-buff-planner-current-party` from `origin/main` `788ced0`
 (0.6.25, version unchanged). Product `57ca702` (current party), `a1dd17b`
-(forgotten known spells) and `07d84ae` (review corrections). Merge, version, tag and release are separate tasks.
+(forgotten known spells), `07d84ae` (first review) and `340440a` (second
+review). `e64d234` adds a runtime scenario and changes no player behaviour.
+Merge, version, tag and release are separate tasks.
 
 ## Player report
 
@@ -71,7 +73,39 @@ fixture. The "now" row drives the HUD's extracted refresh class. A source
 check ties the controller's frame path to it, because Unity objects cannot run
 offline.
 
-## Evidence (all offline, on DATA)
+## Second review of PR #36 (`340440a`)
+
+| Finding on `cd78dae` | Now |
+| --- | --- |
+| Clear plan read the party afresh for its question, but Cancel left the older graph on screen. The next click followed the new party | `WorkspaceDisplaySnapshot` owns what is drawn. A fresh party is drawn before the dialog covers the graph and again when the dialog ends. Every click is decided by the drawn snapshot |
+| If discovery failed, Clear plan's own recovery read it again and threw | The last picture stays for reading. No question opens, no edit goes through, the notice says why, and the next successful read asks anew. Undo, save recovery and closing still work |
+| Removing the last repair entry after a refused run left the deleted buff selected | The selection settles after problem navigation ends, in the same draw |
+| A failed save in the complete-plan list said to close "Resources" | "Close this window to ...", in both languages |
+| The HUD tooltip kept the old casting mode until hover | The mode is part of the compared state |
+
+## Evidence for the second review (offline, on DATA)
+
+| Check | Result |
+| --- | --- |
+| New regressions on `cd78dae` | Failed as reported: Cancel, Escape and an expired question left line #12 undrawn; "Discovery has not produced a party model yet."; the deleted buff still selected; "Close Resources to Retry save."; "instant mode" kept. A refused confirmation already redrew and passed |
+| Complete offline suite at `e64d234` | 962 passed, 0 failed |
+| `Test-Development.ps1` at `e64d234` | 260 passed, 0 failed. Per prefix: `current-party-` 40, `clear-` 17, `autosave-` 4, `controller-` 52, `hud-` 7, `catalog-` 11, `blocked-navigation-` 20, `localization-` 14, `persistence-` 1, `spellbook-` 30, `settings-page-` 1, `footer-` 12, `planner-escape-` 1, `casting-workspace-` 12, `workspace-` 8, `native-ui` 13, `native-hud` 3, `policy-` 2, `player-facing` 2, `acknowledge-` 1, `failed-flush` 1, `physical-` 8. `catalogue-` and `problem-navigation-` match no test; `catalog-` and `blocked-navigation-` are the registered names |
+| Source and package validation | 47/0, 13/0 |
+| Localization catalogs | 1128 keys in each language, no errors |
+| Runtime harness, display recovery, launcher arguments | 38/0, 16/0, 40/0 |
+| Launcher meta-test, scratch copy | Partial. The checks it reached passed at `e64d234`, including 14 launcher refusals and one accepted and 16 refused `live-workspace-party` records. Three layers that start the launcher were skipped because of the lab transaction: `-File -WhatIf`, the refused `-File` run and the selection-only probe `-WhatIf`. Its closing "PASS=13" line does not account for them |
+| `Test-DevelopmentSelector.ps1` | Still fails: its copied fixture lacks `Assert-KbpLocalBuildConfiguration`. Same script as on main |
+
+Clean build at `e64d234`: DLL
+`fe3d3464030475ee4e9eb86805638c39483c02a79b28384cd15e88cd99663eef`, MVID
+`3440c500-626f-40ea-979f-86b92cdfac65`, package
+`0410158d08351620859be45af46f510eb0a93e30ed6a167d983e3ecc78ef5d6f`.
+
+Cancel, Escape and Back share one method. The offline test drives the session,
+the snapshot and the input gate; a source check ties the screen to them,
+because Unity objects cannot run offline.
+
+## Evidence for the first review (offline, on DATA)
 
 | Check | Result |
 | --- | --- |
@@ -95,44 +129,37 @@ Clean build at `07d84ae`: DLL
 
 ## Lab transaction `zhcn19-zh-auto-01`, read-only comparison 2026-12-29
 
-Admission refuses every guarded run while it is `ModsRestoredPendingDisplay`.
-A 1920x1080 desktop alone would not complete it. In the order the recovery
-procedure checks:
-
-| Requirement | Today |
-| --- | --- |
-| Deployment lock owned by the run | **First mismatch: `runtime-state/deployment.lock` is absent** |
-| Run evidence (`run-completion.json`, `protected-saves.json`) | Absent. The lab's `runtime-evidence` folder no longer exists |
-| Protected saves | Match: 95 of 95 files, none new, removed or changed |
-| Game registry | 4 values differ: two screen resolution values, two Unity session counters |
-| Display | 1920x1200, recorded 1920x1080, one monitor |
-| Original Mods manifest | 1134 files then and now. 13 differ, all per-mod settings or `loaded_blueprints.txt` |
-| Retained candidate (`runtime-backups/zhcn19-zh-auto-01`) | Absent. `runtime-backups` is empty |
-
-The folder times suggest the lock went on 2026-11-19 and the backups on
-2026-12-16. Who removed them is not recorded. The registry and Mods differences
-fit ordinary play. Nothing was changed, restored or deleted, and the recovery
-command was not run.
-
-The owner has to decide how this transaction is closed. No existing guarded
-command can close it without its lock and receipts.
+Admission refuses every guarded run while it is `ModsRestoredPendingDisplay`,
+and it can no longer be completed: its deployment lock, receipts and retained
+candidate are gone. Who removed them is not recorded. Draft PR #37 proposes a
+reviewed administrative closure and holds the full comparison
+(`docs/LAB-ADMINISTRATIVE-CLOSURE.md` on that branch). Nothing was closed,
+restored or deleted.
 
 ## Not verified in the game
 
-NOT RUN. Nothing was launched, staged or installed. Still to see:
+NOT RUN. Nothing was launched, staged or installed. Once guarded runs are
+admitted again:
 
-1. A real party transition: full party, one character, full party again, with
-   the hidden count, graph and HUD tooltips at each step.
-2. The hidden-count button and complete-plan list: text fit, pinned headings,
-   scrolling, close and focus return from the first and a later routine, with
-   mouse and controller, in both languages, at 1920x1200 and a smaller size.
-3. A successful quick run with some castings hidden: measured spending and the
-   game log. The locked scenario only proves that nothing is submitted.
-4. `live-workspace-removal`, whose expected result changed.
-5. The Clear button refusing on screen after a party change.
+| To see | Prepared | Still by hand |
+| --- | --- | --- |
+| 1. Party shrinks and forms again | `live-workspace-party` | A real visit to the capital |
+| 2. A successful cast with hidden castings: measured spending and log | Offline only (`current-party-run-casts-only-here-*`). The guarded casting runs accept fixed recipes with an owner allowance, and none has hidden castings | Full party, note slots, leave one caster behind, run Long. Only the present castings' slots drop, the log names no absent caster, and the hidden count stays |
+| 3. The complete-plan list | `live-workspace-party` opens it, checks its four rows and closes it with Escape | Mouse and controller, both languages, 1920x1200 and 1280x720: text fit, pinned headings, scrolling a long plan, focus return |
+| 4. Clear plan after a party change | `live-workspace-party` cancels it twice, each asked in the frame of the change | Escape, Back and a refused confirmation on screen. Failed discovery stays offline only: the game offers no safe way to cause it |
+| 5. `live-workspace-removal` | Exists; its expected result changed in this PR | |
 
-Existing scenarios do not change the party. Items 1 and 3 need a new guarded
-step on `KBP_AUTOMATION_WORKING`, or the owner's own check.
+`live-workspace-party` runs on `KBP_AUTOMATION_WORKING` only, without input,
+casts or saves, and leaves the save folder unchanged. **Its party change is a
+stand-in**, not a capital visit: the game's own `DetachPartyMember`,
+`AttachPartyMember` and `InvalidateCharacterLists`, in memory. It needs two
+characters who know the same free spellbook buff, which the fixture's bard and
+sorcerer do. Its rules are tested offline in C# and in the launcher; the
+sequence itself has never run.
+
+```powershell
+.\scripts\Invoke-KingmakerRuntimeTest.ps1 -Scenario live-workspace-party -TimeoutSeconds 600 -WhatIf
+```
 
 ## Rejected approaches
 
@@ -142,5 +169,5 @@ step on `KBP_AUTOMATION_WORKING`, or the owner's own check.
 
 ## Next action
 
-Owner review of the draft pull request, and an owner decision on closing
-`zhcn19-zh-auto-01`. Then the game checks above.
+Owner review of draft PRs #36 and #37. Then a separate owner decision on
+closing `zhcn19-zh-auto-01`, and the game checks above.
