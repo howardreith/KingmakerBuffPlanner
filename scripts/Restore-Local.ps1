@@ -22,14 +22,17 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'RuntimeAutomation.Common.ps1')
+$namedRegistryKey = -not [string]::IsNullOrEmpty($RegistryKeyPath)
 if ([string]::IsNullOrEmpty($StateRoot)) { $StateRoot = $script:KbpRuntimeStateRoot }
 if ([string]::IsNullOrEmpty($EvidenceRoot)) { $EvidenceRoot = $script:KbpRuntimeEvidenceRoot }
 
 if ([string]::IsNullOrEmpty($StagingRoot)) { $StagingRoot = $script:KbpRuntimeStagingRoot }
 if ([string]::IsNullOrEmpty($BackupRoot)) { $BackupRoot = $script:KbpRuntimeBackupRoot }
-if ([string]::IsNullOrEmpty($RegistryKeyPath)) { $RegistryKeyPath = $script:KbpGameRegistryKey }
-elseif (-not (Test-KbpHarnessTestPath $StateRoot)) { throw 'Only a harness test names another registry key.' }
 if ([string]::IsNullOrEmpty($KingmakerInstallDir)) { $KingmakerInstallDir = Get-KbpGamePath }
+# Each is one folder from here on, wherever .NET or PowerShell would start.
+$StateRoot = Get-KbpAbsolutePath $StateRoot; $EvidenceRoot = Get-KbpAbsolutePath $EvidenceRoot
+$StagingRoot = Get-KbpAbsolutePath $StagingRoot; $BackupRoot = Get-KbpAbsolutePath $BackupRoot
+$KingmakerInstallDir = Get-KbpAbsolutePath $KingmakerInstallDir
 # Another state, staging, backup or evidence folder is a harness test's, and
 # then all of them are, the game included: what is there may be deleted.
 if (-not ((Test-KbpSamePath $StateRoot $script:KbpRuntimeStateRoot) -and (Test-KbpSamePath $StagingRoot $script:KbpRuntimeStagingRoot) -and
@@ -37,7 +40,13 @@ if (-not ((Test-KbpSamePath $StateRoot $script:KbpRuntimeStateRoot) -and (Test-K
     foreach ($named in @($StateRoot, $StagingRoot, $BackupRoot, $EvidenceRoot, $KingmakerInstallDir)) {
         if (-not (Test-KbpHarnessTestPath $named)) { throw "Only a harness test names other roots, all of them its own: $named" }
     }
+    # Never the game's own key: without one of its own, a test has none.
+    if ($namedRegistryKey -and $RegistryKeyPath -cnotmatch '\AHKCU:\\Software\\KbpRecoveryOwnership-[0-9a-f]{32}\z') {
+        throw "A harness test names only a registry key of its own: $RegistryKeyPath"
+    }
 }
+elseif ($namedRegistryKey) { throw 'Only a harness test names another registry key.' }
+else { $RegistryKeyPath = $script:KbpGameRegistryKey }
 $roots = @{ StateRoot = $StateRoot; StagingRoot = $StagingRoot; BackupRoot = $BackupRoot; KingmakerInstallDir = $KingmakerInstallDir }
 
 $statePath = Join-Path $StateRoot ('transactions\' + $RunId + '\transaction.json')
@@ -66,14 +75,14 @@ function Invoke-LocalRecovery {
     if ($RestoreModsOnly -or $null -ne $transaction.PSObject.Properties['modsRecovery']) {
         if ($SkipProtectedSaveComparison -or $CloseUnverifiableComparison) { throw 'Display recovery requires clean save evidence.' }
         . (Join-Path $PSScriptRoot 'RuntimeDisplayRecovery.ps1')
-        $recovered = Invoke-KbpDisplayRecovery $RunId $StateRoot $EvidenceRoot -ModsOnly:$RestoreModsOnly
+        $recovered = Invoke-KbpDisplayRecovery $RunId $StateRoot $EvidenceRoot -ModsOnly:$RestoreModsOnly -KingmakerInstallDir $KingmakerInstallDir
         Write-Host "Mods recovery: run=$RunId phase=$($recovered.status) restorationVerified=$($recovered.restorationVerified)"
         return
     }
 # A display-mode run's saved game registry comes back first (the game must
 # not run); an already restored snapshot is left as it is. Every record of the
 # run is checked before that, as in the launcher's own cleanup.
-$settings = Restore-KbpRunSettings -RunId $RunId -RegistryKeyPath $RegistryKeyPath @roots
+$settings = Restore-KbpRunSettings -RunId $RunId -RegistryKeyPath $RegistryKeyPath -EvidenceRoot $EvidenceRoot @roots
 if ($settings.registry) {
     Write-Host "Game registry restoration: verified=True run=$RunId values=$($settings.restoredValues.Count)"
 }
@@ -115,6 +124,7 @@ if ($pending) {
 if ($pending) {
     $comparison = $null
     try {
+        Restore-KbpPendingFixturePreparation $baselinePath $RunId $evidenceDirectory
         $comparison = Complete-KbpProtectedSaveComparison -BaselinePath $baselinePath -RunId $RunId -EvidenceDirectory $evidenceDirectory `
             -StateRoot $StateRoot
     }
@@ -131,6 +141,7 @@ if ($pending) {
         # last review: tried once more once the game is known to be closed.
         Assert-KbpNotRunning
         try {
+            Restore-KbpPendingFixturePreparation $baselinePath $RunId $evidenceDirectory
             $comparison = Complete-KbpProtectedSaveComparison -BaselinePath $baselinePath -RunId $RunId -EvidenceDirectory $evidenceDirectory `
                 -StateRoot $StateRoot
         }

@@ -38,7 +38,7 @@ $mismatch.virtualLeft = -20  # Same primary size; the whole snapshot matters.
 $passed = 0
 try {
     foreach ($case in @('partial','before-first','after-first','after-second','owner','sentinel','missing',
-        'modified','running','foreign','pending','save-drift','registry','display-flag-as-text','registry-key','baseline-run-as-list','relative-path','status-not-a-text','additional-failure','ordinary','whatif')) {
+        'modified','running','foreign','pending','save-drift','registry','display-flag-as-text','registry-key','sentinel-of-lists','lock-of-lists','another-installation','baseline-run-as-list','relative-path','status-not-a-text','additional-failure','ordinary','whatif')) {
         $script:KbpLabRoot = Join-Path $boundary $case
         $script:KbpRuntimeStateRoot = Join-Path $script:KbpLabRoot 'state'
         $script:KbpRuntimeEvidenceRoot = Join-Path $script:KbpLabRoot 'evidence'
@@ -108,6 +108,9 @@ try {
             'save-drift' { [IO.File]::WriteAllText((Join-Path $saveRoot 'new.zks'),'unexpected'); $rejection='*saves differ*' }
             'display-flag-as-text' { $v=Read-KbpJson $physical; $v.restored='false'; Write-KbpJsonAtomic $physical $v; $rejection='*snapshot file is invalid*' }
             'registry-key' { $v=Read-KbpJson $reg; $v.keyPath='HKCU:\fixture-b'; Write-KbpJsonAtomic $reg $v; $rejection='*Registry snapshot file does not belong*' }
+            'sentinel-of-lists' { $v=Read-KbpJson $sent; $v.runId=@(); $v.token=@(); $v.statePath=@(); Write-KbpJsonAtomic $sent $v; $rejection='*sentinel*' }
+            'lock-of-lists' { $v=Read-KbpJson $lock; $v.runId=@($id); Write-KbpJsonAtomic $lock $v; $rejection='*ownership*' }
+            'another-installation' { $rejection='*gameRoot is not the run*' }
             'baseline-run-as-list' { $v=Read-KbpJson $base; $v.runId=@($id); Write-KbpJsonAtomic $base $v; $rejection='*baseline cannot be read*' }
             'relative-path' { $v=Read-KbpJson $statePath; $v.modsPath='.\Mods'; Write-KbpJsonAtomic $statePath $v; $rejection='*modsPath is not the run*' }
             'status-not-a-text' { $v=Read-KbpJson (Get-ChildItem -LiteralPath $script:KbpRuntimeStateRoot -Filter transaction.json -Recurse).FullName
@@ -116,7 +119,9 @@ try {
         }
         if ($rejection) {
             $before = @(Get-KbpDirectoryManifest $script:KbpLabRoot)
-            Assert-Refuses { Recover } $rejection
+            if ($case -ceq 'another-installation') {
+                Assert-Refuses { Invoke-KbpDisplayRecovery $id $script:KbpRuntimeStateRoot $script:KbpRuntimeEvidenceRoot -ModsOnly -KingmakerInstallDir "$game-b" } $rejection
+            } else { Assert-Refuses { Recover } $rejection }
             Assert-Result (Test-KbpManifestEqual $before @(Get-KbpDirectoryManifest $script:KbpLabRoot)) 'Refusal changed fixture bytes.'
         } elseif ($case -ceq 'whatif') {
             $before = @(Get-KbpDirectoryManifest $script:KbpLabRoot)

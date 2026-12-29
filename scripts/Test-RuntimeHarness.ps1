@@ -2148,7 +2148,7 @@ try {
         Write-KbpJsonAtomic (Join-Path $directory 'transaction.json') ([ordered]@{
             schemaVersion = 1; runId = $Run; status = $Status; lockPath = $own.lockPath; token = 'a' * 32
             gameRoot = $own.gameRoot; modsPath = $own.modsPath; originalBackup = $own.originalBackup; stagedQuarantine = $own.stagedQuarantine
-            stagingRunRoot = $own.stagingRunRoot; originalExisted = $true; originalManifest = @(); stagedManifest = @(); observedStagedManifest = @()
+            stagingRunRoot = $own.stagingRunRoot; originalExisted = $true; originalManifest = @([ordered]@{ path = '.'; kind = 'directory' }); stagedManifest = @(); observedStagedManifest = @()
             stagedMutationObserved = $false; restorationVerified = $Status -ceq 'Restored'; restoredAtUtc = $null })
         return (Save-KbpProtectedSaveBaseline -TransactionDirectory $directory -RunId $Run -Scenario 'live-cast-qual' `
             -FixtureFamily 'Automation' -WorkingFileName 'Manual_2_WORKING.zks' -SaveRoot $RecordedSaveRoot `

@@ -260,6 +260,10 @@ try {
     Test-Refused 'mods-are-a-link' '*is a link to somewhere else*' {
         [IO.Directory]::Move("$game\Mods", "$lab\elsewhere\mods"); Set-Link "$game\Mods" "$lab\elsewhere\mods" }
 
+    Test-Refused 'evidence-is-a-link' '*is a link to somewhere else*' {
+        [IO.Directory]::Move($evidence, "$lab\elsewhere\evidence"); New-File "$lab\evidence\run-b\protected-saves.json" 'canary'
+        Set-Link $evidence "$lab\evidence\run-b" }
+
     # Records of another run, or damaged ones.
     foreach ($case in @(
             @('another-run', '*identity is invalid*', { param($v) $v.runId = 'run-b' }), @('run-lookalike', '*identity is invalid*', { param($v) $v.runId = $lookalike }),
@@ -271,6 +275,9 @@ try {
             @('manifest-missing', '*originalManifest is missing*', { param($v) $v.PSObject.Properties.Remove('originalManifest') }),
             @('manifest-null', '*originalManifest is invalid*', { param($v) $v.originalManifest = $null }),
             @('manifest-empty-object', '*originalManifest is invalid*', { param($v) $v.originalManifest = [pscustomobject]@{} }),
+            @('manifest-empty', '*originalManifest is invalid*', { param($v) $v.originalManifest = @() }),
+            @('manifest-list-of-null', '*originalManifest is invalid*', { param($v) $v.originalManifest = @($null, $null) }),
+            @('manifest-list-of-empty', '*originalManifest is invalid*', { param($v) $v.originalManifest = @([pscustomobject]@{}, [pscustomobject]@{}) }),
             @('manifest-of-numbers', '*originalManifest is invalid*', { param($v) $v.originalManifest = @(1, 2) }),
             @('staged-manifest-missing', '*stagedManifest is missing*', { param($v) $v.PSObject.Properties.Remove('stagedManifest') }),
             @('time-field-missing', '*restoredAtUtc is missing*', { param($v) $v.PSObject.Properties.Remove('restoredAtUtc') }))) {
@@ -304,14 +311,35 @@ try {
         New-File "$evidence\heroism-preparation-transaction.json" '{}'; $script:putBack = 0
         $refusal = Invoke-Automatic -FailedPreparation
         Assert-That (-not $refusal -and $script:putBack -eq 1) "put back $script:putBack / refusal: $refusal"; Assert-Recovered }
-    foreach ($lock in @('gone', 'of-another-run')) {
+    # Its own, once the record is sound again: by the real rollback.
+    Test-Case 'failed-preparation-is-finished-by-hand' {
+        $name = 'Manual_2_KBP_AUTOMATION_WORKING.zks'; New-File "$saves\$name" 'before'
+        $before = Get-KbpSaveFolderSnapshot -SaveRoot $saves
+        [void](Save-KbpProtectedSaveBaseline -TransactionDirectory $directory -RunId $id -Scenario 'live-heroism-fixture-prepare' `
+            -FixtureFamily 'Automation' -WorkingFileName $name -SaveRoot $saves -Snapshot $before)
+        Save-KbpHeroismWorkingBackup -WorkingPath "$saves\$name" -EvidenceDirectory $evidence -ExpectedSha256 $before[$name].sha256 -RunId $id
+        New-File "$saves\$name" 'half prepared'; $script:putBack = 0
+        $sound = [IO.File]::ReadAllText($statePath); Edit-Json $statePath { param($v) $v.token = $null }
+        $refusal = Invoke-Automatic -FailedPreparation
+        Assert-That ($refusal -like '*token is invalid*' -and $script:putBack -eq 0 -and [IO.File]::ReadAllText("$saves\$name") -ceq 'half prepared') "refusal: $refusal"
+        [IO.File]::WriteAllText($statePath, $sound)
+        $refusal = Invoke-Manual; Assert-That (-not $refusal) "refused: $refusal"; Assert-Recovered
+        Assert-That ([IO.File]::ReadAllText("$saves\$name") -ceq 'before' -and (Read-KbpJson "$evidence\heroism-preparation-transaction.json").status -ceq 'RolledBack') 'The half prepared save is still there.'
+        Assert-That (@(Get-ChildItem -LiteralPath $evidence -Filter 'heroism-failed-working-*.zks').Count -eq 1) 'What was replaced was not kept.' }
+    foreach ($lock in @('gone', 'of-another-run', 'of-a-list')) {
         Test-Case "lock-$lock-automatic" {
-            if ($lock -ceq 'gone') { Remove-Item -LiteralPath "$lab\state\deployment.lock" } else { Edit-Json "$lab\state\deployment.lock" { param($v) $v.runId = 'run-b' } }
+            if ($lock -ceq 'gone') { Remove-Item -LiteralPath "$lab\state\deployment.lock" }
+            else { Edit-Json "$lab\state\deployment.lock" { param($v) $v.runId = if ($lock -ceq 'of-a-list') { ,@($id) } else { 'run-b' } } }
+            $registry = Get-RegistryNow
             $refusal = Invoke-Automatic
             Assert-That ($refusal -like '*comparison failed*lock is missing or not this run*withheld*') "refusal: $refusal"
             Assert-That (-not (Read-KbpJson $baselinePath).compared) 'The saves were compared without the lock.'
             $refusal = Invoke-Manual
-            Assert-That ($refusal -like '*recorded as unverifiable:lock-not-held*') "refusal: $refusal"
+            if ($lock -ceq 'gone') { Assert-That ($refusal -like '*recorded as unverifiable:lock-not-held*') "refusal: $refusal" }
+            else {
+                Assert-That ($refusal -like '*game settings are not put back while it stands*') "refusal: $refusal"
+                Assert-That (@(Compare-KbpRegistrySnapshot -Before $registry -After (Get-RegistryNow)).Count -eq 0 -and -not (Read-KbpJson $registryPath).restored) 'The registry of the lock''s holder was changed.'
+            }
             Assert-Neighbours }
     }
     # The folders themselves: only a harness test names others, and all of them.
@@ -328,6 +356,35 @@ try {
             finally { Remove-Item -LiteralPath $outside -Recurse -Force }
         }
     }
+    # .NET and PowerShell start in different folders here.
+    Test-Case 'outside-by-a-relative-path' {
+        $outside = Join-Path ([IO.Path]::GetTempPath()) ('kbp-ownership-' + [Guid]::NewGuid().ToString('N'))
+        $relative = $script:KbpRuntimeStagingRoot.Substring((Get-KbpRepositoryRoot).TrimEnd('\').Length + 1)
+        New-File "$outside\$relative\$id\canary.txt" 'canary'; $current = [Environment]::CurrentDirectory
+        try {
+            Edit-Json $statePath { param($v) $v.stagingRunRoot = "$outside\$relative\$id" }
+            [Environment]::CurrentDirectory = Get-KbpRepositoryRoot; Push-Location -LiteralPath $outside
+            $seams = Get-Seams; $seams.StagingRoot = $relative; $refusal = ''
+            try { & $restoreScript -RunId $id -Confirm:$false @seams *> $null } catch { $refusal = $_.Exception.Message }
+            Assert-That (Test-Path -LiteralPath "$outside\$relative\$id\canary.txt") 'The canary is gone.'
+            Assert-That ($refusal -like 'Only a harness test names other roots*') "refusal: $refusal"
+        }
+        finally { Pop-Location; [Environment]::CurrentDirectory = $current; Remove-Item -LiteralPath $outside -Recurse -Force }
+    }
+    # A test's folders never reach a registry key that is not a test's.
+    foreach ($named in @($null, 'HKCU:\Software\KbpFixtureOfNobody')) {
+        Test-Case "registry-key-$(if ($named) { 'of-nobody' } else { 'not-named' })" {
+            $seams = Get-Seams; $registry = Get-RegistryNow; $refusal = ''
+            if ($named) { $seams.RegistryKeyPath = $named } else { $seams.Remove('RegistryKeyPath') }
+            try { & $restoreScript -RunId $id -Confirm:$false @seams *> $null } catch { $refusal = $_.Exception.Message }
+            Assert-That ($refusal -like $(if ($named) { '*only a registry key of its own*' } else { '*Registry snapshot file does not belong*' })) "refusal: $refusal"
+            Assert-That (@(Compare-KbpRegistrySnapshot -Before $registry -After (Get-RegistryNow)).Count -eq 0) 'The registry was changed.' }
+    }
+    Test-Case 'the-games-key-from-a-test' {
+        # Only the check that comes before any registry access is asked.
+        Edit-Json $registryPath { param($v) $v.keyPath = 'HKCU:\Software\Owlcat Games\Pathfinder Kingmaker' }; $refusal = ''
+        try { [void](Assert-KbpRecoveryRecords -RunId $id -RegistryKeyPath '') } catch { $refusal = $_.Exception.Message }
+        Assert-That ($refusal -like '*Registry snapshot file does not belong*') "refusal: $refusal" }
     # A run that could not be recovered does not start.
     foreach ($bad in @('test.', ('test' + [char]0x130), '..')) {
         Test-Case "deploys-no-run-$([int]$bad[-1])" {
@@ -396,6 +453,11 @@ try {
             @('quarantine-of-another-run-inside', '*quarantine ownership is ambiguous*', {
                 [IO.Directory]::Move("$game\Mods", "$lab\backups\$id\Mods.staged"); [void][IO.Directory]::CreateDirectory("$game\Mods"); [IO.Directory]::Delete("$game\Mods")
                 Edit-Json "$lab\backups\$id\Mods.staged\.kbp-runtime-sentinel.json" { param($v) $v.runId = 'run-b' } }),
+            @('staged-candidate-of-another-run', '*Staged candidate ownership is ambiguous*', {
+                & $unstage; [IO.Directory]::Move("$lab\backups\$id\Mods.original", "$game\Mods"); Edit-Json $statePath { param($v) $v.status = 'Prepared' }
+                Edit-Json "$lab\staging\$id\Mods\.kbp-runtime-sentinel.json" { param($v) $v.runId = 'run-b' } }),
+            @('sentinel-of-empty-lists', '*sentinel does not match*', { Edit-Json "$game\Mods\.kbp-runtime-sentinel.json" { param($v) $v.runId = @(); $v.token = @(); $v.statePath = @() } }),
+            @('sentinel-of-a-list', '*sentinel does not match*', { Edit-Json "$game\Mods\.kbp-runtime-sentinel.json" { param($v) $v.runId = @($id) } }),
             @('backup-against-the-record', '*contradicts the record*', { Edit-Json $statePath { param($v) $v.originalExisted = $false } }),
             @('another-runs-sentinel', '*sentinel does not match*', { Edit-Json "$game\Mods\.kbp-runtime-sentinel.json" { param($v) $v.runId = 'run-b' } }))) {
         Test-Case $case[0] {

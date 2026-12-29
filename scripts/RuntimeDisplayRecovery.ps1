@@ -37,7 +37,8 @@ function Move-KbpRecoveryDirectory($State, [string]$Source, [string]$Destination
     [IO.Directory]::Move($Source, $Destination)
 }
 
-function Invoke-KbpDisplayRecovery([string]$RunId, [string]$StateRoot, [string]$EvidenceRoot, [switch]$ModsOnly) {
+function Invoke-KbpDisplayRecovery([string]$RunId, [string]$StateRoot, [string]$EvidenceRoot, [switch]$ModsOnly,
+    [string]$KingmakerInstallDir = (Get-KbpGamePath)) {
     if ($StateRoot -ine $script:KbpRuntimeStateRoot -or $EvidenceRoot -ine $script:KbpRuntimeEvidenceRoot -or
         $RunId -in @('.', '..') -or $RunId -notmatch '^[A-Za-z0-9._-]{1,100}$') { throw 'Invalid display recovery roots or identity.' }
     $dir = Join-Path $StateRoot "transactions\$RunId"
@@ -45,11 +46,11 @@ function Invoke-KbpDisplayRecovery([string]$RunId, [string]$StateRoot, [string]$
     $statePath = Join-Path $dir 'transaction.json'
     $s = Read-KbpJson $statePath
     if ($s.schemaVersion -isnot [int] -or $s.schemaVersion -ne 1 -or -not (Test-KbpSameText $s.runId $RunId) -or
-        $s.token -cnotmatch '\A[a-f0-9]{32}\z' -or -not (Test-KbpTrue $s.originalExisted)) {
+        $s.runId -isnot [string] -or $s.token -isnot [string] -or $s.token -cnotmatch '\A[a-f0-9]{32}\z' -or -not (Test-KbpTrue $s.originalExisted)) {
         throw 'Display recovery transaction identity or paths disagree.'
     }
     try {
-        $own = Get-KbpTransactionPaths $RunId $StateRoot $script:KbpRuntimeStagingRoot $script:KbpRuntimeBackupRoot (Get-KbpGamePath)
+        $own = Get-KbpTransactionPaths $RunId $StateRoot $script:KbpRuntimeStagingRoot $script:KbpRuntimeBackupRoot $KingmakerInstallDir
         Assert-KbpTransactionPaths $s $own
     }
     catch { throw "Display recovery transaction identity or paths disagree: $($_.Exception.Message)" }
@@ -147,9 +148,7 @@ function Invoke-KbpDisplayRecovery([string]$RunId, [string]$StateRoot, [string]$
     }
     Assert-KbpExternallyStagedLiveRestored $s $original
     $candidate = if ($kept) { $own.stagedQuarantine } else { $own.modsPath }
-    $sentinel = Read-KbpJson (Join-Path $candidate '.kbp-runtime-sentinel.json')
-    if ($sentinel.schemaVersion -ne 1 -or $sentinel.runId -cne $RunId -or $sentinel.token -cne $s.token -or
-        $sentinel.statePath -cne $statePath) { throw 'Candidate sentinel does not own this transaction.' }
+    if (-not (Test-KbpOwnSentinel $candidate $RunId $s.token $own.statePath)) { throw 'Candidate sentinel does not own this transaction.' }
     $observed = @(Get-KbpDirectoryManifest $candidate)
     if (-not $resuming) {
         if (-not (Test-Path -LiteralPath $originalDisplay)) { [IO.File]::Copy($displayPath, $originalDisplay, $false) }

@@ -393,8 +393,14 @@ function Restore-KbpRunSettings {
     param([Parameter(Mandatory = $true)][string]$RunId,
         [string]$StateRoot = $script:KbpRuntimeStateRoot, [string]$StagingRoot = $script:KbpRuntimeStagingRoot,
         [string]$BackupRoot = $script:KbpRuntimeBackupRoot, [string]$KingmakerInstallDir = (Get-KbpGamePath),
-        [string]$RegistryKeyPath = $script:KbpGameRegistryKey)
+        [string]$RegistryKeyPath = $script:KbpGameRegistryKey, [string]$EvidenceRoot = $script:KbpRuntimeEvidenceRoot)
     $records = Assert-KbpRecoveryRecords @PSBoundParameters
+    # Without a lock they can still be this run's to put back (its Mods may be
+    # back already); while another holds it, the settings may be that one's.
+    if ($records.registryPath -and -not (Read-KbpRegistrySnapshotFile $records.registryPath).restored -and
+        (Test-Path -LiteralPath $records.paths.lockPath) -and -not (Test-KbpRunLockHeld -State $records.state -RunId $RunId)) {
+        throw "The deployment lock is not that of run $RunId; the game settings are not put back while it stands."
+    }
     $values = if ($records.registryPath) {
         @(Restore-KbpRegistrySnapshotFile -Path $records.registryPath -RunId $RunId -KeyPath $RegistryKeyPath)
     } else { @() }
@@ -403,6 +409,31 @@ function Restore-KbpRunSettings {
             -Reverify:($records.state.status -cne 'Restored')
     } else { $null }
     return [pscustomobject]@{ registry = $null -ne $records.registryPath; restoredValues = @($values); physicalDisplay = $physical }
+}
+
+function Get-KbpBaselineSaves($Baseline) {
+    $saves = New-KbpNameMap
+    foreach ($file in @($Baseline.files)) {
+        $saves.Add([string]$file.name, [pscustomobject]@{ length = [long]$file.length; sha256 = [string]$file.sha256 })
+    }
+    return $saves
+}
+
+# A fixture preparation the launcher left unfinished: its working save goes
+# back before the saves are compared, which would let that change pass. With
+# the comparison still pending the run was not a complete one, whatever the
+# game made of the save; what is replaced is kept beside the evidence.
+function Restore-KbpPendingFixturePreparation([string]$BaselinePath, [string]$RunId, [string]$EvidenceDirectory) {
+    $recordPath = Join-Path $EvidenceDirectory 'heroism-preparation-transaction.json'
+    if (-not (Test-Path -LiteralPath $recordPath -PathType Leaf)) { return }
+    $baseline = Get-KbpProtectedSaveBaseline $BaselinePath $RunId
+    if ($null -eq $baseline) { throw "The protected-save baseline of run $RunId cannot be read: $BaselinePath" }
+    if ([string]$baseline.scenario -cne 'live-heroism-fixture-prepare' -or (Read-KbpJson $recordPath).status -ceq 'RolledBack') { return }
+    $before = Get-KbpBaselineSaves $baseline
+    $name = [string]$baseline.workingFileName
+    if (-not $before.Contains($name)) { throw "The protected-save baseline of run $RunId does not list its working save." }
+    Restore-KbpHeroismWorkingBackup -WorkingPath (Join-Path ([string]$baseline.saveRoot) $name) -EvidenceDirectory $EvidenceDirectory `
+        -ExpectedSha256 $before[$name].sha256 -RunId $RunId -BeforeSnapshot $before
 }
 
 # Finishes a run's pending comparison from its kept baseline (once: an
@@ -426,11 +457,7 @@ function Complete-KbpProtectedSaveComparison {
     if ($PSBoundParameters.ContainsKey('KnownProcessIds')) {
         Assert-KbpNotRunning -KnownProcessIds $KnownProcessIds
     } else { Assert-KbpNotRunning }
-    $before = New-KbpNameMap
-    foreach ($file in @($baseline.files)) {
-        $before.Add([string]$file.name, [pscustomobject]@{ length = [long]$file.length; sha256 = [string]$file.sha256 })
-    }
-    $comparison = Invoke-KbpProtectedSaveComparison -Before $before -RunId $RunId `
+    $comparison = Invoke-KbpProtectedSaveComparison -Before (Get-KbpBaselineSaves $baseline) -RunId $RunId `
         -Scenario ([string]$baseline.scenario) -FixtureFamily ([string]$baseline.fixtureFamily) `
         -WorkingFileName ([string]$baseline.workingFileName) -SaveRoot ([string]$baseline.saveRoot) `
         -EvidenceDirectory $EvidenceDirectory -StateRoot $StateRoot

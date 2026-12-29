@@ -723,9 +723,21 @@ function New-KbpOwnedLock([string]$LockPath, [string]$RunId, [string]$Token) {
 
 function Assert-KbpOwnedLock([string]$LockPath, [string]$RunId, [string]$Token) {
     $lock = Read-KbpJson $LockPath
-    if ($lock.schemaVersion -ne 1 -or -not (Test-KbpSameText $lock.runId $RunId) -or -not (Test-KbpSameText $lock.token $Token)) {
-        throw 'Runtime deployment lock ownership is ambiguous.'
+    if (-not (Test-KbpOwnerRecord $lock $RunId $Token)) { throw 'Runtime deployment lock ownership is ambiguous.' }
+}
+# A lock or a sentinel names one run and one token, as text: a list would be
+# joined into the same text, and an empty one compares as nothing at all.
+function Test-KbpOwnerRecord($Record, [string]$RunId, [string]$Token) {
+    foreach ($name in @('schemaVersion', 'runId', 'token')) {
+        if ($Record -isnot [Management.Automation.PSCustomObject] -or $null -eq $Record.PSObject.Properties[$name]) { return $false }
     }
+    return $Record.schemaVersion -is [int] -and $Record.schemaVersion -eq 1 -and $Record.runId -is [string] -and $Record.token -is [string] -and
+        (Test-KbpSameText $Record.runId $RunId) -and (Test-KbpSameText $Record.token $Token)
+}
+function Test-KbpOwnSentinel([string]$Folder, [string]$RunId, [string]$Token, [string]$StatePath) {
+    $sentinel = Read-KbpJson (Join-Path $Folder '.kbp-runtime-sentinel.json')
+    return (Test-KbpOwnerRecord $sentinel $RunId $Token) -and $null -ne $sentinel.PSObject.Properties['statePath'] -and
+        $sentinel.statePath -is [string] -and [string]::Equals($sentinel.statePath, $StatePath, [StringComparison]::OrdinalIgnoreCase)
 }
 
 function Remove-KbpOwnedLock([string]$LockPath, [string]$RunId, [string]$Token) {
@@ -739,7 +751,7 @@ function Remove-KbpOwnedLock([string]$LockPath, [string]$RunId, [string]$Token) 
 function Test-KbpHarnessTestPath([string]$Path) {
     if ([string]::IsNullOrWhiteSpace($Path)) { return $false }
     $root = [IO.Path]::GetFullPath((Join-Path (Get-KbpRepositoryRoot) 'artifacts\runtime-harness-tests')).TrimEnd('\')
-    $full = [IO.Path]::GetFullPath($Path).TrimEnd('\')
+    $full = Get-KbpAbsolutePath $Path
     if (-not $full.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase)) { return $false }
     $current = $full
     while ($true) {
@@ -1487,18 +1499,19 @@ function Read-KbpTransactionRecord([string]$RunId, $Paths) {
     }
     $needed = @('originalManifest', 'observedStagedManifest', 'restoredAtUtc') + @(if ($state.status -cin 'OriginalMoved', 'Active') { 'stagedManifest' })
     foreach ($name in $needed) { if ($null -eq $state.PSObject.Properties[$name]) { throw "Runtime transaction $name is missing." } }
-    $listed = 0
+    $rootListed = $false
     foreach ($entry in @($state.originalManifest)) {
-        # No Mods folder before the run is kept as null or as an empty object.
-        if ($null -eq $entry -or ($entry -is [Management.Automation.PSCustomObject] -and @($entry.PSObject.Properties).Count -eq 0)) { continue }
+        # Only where there was no Mods folder: kept as null or as an empty object.
+        if (-not $state.originalExisted -and
+            ($null -eq $entry -or ($entry -is [Management.Automation.PSCustomObject] -and @($entry.PSObject.Properties).Count -eq 0))) { continue }
         if ($entry -isnot [Management.Automation.PSCustomObject] -or $null -eq $entry.PSObject.Properties['path'] -or
             $null -eq $entry.PSObject.Properties['kind'] -or $entry.path -isnot [string] -or $entry.kind -isnot [string]) {
             throw 'Runtime transaction originalManifest is invalid.'
         }
-        $listed++
+        if ($entry.path -ceq '.' -and $entry.kind -ceq 'directory') { $rootListed = $true }
     }
-    # An empty Mods folder is an empty list; anything else says nothing.
-    if ($state.originalExisted -and $listed -eq 0 -and $state.originalManifest -isnot [array]) {
+    # Even an empty Mods folder lists itself.
+    if ($state.originalExisted -and -not $rootListed) {
         throw 'Runtime transaction originalManifest is invalid.'
     }
     Assert-KbpTransactionPaths $state $Paths
@@ -1511,9 +1524,13 @@ function Assert-KbpRecoveryRecords {
     param([Parameter(Mandatory = $true)][string]$RunId,
         [string]$StateRoot = $script:KbpRuntimeStateRoot, [string]$StagingRoot = $script:KbpRuntimeStagingRoot,
         [string]$BackupRoot = $script:KbpRuntimeBackupRoot, [string]$KingmakerInstallDir = (Get-KbpGamePath),
-        [string]$RegistryKeyPath = $script:KbpGameRegistryKey)
+        [string]$RegistryKeyPath = $script:KbpGameRegistryKey, [string]$EvidenceRoot = $script:KbpRuntimeEvidenceRoot)
     $paths = Get-KbpTransactionPaths $RunId $StateRoot $StagingRoot $BackupRoot $KingmakerInstallDir
     $state = Read-KbpTransactionRecord $RunId $paths
+    # Where a recovery writes what it found.
+    $link = Find-KbpLinkedPath @((Join-Path (Get-KbpAbsolutePath $EvidenceRoot) $RunId),
+        (Join-Path (Get-KbpAbsolutePath $StateRoot) "protected-save-violations\$RunId.json"))
+    if ($link) { throw "A run-owned folder is a link to somewhere else: $link" }
     $found = @{}
     foreach ($name in @('display-registry.json', 'display-physical.json', 'protected-saves-before.json')) {
         $path = Join-Path $paths.transactionRoot $name
@@ -1564,10 +1581,7 @@ function Restore-KbpRuntimeTransaction {
             throw 'Original Mods backup does not match its manifest.'
         }
         if (Test-Path -LiteralPath $own.stagedQuarantine) {
-            $quarantineSentinel = Read-KbpJson (Join-Path $own.stagedQuarantine '.kbp-runtime-sentinel.json')
-            if (-not (Test-KbpSameText $quarantineSentinel.runId $RunId) -or -not (Test-KbpSameText $quarantineSentinel.token $state.token)) {
-                throw 'Staged quarantine ownership is ambiguous.'
-            }
+            if (-not (Test-KbpOwnSentinel $own.stagedQuarantine $RunId $state.token $statePath)) { throw 'Staged quarantine ownership is ambiguous.' }
             # Set aside by an earlier attempt, which may not have come to
             # writing down that it had changed.
             $setAside = @(Get-KbpDirectoryManifest $own.stagedQuarantine)
@@ -1577,6 +1591,11 @@ function Restore-KbpRuntimeTransaction {
                 $state.observedStagedManifest = $setAside
             }
         }
+        # A candidate still in staging is this run's too; one without a
+        # sentinel was interrupted before it got one.
+        $stagedCandidate = Join-Path $own.stagingRunRoot 'Mods'
+        if ((Test-Path -LiteralPath (Join-Path $stagedCandidate '.kbp-runtime-sentinel.json')) -and
+            -not (Test-KbpOwnSentinel $stagedCandidate $RunId $state.token $statePath)) { throw 'Staged candidate ownership is ambiguous.' }
         if (Test-Path -LiteralPath $mods -PathType Container) {
             $sentinelPath = Join-Path $mods '.kbp-runtime-sentinel.json'
             if (-not (Test-Path -LiteralPath $sentinelPath -PathType Leaf)) {
@@ -1598,9 +1617,7 @@ function Restore-KbpRuntimeTransaction {
                 else { throw 'Live Mods ownership sentinel is missing; restoration refuses ambiguous state.' }
             }
             if (-not $preActivationNoOp) {
-                $sentinel = Read-KbpJson $sentinelPath
-                if (-not (Test-KbpSameText $sentinel.runId $RunId) -or -not (Test-KbpSameText $sentinel.token $state.token) -or
-                    -not (Test-KbpSamePath $sentinel.statePath $statePath)) {
+                if (-not (Test-KbpOwnSentinel $mods $RunId $state.token $statePath)) {
                     throw 'Live Mods ownership sentinel does not match transaction state.'
                 }
                 if (Test-Path -LiteralPath $own.stagedQuarantine) { throw 'Staged quarantine already exists.' }
@@ -1632,10 +1649,7 @@ function Restore-KbpRuntimeTransaction {
         elseif (Test-Path -LiteralPath $mods) { throw 'Mods must remain absent because it was absent before entry.' }
 
         if (Test-Path -LiteralPath $own.stagedQuarantine -PathType Container) {
-            $quarantineSentinel = Read-KbpJson (Join-Path $own.stagedQuarantine '.kbp-runtime-sentinel.json')
-            if (-not (Test-KbpSameText $quarantineSentinel.runId $RunId) -or -not (Test-KbpSameText $quarantineSentinel.token $state.token)) {
-                throw 'Staged quarantine ownership is ambiguous.'
-            }
+            if (-not (Test-KbpOwnSentinel $own.stagedQuarantine $RunId $state.token $statePath)) { throw 'Staged quarantine ownership is ambiguous.' }
             # A staged tree that changed during the run is evidence (the
             # change may be another lab's): it is kept, never deleted.
             if ([bool]$state.stagedMutationObserved) {
