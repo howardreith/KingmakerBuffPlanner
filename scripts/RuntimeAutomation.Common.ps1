@@ -396,7 +396,7 @@ function Complete-KbpProtectedSaveComparison {
         [string]$StateRoot = $script:KbpRuntimeStateRoot,
         [int[]]$KnownProcessIds)
     $baseline = Read-KbpJson $BaselinePath
-    if ([bool]$baseline.compared) {
+    if (Test-KbpTrue $baseline.compared) {
         return [pscustomobject]@{ violations = @(); blocking = @($baseline.blocking) }
     }
     if ($PSBoundParameters.ContainsKey('KnownProcessIds')) {
@@ -469,7 +469,7 @@ function Close-KbpUnverifiableProtectedSaveComparison {
         }
         $Reason = 'baseline-unreadable'
     }
-    if ([bool]$baseline.compared) { return @($baseline.blocking) }
+    if (Test-KbpTrue $baseline.compared) { return @($baseline.blocking) }
     $blocking = @('unverifiable:' + $Reason)
     $folder = Join-Path $StateRoot 'protected-save-violations'
     New-Item -ItemType Directory -Path $folder -Force | Out-Null

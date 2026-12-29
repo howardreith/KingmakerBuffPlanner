@@ -26,7 +26,7 @@ $baselinePath = Join-Path (Split-Path -Parent $statePath) 'protected-saves-befor
 $pending = $false
 if (Test-Path -LiteralPath $baselinePath -PathType Leaf) {
     # An unreadable baseline is a pending comparison that cannot be made.
-    try { $pending = -not [bool](Read-KbpJson $baselinePath).compared }
+    try { $pending = -not (Test-KbpTrue (Read-KbpJson $baselinePath).compared) }
     catch { $pending = $true }
 }
 # Re-review (harness): the launcher skips the comparison only after making

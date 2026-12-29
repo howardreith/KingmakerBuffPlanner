@@ -192,10 +192,21 @@ function Save-KbpRegistrySnapshotFile {
             else { [string]$entry.value }
         $values[$name] = [ordered]@{ kind = [string]$entry.kind; data = $data }
     }
-    Write-KbpJsonAtomic $Path ([ordered]@{
+    $file = [ordered]@{
         schemaVersion = 1; runId = $RunId; keyPath = $KeyPath; restored = $false
         savedAtUtc = [DateTime]::UtcNow.ToString('o'); values = $values
-    })
+    }
+    # The caller changes settings next, so it must be readable again first:
+    # some names (an unnamed value, PSBase) cannot be a property here.
+    $trial = $Path + '.trial'
+    try {
+        Write-KbpJsonAtomic $trial $file
+        $lost = @(Compare-KbpRegistrySnapshot -Before $Snapshot -After (Read-KbpRegistrySnapshotFile $trial).snapshot)
+        if ($lost.Count -ne 0) { throw ($lost -join ', ') }
+    }
+    catch { throw "The game registry cannot be kept in a snapshot that can be read again; nothing was changed: $($_.Exception.Message)" }
+    finally { if (Test-Path -LiteralPath $trial) { Remove-Item -LiteralPath $trial -Force } }
+    Write-KbpJsonAtomic $Path $file
 }
 
 function Read-KbpRegistrySnapshotFile {
@@ -218,7 +229,7 @@ function Read-KbpRegistrySnapshotFile {
         $snapshot[$property.Name] = [pscustomobject]@{ kind = $kind; value = $value
             canonical = Get-KbpRegistryCanonical $kind $value }
     }
-    return [pscustomobject]@{ keyPath = [string]$file.keyPath; restored = [bool]$file.restored
+    return [pscustomobject]@{ keyPath = [string]$file.keyPath; restored = Test-KbpTrue $file.restored
         runId = [string]$file.runId; snapshot = $snapshot }
 }
 
@@ -316,7 +327,7 @@ function Confirm-KbpPhysicalDisplaySnapshotFile {
         [Parameter(Mandatory = $true)]$CurrentSnapshot,
         [switch]$Reverify)
     $file = Read-KbpPhysicalDisplaySnapshotFile -Path $Path
-    if ([bool]$file.restored -and -not $Reverify) { return $file }
+    if ((Test-KbpTrue $file.restored) -and -not $Reverify) { return $file }
     $current = Get-KbpPhysicalDisplaySnapshotValues $CurrentSnapshot
     $differences = @(Compare-KbpPhysicalDisplaySnapshot -Before $file.original -After $current)
     if ($differences.Count -ne 0) {
@@ -489,6 +500,10 @@ function Get-KbpOrdinalSorted([string[]]$Values) {
     [Array]::Sort($sorted, [StringComparer]::Ordinal)
     return $sorted
 }
+# What a record says is done is done only by a JSON true: PowerShell finds
+# the text "false" true as well.
+function Test-KbpTrue($Value) { return $Value -is [bool] -and $Value }
+
 # By file or value name, in the order of adding; two names Windows tells
 # apart stay two.
 function New-KbpNameMap { return ,[Collections.Specialized.OrderedDictionary]::new([StringComparer]::OrdinalIgnoreCase) }
@@ -756,7 +771,7 @@ function Assert-KbpNoPendingProtectedSaveComparison([string]$StateRoot) {
             throw ("The protected-save baseline of run $baselineRun cannot be read: Restore-Local.ps1 -RunId $baselineRun " +
                 "-CloseUnverifiableComparison records it for the owner's review and restores.")
         }
-        if (-not [bool]$baseline.compared) {
+        if (-not (Test-KbpTrue $baseline.compared)) {
             throw "The protected-save comparison of run $($baseline.runId) is pending (Restore-Local.ps1 -RunId $($baseline.runId) finishes it once the game has exited)."
         }
     }
@@ -1011,7 +1026,7 @@ function Get-KbpUnresolvedTransactions([string]$StateRoot) {
     # A display-mode run whose game registry was not restored yet.
     foreach ($snapshotFile in @(Get-KbpStateFiles $StateRoot 'display-registry.json')) {
         $snapshotState = Read-KbpJson $snapshotFile.FullName
-        if (-not [bool]$snapshotState.restored) {
+        if (-not (Test-KbpTrue $snapshotState.restored)) {
             [pscustomobject]@{ kind = 'registry'; path = $snapshotFile.FullName
                 message = "Unrestored game registry snapshot exists: $($snapshotFile.FullName) (Restore-Local.ps1 -RunId $($snapshotState.runId) restores it)." }
         }
@@ -1019,7 +1034,7 @@ function Get-KbpUnresolvedTransactions([string]$StateRoot) {
     # A windowed run whose physical-display verification did not complete.
     foreach ($snapshotFile in @(Get-KbpStateFiles $StateRoot 'display-physical.json')) {
         $snapshotState = Read-KbpPhysicalDisplaySnapshotFile $snapshotFile.FullName
-        if (-not [bool]$snapshotState.restored) {
+        if (-not (Test-KbpTrue $snapshotState.restored)) {
             [pscustomobject]@{ kind = 'physical-display'; path = $snapshotFile.FullName
                 message = "Unverified physical display snapshot exists: $($snapshotFile.FullName) (Restore-Local.ps1 -RunId $($snapshotState.runId) verifies it without overwriting user settings)." }
         }

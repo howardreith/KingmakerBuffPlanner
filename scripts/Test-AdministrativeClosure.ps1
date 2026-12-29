@@ -520,6 +520,12 @@ try {
     foreach ($pair in @(@('unrelated-transaction', 'transaction.json'), @('unrelated-display', 'display-physical.json'),
             @('unrelated-registry', 'display-registry.json'), @('pending-save-comparison', 'protected-saves-before.json'))) {
         $appear = $others[$pair[0]][1]; $hidden = "$dir-other\$($pair[1])"
+        if ($pair[1] -cne 'transaction.json') {
+            # The word is not the value.
+            $flag = if ($pair[1] -ceq 'protected-saves-before.json') { 'compared' } else { 'restored' }
+            Test-Refusal "$($pair[0])-only-says-so" $others[$pair[0]][0] { & $closing; & $appear
+                Edit-Json $hidden { param($v) $v | Add-Member -NotePropertyName $flag -NotePropertyValue 'false' -Force } } $admit
+        }
         Test-Refusal "hidden-$($pair[0])" $others[$pair[0]][0] { & $closing; & $appear; (Get-Item -LiteralPath $hidden -Force).Attributes = 'Hidden' } $admit
     }
     $script:cases++
@@ -527,6 +533,7 @@ try {
         Reset-Fixture
         [void](Close)
         & $others['unrelated-transaction'][1]
+        $before = @(Get-KbpDirectoryManifest $lab)
         $closedFolder = [IO.DirectoryInfo]"$dir-other"
         $rule = [Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.WindowsIdentity]::GetCurrent().User, 'ListDirectory', 'Deny')
         $rules = $closedFolder.GetAccessControl(); $rules.AddAccessRule($rule); $closedFolder.SetAccessControl($rules)
@@ -535,6 +542,7 @@ try {
             Assert-Refuses { Get-KbpUnresolvedTransactions $script:KbpRuntimeStateRoot } '*denied*'
         }
         finally { $rules = $closedFolder.GetAccessControl(); [void]$rules.RemoveAccessRule($rule); $closedFolder.SetAccessControl($rules) }
+        Assert-Result (Test-KbpManifestEqual $before @(Get-KbpDirectoryManifest $lab)) 'A refusal over a closed folder changed something.'
         Assert-Refuses { Admit } '*Unresolved runtime transaction exists: another*'
         Complete-Case 'unreadable-folder-blocks'
     }

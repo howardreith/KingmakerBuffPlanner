@@ -1421,6 +1421,18 @@ try {
         $guarded = $false
         try { Assert-KbpNoUnresolvedTransaction $guardRoot }
         catch { $guarded = $_.Exception.Message -like '*Unrestored game registry snapshot*' }
+        # Names that could not be read back: refused while nothing is changed.
+        foreach ($name in @('', 'PSBase')) {
+            $reg.SetValue($name, 'x', [Microsoft.Win32.RegistryValueKind]::String)
+            $unkept = Join-Path $root 'unkept-registry.json'
+            $refusal = ''
+            try { Save-KbpRegistrySnapshotFile -Path $unkept -KeyPath $regKey -Snapshot (Get-KbpRegistryValueSnapshot -KeyPath $regKey) -RunId 'unkept' }
+            catch { $refusal = $_.Exception.Message }
+            $reg.DeleteValue($name)
+            if ($refusal -notlike '*cannot be kept in a snapshot*' -or @(Get-ChildItem -LiteralPath $root -Filter 'unkept-registry*' -Force).Count -ne 0) {
+                throw "A snapshot with the value '$name' was kept: $refusal"
+            }
+        }
         $reg.SetValue('W', 1600, [Microsoft.Win32.RegistryValueKind]::DWord)
         $reg.DeleteValue('S')
         $reg.SetValue('A', 'new', [Microsoft.Win32.RegistryValueKind]::String)

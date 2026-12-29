@@ -178,7 +178,7 @@ function Get-KbpClosureAssessment([string]$RunId) {
             }
             $comparisons['mods'] = "$($live.Count) entries now, $($pin.originalEntries) recorded, $ordinary settings or log files written later"
 
-            if (-not $baseline.compared -or @($baseline.blocking).Count -ne 0 -or @($baseline.files).Count -ne $pin.protectedSaves) { $blockers.Add('The protected-save comparison of the run was not clean.') }
+            if (-not (Test-KbpTrue $baseline.compared) -or @($baseline.blocking).Count -ne 0 -or @($baseline.files).Count -ne $pin.protectedSaves) { $blockers.Add('The protected-save comparison of the run was not clean.') }
             $recorded = New-KbpNameMap; foreach ($file in $baseline.files) { $recorded.Add([string]$file.name, $file) }
             $newSaves = 0; $sameSaves = $recorded.psbase.Count
             $saves = Get-KbpSaveFolderSnapshot $baseline.saveRoot

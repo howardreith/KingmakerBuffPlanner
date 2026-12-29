@@ -88,7 +88,7 @@ function Invoke-KbpDisplayRecovery([string]$RunId, [string]$StateRoot, [string]$
         [DateTimeOffset]$baseline.comparedAtUtc -lt $activated -or [DateTimeOffset]$baseline.comparedAtUtc -gt $completed) {
         throw 'Cleanup receipts fall outside the held transaction.'
     }
-    if (-not $baseline.compared -or @($baseline.blocking).Count -or @($saves.violations).Count -or
+    if (-not (Test-KbpTrue $baseline.compared) -or @($baseline.blocking).Count -or @($saves.violations).Count -or
         @($saves.blocking).Count -or $baseline.scenario -cne $completion.scenario -or
         $baseline.fixtureFamily -cne $saves.fixtureFamily -or $saves.fixtureFamily -cne $completion.fixtureFamily -or
         $baseline.workingFileName -cne $completion.fixture.workingFileName -or
