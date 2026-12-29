@@ -110,8 +110,8 @@ offline.
 
 Codex reviewed five times. The last review, of `e6f1b8f`, approved with four
 notes on wording, which were then corrected. Two smaller things came out of it
-as well: a run whose mod is disabled or unloaded now writes its failed result
-at once, and a member counts as moved only when seen to be gone.
+as well: a `live-workspace-party` run whose mod is disabled or unloaded now
+writes its failed result at once, and a member counts as moved only when seen to be gone.
 
 Evidence at `e011e46` (offline, on DATA):
 
