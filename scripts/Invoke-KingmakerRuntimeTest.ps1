@@ -1186,15 +1186,10 @@ finally {
             ($null -ne $displayPhysicalPath -and (Test-Path -LiteralPath $displayPhysicalPath))) {
             if (@(Get-Process -Name Kingmaker -ErrorAction SilentlyContinue).Count -eq 0) {
                 try {
-                    $displayDifferences = if ($null -ne $displayRegistryPath -and
-                        (Test-Path -LiteralPath $displayRegistryPath)) {
-                        @(Restore-KbpRegistrySnapshotFile -Path $displayRegistryPath -RunId $runId)
-                    } else { @() }
-                    $physicalDisplay = if ($null -ne $displayPhysicalPath -and
-                        (Test-Path -LiteralPath $displayPhysicalPath)) {
-                        Confirm-KbpPhysicalDisplaySnapshotFile -Path $displayPhysicalPath `
-                            -CurrentSnapshot (Get-KbpSessionDisplaySnapshot)
-                    } else { $null }
+                    # Every record of the run is checked first, as in Restore-Local.ps1.
+                    $settings = Restore-KbpRunSettings -RunId $runId
+                    $displayDifferences = $settings.restoredValues
+                    $physicalDisplay = $settings.physicalDisplay
                     Write-KbpJsonAtomic (Join-Path $evidence 'display-mode.json') ([ordered]@{
                         schemaVersion = 1; runId = $runId; displayMode = $DisplayMode; size = $displaySize
                         modeKind = 'windowed'; restoredValues = @($displayDifferences)
@@ -1228,7 +1223,9 @@ finally {
                         -ExpectedSha256 $savePair.working.sha256 -RunId $runId -BeforeSnapshot $protectedBefore
                 }
                 $comparison = if ($null -ne $protectedBaselinePath) {
-                    Complete-KbpProtectedSaveComparison -BaselinePath $protectedBaselinePath -EvidenceDirectory $evidence
+                    # A damaged record leaves the comparison pending, for Restore-Local.ps1.
+                    [void](Assert-KbpRecoveryRecords -RunId $runId)
+                    Complete-KbpProtectedSaveComparison -BaselinePath $protectedBaselinePath -RunId $runId -EvidenceDirectory $evidence
                 } else {
                     Invoke-KbpProtectedSaveComparison -Before $protectedBefore -RunId $runId -Scenario $Scenario `
                         -FixtureFamily $FixtureFamily -WorkingFileName ([string]$savePair.working.fileName) `

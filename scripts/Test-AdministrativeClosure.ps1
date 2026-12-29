@@ -438,7 +438,9 @@ try {
     Test-Refusal 'configured-at-a-lookalike' $elsewhere { & $installTwin; $script:configured = $twin }
     Test-Refusal 'install-to-a-lookalike' $elsewhere { & $closing; & $installTwin } {
         Assert-KbpNoUnresolvedTransaction $script:KbpRuntimeStateRoot -FixtureLockPath $fixtureLock -GameRoot $twin }
-    Test-Refusal 'lookalike-transaction' 'Unresolved runtime transaction exists*' { & $closing; Copy-Item -LiteralPath $dir -Destination ($dir + $shy) -Recurse } $admit
+    Test-Refusal 'lookalike-transaction' 'Unresolved runtime transaction exists*' { & $closing; Copy-Item -LiteralPath $dir -Destination ($dir + $shy) -Recurse
+        # Its save baseline would refuse even before that.
+        Remove-Item -LiteralPath (Join-Path ($dir + $shy) 'protected-saves-before.json') } $admit
     Test-Refusal 'lookalike-run-id' '*not a named closable transaction*' {} {
         $failure = Get-KbpClosureIdentityProblems $script:KbpRuntimeStateRoot ($id + $shy); if ($failure) { throw $failure } }
     Test-Refusal 'lookalike-preview-digest' '*not the one that was previewed*' {} { Close ((Preview).previewSha256 + $shy) }
@@ -498,7 +500,8 @@ try {
     Test-Refusal 'wrong-root' '*not the lab root*' {
         & $closing; Copy-Item -LiteralPath $script:KbpRuntimeStateRoot -Destination "$lab\elsewhere" -Recurse
     } { Assert-KbpNoUnresolvedTransaction "$lab\elsewhere" -FixtureLockPath '' }
-    Test-Refusal 'wrong-directory' 'Unresolved runtime transaction exists*' { & $closing; Copy-Item -LiteralPath $dir -Destination "$dir-copy" -Recurse } $admit
+    Test-Refusal 'wrong-directory' 'Unresolved runtime transaction exists*' { & $closing; Copy-Item -LiteralPath $dir -Destination "$dir-copy" -Recurse
+        Remove-Item -LiteralPath "$dir-copy\protected-saves-before.json" } $admit
     Test-Refusal 'wrong-directory-while-closing' '*cannot be closed*' { Copy-Item -LiteralPath $dir -Destination "$dir-copy" -Recurse }
     foreach ($phase in @('Active', 'RecoveringMods')) {
         Test-Refusal "wrong-phase-$phase" '*transaction field status*' { Edit-Json $statePath { param($v) $v.status = $phase } }

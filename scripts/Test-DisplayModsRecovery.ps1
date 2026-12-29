@@ -82,7 +82,7 @@ try {
         $physicalHash = Get-KbpSha256 $physical
         $now = [DateTime]::UtcNow.ToString('o')
         Write-KbpJsonAtomic $reg @{schemaVersion=1; runId=$id; keyPath='HKCU:\fixture'; values=@{}; restored=$true; savedAtUtc=$now; restoredAtUtc=$now}
-        Write-KbpJsonAtomic $base @{runId=$id; scenario='live-workspace-native-ui'; fixtureFamily='Automation'; workingFileName='working'
+        Write-KbpJsonAtomic $base @{schemaVersion=1; runId=$id; scenario='live-workspace-native-ui'; fixtureFamily='Automation'; workingFileName='working'
             saveRoot=$saveRoot; files=@(); compared=$true; blocking=@(); comparedAtUtc=$now}
         Write-KbpJsonAtomic (Join-Path $ev 'protected-saves.json') @{runId=$id; fixtureFamily='Automation'; violations=@(); blocking=@()}
         $detail = "Physical display state changed during run " + $id + ': virtualLeft:0->-20. Refusing to overwrite a potentially newer user change; the pending snapshot must be reviewed before another run.'

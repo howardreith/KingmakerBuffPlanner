@@ -44,15 +44,12 @@ function Invoke-KbpDisplayRecovery([string]$RunId, [string]$StateRoot, [string]$
     $ev = Join-Path $EvidenceRoot $RunId
     $statePath = Join-Path $dir 'transaction.json'
     $s = Read-KbpJson $statePath
-    $backupRoot = Join-Path $script:KbpRuntimeBackupRoot $RunId
-    if ($s.schemaVersion -ne 1 -or $s.runId -cne $RunId -or $s.token -cnotmatch '^[a-f0-9]{32}$' -or
-        $s.gameRoot -ine (Get-KbpGamePath) -or $s.modsPath -ine (Join-Path $s.gameRoot 'Mods') -or
-        $s.originalBackup -ine (Join-Path $backupRoot 'Mods.original') -or
-        $s.stagedQuarantine -ine (Join-Path $backupRoot 'Mods.staged') -or
-        $s.stagingRunRoot -ine (Join-Path $script:KbpRuntimeStagingRoot $RunId) -or
-        $s.lockPath -ine (Join-Path $StateRoot 'deployment.lock') -or -not $s.originalExisted) {
+    if ($s.schemaVersion -isnot [int] -or $s.schemaVersion -ne 1 -or -not (Test-KbpSameText $s.runId $RunId) -or
+        $s.token -cnotmatch '\A[a-f0-9]{32}\z' -or -not (Test-KbpTrue $s.originalExisted)) {
         throw 'Display recovery transaction identity or paths disagree.'
     }
+    try { Assert-KbpTransactionPaths $s (Get-KbpTransactionPaths $RunId $StateRoot $script:KbpRuntimeStagingRoot $script:KbpRuntimeBackupRoot (Get-KbpGamePath)) }
+    catch { throw "Display recovery transaction identity or paths disagree: $($_.Exception.Message)" }
     $resuming = $null -ne $s.PSObject.Properties['modsRecovery']
     if ($s.status -isnot [string]) { throw 'Transaction phase is ineligible for display recovery.' }
     if ($s.status -ceq 'Restored' -and $resuming -and -not (Test-Path -LiteralPath $s.lockPath)) { return $s }
@@ -74,7 +71,7 @@ function Invoke-KbpDisplayRecovery([string]$RunId, [string]$StateRoot, [string]$
     $saves = Read-KbpJson $savePath
     $completion = Read-KbpJson $completionPath
     foreach ($record in @($baseline,$saves,$completion,$display,$registry)) {
-        if ($record.runId -cne $RunId) { throw 'Foreign display recovery receipt.' }
+        if (-not (Test-KbpSameText $record.runId $RunId)) { throw 'Foreign display recovery receipt.' }
     }
     Assert-KbpDisplayOnlyFailure $completion $RunId
     $lockTime = [DateTimeOffset](Read-KbpJson $s.lockPath).createdAtUtc
