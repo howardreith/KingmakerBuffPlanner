@@ -1487,9 +1487,12 @@ function Assert-KbpRemovalEvidence {
 
 # A field of the party record, of exactly the JSON type asked for: the text
 # "false" is not a boolean and "0" is not a count. Throws the field's name.
+# By its characters: the operators of Windows PowerShell overlook some.
+function Test-KbpPartyText([string]$Left, [string]$Right) { return [string]::Equals($Left, $Right, [StringComparison]::Ordinal) }
+
 function Read-KbpPartyField($Owner, [string]$Name, [string]$Type, [string]$At = '') {
     $property = if ($Owner -is [Management.Automation.PSCustomObject]) { $Owner.PSObject.Properties[$Name] }
-    if ($null -eq $property -or $property.Name -cne $Name) { throw "$At$Name`: missing" }
+    if ($null -eq $property -or -not (Test-KbpPartyText $property.Name $Name)) { throw "$At$Name`: missing" }
     $value = $property.Value
     $valid = switch ($Type) {
         'bool' { $value -is [bool] }
@@ -1499,7 +1502,7 @@ function Read-KbpPartyField($Owner, [string]$Name, [string]$Type, [string]$At = 
         'list' { $value -is [array] }
         'ids' { $value -is [array] -and
             @($value | Where-Object { $_ -isnot [string] -or [string]::IsNullOrWhiteSpace($_) }).Count -eq 0 -and
-            @($value | Sort-Object -CaseSensitive -Unique).Count -eq $value.Count }
+            [Collections.Generic.HashSet[string]]::new([string[]]$value, [StringComparer]::Ordinal).Count -eq $value.Count }
     }
     if (-not $valid) { throw "$At$Name`: not $Type" }
     return ,$value
@@ -1518,11 +1521,17 @@ function Get-KbpPartyRecordProblem {
         for ($at = 0; $at -lt $a.Length; $at++) { if (-not [string]::Equals($a[$at], $b[$at], [StringComparison]::Ordinal)) { return $false } }
         return $true
     }
+    # Left without Right.
+    $less = { param($Left, $Right)
+        $rest = [Collections.Generic.HashSet[string]]::new([string[]]@($Left), [StringComparer]::Ordinal)
+        $rest.ExceptWith([string[]]@($Right))
+        return @($rest)
+    }
     try {
         if ((Read-KbpPartyField $Record 'schemaVersion' 'count') -ne 2) { return 'schemaVersion' }
-        if ((Read-KbpPartyField $Record 'runId' 'text') -cne $RunId) { return 'runId' }
-        if ((Read-KbpPartyField $Record 'standIn' 'text') -cne ('stand-in:Player.DetachPartyMember+AttachPartyMember+' +
-                'InvalidateCharacterLists;not-a-capital-visit;never-saved')) { return 'standIn' }
+        if (-not (Test-KbpPartyText (Read-KbpPartyField $Record 'runId' 'text') $RunId)) { return 'runId' }
+        if (-not (Test-KbpPartyText (Read-KbpPartyField $Record 'standIn' 'text') ('stand-in:Player.DetachPartyMember+AttachPartyMember+' +
+                'InvalidateCharacterLists;not-a-capital-visit;never-saved'))) { return 'standIn' }
         foreach ($name in @('failures', 'cleanupFailures', 'unresolved', 'violations')) {
             if ((Read-KbpPartyField $Record $name 'list').Count -ne 0) { return $name }
         }
@@ -1537,11 +1546,11 @@ function Get-KbpPartyRecordProblem {
             $stages[$name] = Read-KbpPartyField $Record $name 'object'
             $party[$name] = Read-KbpPartyField $stages[$name] 'party' 'ids' "$name."
         }
-        if ($party.away.Count -eq 0 -or @($party.away | Where-Object { $party.full -cnotcontains $_ }).Count -ne 0) { return 'away.party' }
+        if ($party.away.Count -eq 0 -or @(& $less $party.away $party.full).Count -ne 0) { return 'away.party' }
         # Exactly those who left, and nobody else, neither more nor fewer.
         $detached = Read-KbpPartyField $Record 'detached' 'ids'
         if ($detached.Count -eq 0 -or
-            -not (& $same $detached @($party.full | Where-Object { $party.away -cnotcontains $_ }))) { return 'detached' }
+            -not (& $same $detached @(& $less $party.full $party.away))) { return 'detached' }
         if (-not (& $same $party.back $party.full)) { return 'back.party' }
         if ((Read-KbpPartyField $Record 'literalSolo' 'bool') -ne ($party.away.Count -eq 1)) { return 'literalSolo' }
 
@@ -1553,7 +1562,7 @@ function Get-KbpPartyRecordProblem {
                 if (-not (& $same (Read-KbpPartyField $stage $list 'ids' "$name.") $expected[1])) { return "$name.$list" }
             }
             if ((Read-KbpPartyField $stage 'graphHidden' 'count' "$name.") -ne $expected[2]) { return "$name.graphHidden" }
-            if ((Read-KbpPartyField $stage 'storedDiff' 'text' "$name.") -cne '') { return "$name.storedDiff" }
+            if ((Read-KbpPartyField $stage 'storedDiff' 'text' "$name.").Length -ne 0) { return "$name.storedDiff" }
         }
         foreach ($pair in @(@('graphBeforeAwayQuestion', 'full'), @('graphBeforeBackQuestion', 'away'))) {
             if (-not (& $same (Read-KbpPartyField $Record $pair[0] 'ids') $party[$pair[1]])) { return $pair[0] }
@@ -1567,12 +1576,12 @@ function Get-KbpPartyRecordProblem {
         $before = ''
         for ($index = 0; $index -lt $order.Count; $index++) {
             $capture = $captures[$index]; $name = $order[$index]; $at = "captures.$name."
-            if ((Read-KbpPartyField $capture 'stage' 'text' $at) -cne $name) { return 'captures' }
-            if ((Read-KbpPartyField $capture 'file' 'text' $at) -cne "party-$name.png") { return "captures.$name.file" }
+            if (-not (Test-KbpPartyText (Read-KbpPartyField $capture 'stage' 'text' $at) $name)) { return 'captures' }
+            if (-not (Test-KbpPartyText (Read-KbpPartyField $capture 'file' 'text' $at) "party-$name.png")) { return "captures.$name.file" }
             if (-not (Read-KbpPartyField $capture 'nonBlack' 'bool' $at)) { return "captures.$name.nonBlack" }
             $sha = Read-KbpPartyField $capture 'sha256' 'text' $at
             $file = Join-Path $Directory "party-$name.png"
-            if ($sha -ceq $before -or -not (Test-Path -LiteralPath $file -PathType Leaf) -or (Get-KbpSha256 $file) -cne $sha) { return "captures.$name.sha256" }
+            if ($sha -ceq $before -or -not (Test-Path -LiteralPath $file -PathType Leaf) -or -not (Test-KbpPartyText (Get-KbpSha256 $file) $sha)) { return "captures.$name.sha256" }
             $bytes = [IO.File]::ReadAllBytes($file)
             if ($bytes.Length -lt 8 -or [BitConverter]::ToString($bytes, 0, 8) -cne '89-50-4E-47-0D-0A-1A-0A') { return "captures.$name.png" }
             $before = $sha

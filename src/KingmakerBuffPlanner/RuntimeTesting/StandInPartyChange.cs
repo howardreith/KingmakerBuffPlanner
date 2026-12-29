@@ -55,7 +55,7 @@ namespace KingmakerBuffPlanner.RuntimeTesting
         internal bool Settled { get; private set; }
         // Of the last Restore: what is not as it was. Empty when settled.
         internal readonly List<string> Unresolved = new List<string>();
-        // Everything that went wrong while restoring, kept over retries.
+        // Everything that went wrong without being thrown, kept over retries.
         internal readonly List<string> Errors = new List<string>();
 
         internal void Take(IEnumerable<string> members)
@@ -70,6 +70,7 @@ namespace KingmakerBuffPlanner.RuntimeTesting
                 finally { if (!SeenBack(id)) Moved.Add(id); }
                 if (!Moved.Contains(id)) throw new InvalidOperationException("party:not-detached:" + id);
             }
+            RequireSession();
             _game.Refresh();
         }
 
@@ -105,6 +106,9 @@ namespace KingmakerBuffPlanner.RuntimeTesting
                 }
                 if (AnotherSession()) return false;
                 Attempt("refresh", _game.Refresh);
+                // Whoever is back by now is owed no more, also when a list
+                // could not be read at the time.
+                foreach (string id in _owed.ToArray()) SeenBack(id);
                 Compare("attached", _attached, _game.Attached());
                 Compare("detached", _detached, _game.Detached());
                 Compare("present", _present, _game.Present());
@@ -124,11 +128,12 @@ namespace KingmakerBuffPlanner.RuntimeTesting
             SeenBack(id);
         }
 
-        // In the party, so owed no more. A list that cannot be read shows
-        // nobody and never hides the error of the call before it.
+        // In the party, so owed no more. Another session's party says nothing
+        // about it, a list that cannot be read shows nobody, and neither ever
+        // hides the error of the call before it.
         private bool SeenBack(string id)
         {
-            try { if (!_game.Attached().Contains(id)) return false; }
+            try { if (!SameSession() || !_game.Attached().Contains(id)) return false; }
             catch (Exception exception)
             {
                 Errors.Add("party:not-read:" + id + ":" + exception.GetType().Name + ":" + exception.Message);
@@ -222,11 +227,12 @@ namespace KingmakerBuffPlanner.RuntimeTesting
             return End(failure) || _tries >= Tries;
         }
 
-        // The host is going away and no update follows: every try now.
+        // The host is going away and no update follows: every try that is
+        // left now, and at least one.
         internal bool EndNow(string failure)
         {
             bool done = End(failure);
-            for (int more = 1; !done && more < Tries; more++) done = End(null);
+            while (!done && _tries < Tries) done = End(null);
             return done;
         }
 
@@ -241,12 +247,11 @@ namespace KingmakerBuffPlanner.RuntimeTesting
             catch (Exception exception) { open = exception.GetType().Name + ":" + exception.Message; }
             _record.WorkspaceClosed = open == null;
             if (open != null) _record.Unresolved.Add("workspace:" + open);
-            int errors = Party == null ? 0 : Party.Errors.Count;
             _record.PartyRestored = Party == null || Party.Restore();
             if (Party != null)
             {
                 _record.Unresolved.AddRange(Party.Unresolved);
-                foreach (string error in Party.Errors.Skip(errors)) Remember(error);
+                foreach (string error in Party.Errors) Remember(error);
             }
             foreach (string left in _record.Unresolved) Remember(left);
             Written = false;

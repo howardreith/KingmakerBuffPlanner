@@ -160,6 +160,29 @@
     "violations": []
   },
   "refusedByBoth": {
+    "lookalike-member": {
+      "launcher": "away.party",
+      "set": {
+        "away.party": [
+          "a\u00ad",
+          "d"
+        ],
+        "away.graphTargets": [
+          "a\u00ad",
+          "d"
+        ],
+        "graphBeforeBackQuestion": [
+          "a\u00ad",
+          "d"
+        ]
+      }
+    },
+    "plan-differs-invisibly": {
+      "launcher": "back.storedDiff",
+      "set": {
+        "back.storedDiff": "\u00ad"
+      }
+    },
     "several-detached-in-one-text": {
       "launcher": "detached",
       "set": {

@@ -331,7 +331,7 @@ namespace KingmakerBuffPlanner.UI
         // while nothing needs attention (the idle footer line is retired).
         internal string FooterResultTextForRuntime
         {
-            get { return _notice == null ? null : _noticeText; }
+            get { return _notice == null ? null : _notice.gameObject.activeInHierarchy ? _notice.text : string.Empty; }
         }
 
         // Runtime evidence only: the last command message, whether or not
@@ -1952,6 +1952,7 @@ namespace KingmakerBuffPlanner.UI
                 return;
             }
             long startedAt = System.Diagnostics.Stopwatch.GetTimestamp();
+            RenewPictureToLookAt();
             DismissTooltip();
             NativeDescriptionPresenter.CloseIfOpen();
             ResourceRebuildTiming timing;
@@ -1975,6 +1976,17 @@ namespace KingmakerBuffPlanner.UI
             ArmResourcesFrameProbe(startedAt, _savedPlanShown ? "saved-plan-open" : "resources-open", timing);
         }
 
+        // Resources and the saved plan are drawn from the picture. Looking
+        // needs no second click: after another party came they show that one,
+        // and without a readable party the last picture, which is then said.
+        private void RenewPictureToLookAt()
+        {
+            string unread;
+            if (_shown.AllowsCommand(_currentUnitIds, out unread)) return;
+            if (_shown.Unread) Feedback(unread, true);
+            RefreshView();
+        }
+
         private void CloseResources()
         {
             if (_resources == null || !_resources.gameObject.activeSelf) return;
@@ -1994,6 +2006,7 @@ namespace KingmakerBuffPlanner.UI
         {
             if (_resourceScope == scope) return;
             long startedAt = System.Diagnostics.Stopwatch.GetTimestamp();
+            RenewPictureToLookAt();
             WorkspaceResourceScope prior = _resourceScope;
             _resourceScope = scope;
             try

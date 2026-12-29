@@ -323,6 +323,9 @@ namespace KingmakerBuffPlanner
             {
                 try { _runtimeTest.Shutdown("mod-unload"); }
                 catch (Exception exception) { _log.Error("[KBP-PROBE] unload shutdown failed.", exception); }
+                // No update follows: the failed result is written now.
+                try { _runtimeTest.Update(); }
+                catch (Exception exception) { _log.Error("[KBP-PROBE] unload result failed.", exception); }
             }
             _runtimeTest = null;
             if (_updateDriver != null) UnityEngine.Object.Destroy(_updateDriver.gameObject);

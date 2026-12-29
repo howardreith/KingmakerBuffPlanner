@@ -30,6 +30,9 @@ namespace KingmakerBuffPlanner.Tests
             Run("current-party-scenario-end-tries-again-within-bounds", TestPartyScenarioRetries);
             Run("current-party-scenario-stops-without-its-picture", TestPartyPictures);
             Run("current-party-first-stale-click-only-renews", () => TestFirstStaleClick(root));
+            Run("current-party-stand-in-loses-the-session", TestStandInLosesSession);
+            Run("current-party-stand-in-sees-back-late", TestStandInSeenBackLate);
+            Run("current-party-resources-after-a-party-change", () => TestResourcesAfterPartyChange(root));
             Run("current-party-failing-reader-costs-only-the-count", () => TestFailingReader(root));
             Run("spellbook-removal-announcement-is-read-from-the-footer", TestRemovalAnnouncement);
         }
@@ -467,7 +470,8 @@ namespace KingmakerBuffPlanner.Tests
                     "between=" + between + ": undid somebody else's change: " + game.State());
             }
             // Bringing the first one back runs the game's handlers, and one of
-            // them starts another session: the second stays untouched there.
+            // them starts another session: the second stays untouched there,
+            // and whether the first arrived cannot be seen from there.
             foreach (bool step in new[] { true, false })
             {
                 var game = new FakeParty();
@@ -476,7 +480,7 @@ namespace KingmakerBuffPlanner.Tests
                 game.Breaks = call => { if (call == "attach:cleric") game.Player = new object(); return false; };
                 if (step) ExpectThrows(change.Return, "returned the second member to another session");
                 Expect(!change.Restore() && game.Count("attach:ranger") == 0 && game.Count("refresh") == 1 &&
-                    change.Unresolved.SequenceEqual(new[] { "party:another-session:not-returned-here:ranger" }),
+                    change.Unresolved.SequenceEqual(new[] { "party:another-session:not-returned-here:cleric,ranger" }),
                     "step=" + step + ": " + string.Join("|", change.Unresolved.ToArray()));
             }
         }
@@ -496,6 +500,91 @@ namespace KingmakerBuffPlanner.Tests
             game.Unreadable = false;
             game.Breaks = call => false;
             Expect(change.Restore() && game.State() == new FakeParty().State() && game.Count("attach:cleric") == 1, "then: " + game.State());
+            // An error from before the end is in the record all the same.
+            PartyChangeRecord record = GoodPartyRecord();
+            Expect(new PartyScenarioEnd(record, () => null, () => { }) { Party = change }.End(null) && change.Errors.Count != 0 &&
+                record.CleanupFailures.Count == change.Errors.Distinct().Count() && record.Violations().Count != 0, "an early error is not told");
+        }
+
+        // The game's own handlers may bring another campaign during any call.
+        private static void TestStandInLosesSession()
+        {
+            foreach (bool there in new[] { false, true })
+            {
+                var game = new FakeParty();
+                object player = game.Player;
+                var change = new StandInPartyChange(game);
+                game.Breaks = call =>
+                {
+                    if (call != "detach:ranger") return false;
+                    game.Player = new object();
+                    if (there) { game.In.Add("ranger"); game.Out.Remove("ranger"); }
+                    return false;
+                };
+                ExpectThrows(() => change.Take(Leaving), "went on in another session");
+                Expect(game.Count("refresh") == 0 && !change.Restore() && change.Unresolved.SequenceEqual(new[]
+                    { "party:another-session:not-returned-here:cleric,ranger" }), there + ": " + string.Join("|", change.Unresolved.ToArray()));
+                // The first session again, as it was left.
+                game.Player = player;
+                if (there) { game.In.Remove("ranger"); game.Out.Add("ranger"); }
+                Expect(change.Restore() && game.State() == new FakeParty().State(), there + ": then " + game.State());
+            }
+        }
+
+        // Seen back only at the end, because the list could not be read before.
+        private static void TestStandInSeenBackLate()
+        {
+            var game = new FakeParty();
+            var change = new StandInPartyChange(game);
+            change.Take(Leaving);
+            game.Cached = false;
+            game.Breaks = call =>
+            {
+                if (call == "attach:cleric") game.Unreadable = true;
+                if (call == "attach:ranger" || call == "refresh") game.Unreadable = false;
+                return false;
+            };
+            Expect(!change.Restore() && game.In.Contains("cleric") && game.In.Contains("ranger"), "fixture");
+            // Somebody else's change is not undone.
+            game.In.Remove("cleric");
+            game.Out.Add("cleric");
+            Expect(!change.Restore() && game.Count("attach:cleric") == 1 && change.Unresolved.Contains("party:attached:missing:cleric"),
+                "attached again: " + string.Join("|", change.Unresolved.ToArray()));
+        }
+
+        // Looking at Resources needs no second click, only the new party.
+        private static void TestResourcesAfterPartyChange(string root)
+        {
+            string dir;
+            CastingWorkspaceSession session = PartySession(root, "stale-resources", PartyDocument(new[]
+            {
+                PartyCasting("away", "unit-bard", "unit-t1"), PartyCasting("here", "unit-bard", "unit-bard")
+            }), out dir);
+            CastingWorkspaceInputs full = GraphInputs(bardLevel2: 1), solo = PartyOf(full, "unit-bard"), now = full;
+            var shown = new WorkspaceDisplaySnapshot(() => now, () => now);
+            shown.Draw();
+            Expect(session.BuildResourceReport(shown.Drawn, WorkspaceResourceScope.SelectedRoutine).SavedCastingCount == 2, "fixture");
+            now = solo;
+            string notice;
+            Expect(!shown.AllowsCommand(() => new[] { "unit-bard" }, out notice) && !shown.Unread, "the old picture counts");
+            shown.Draw();
+            WorkspaceResourceReport report = session.BuildResourceReport(shown.Drawn, WorkspaceResourceScope.SelectedRoutine);
+            Expect(report.SavedCastingCount == 1 && report.ExecutableCastingCount == 1 && report.OmissionCount == 0,
+                "the budget of the party that left");
+            // The view itself needs the game: both ways in renew before they draw.
+            string view = WithoutComments(ProductionSource("UI", "CastingWorkspaceScreenView.cs"));
+            foreach (string way in new[] { "private void ToggleResources()", "private void SetResourceScope(" })
+            {
+                string body = MemberBody(view, way);
+                int renew = body.IndexOf("RenewPictureToLookAt();", StringComparison.Ordinal);
+                Expect(renew >= 0 && renew < body.IndexOf("RebuildResources()", StringComparison.Ordinal), way);
+            }
+            string looks = MemberBody(view, "private void RenewPictureToLookAt()");
+            Expect(looks.Contains("_shown.AllowsCommand(_currentUnitIds") && looks.Contains("RefreshView();"), "renews nothing");
+            string unload = MemberBody(WithoutComments(ProductionSource("Main.cs")), "private static bool OnUnload(");
+            int shutdown = unload.IndexOf("_runtimeTest.Shutdown(", StringComparison.Ordinal), told = unload.IndexOf("_runtimeTest.Update();", StringComparison.Ordinal);
+            Expect(shutdown >= 0 && shutdown < told && told < unload.IndexOf("_runtimeTest = null;", StringComparison.Ordinal),
+                "an unloaded run leaves no result");
         }
 
         // The host asks again until it is done or the tries are used up, and
@@ -525,6 +614,12 @@ namespace KingmakerBuffPlanner.Tests
                     (failing == 0) == (record.CleanupFailures.Count == 0) && record.Violations().Count != 0, told + "cleanup failures");
                 if (!done) Expect(end.Outstanding.Contains("party:attached:missing:cleric"), told + end.Outstanding);
             }
+            // A shutdown takes what is left of the tries, and at least one.
+            int asked = 0;
+            var stuck = new PartyScenarioEnd(new PartyChangeRecord(), () => { asked++; return "open"; }, () => { });
+            for (int update = 0; update < PartyScenarioEnd.Tries - 2; update++) stuck.EndOrGiveUp(null);
+            Expect(!stuck.EndNow("shutdown") && asked == PartyScenarioEnd.Tries, "tries over both ways: " + asked);
+            Expect(!stuck.EndNow("shutdown") && asked == PartyScenarioEnd.Tries + 1, "the last shutdown: " + asked);
         }
 
         private static void TestPartyPictures()
