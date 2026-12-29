@@ -283,6 +283,7 @@
     <Compile Include="UI\CastingWorkspaceSession.ClearPlan.cs" />
     <Compile Include="UI\CastingWorkspaceSession.CurrentParty.cs" />
     <Compile Include="UI\HudTooltips.cs" />
+    <Compile Include="UI\WorkspaceDisplaySnapshot.cs" />
     <Compile Include="UI\CastingWorkspaceSession.Graph.cs" />
     <Compile Include="UI\CastingWorkspaceResources.cs" />
     <Compile Include="UI\CastingWorkspaceSession.DirectManipulation.cs" />

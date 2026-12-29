@@ -41,6 +41,7 @@ namespace KingmakerBuffPlanner.Tests
             Run("current-party-existing-protections-still-refuse", () => TestCurrentPartySafety(root));
             Run("current-party-text-in-both-languages", TestCurrentPartyText);
             RunCurrentPartyReviewTests(root);
+            RunCurrentPartySecondReviewTests(root);
         }
 
         private const string PartyCampaign = "current-party-campaign";

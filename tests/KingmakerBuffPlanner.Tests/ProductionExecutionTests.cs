@@ -1461,9 +1461,9 @@ namespace KingmakerBuffPlanner.Tests
             foreach (string wiring in new[]
             {
                 // WP3: the caster and exact source are graph gestures.
-                "SurfaceClick(_session.ClickGraphCaster(captured, _inputs()))",
-                "SurfaceClick(_session.ClickGraphSource(key, _inputs()))",
-                "SurfaceClick(_session.ClickGraphRecipient(captured, _inputs()))",
+                "SurfaceClick(_session.ClickGraphCaster(captured, _shown.Drawn))",
+                "SurfaceClick(_session.ClickGraphSource(key, _shown.Drawn))",
+                "SurfaceClick(_session.ClickGraphRecipient(captured, _shown.Drawn))",
                 "_session.MoveFocusedCastingWithinRoutine(-1)",
                 "_session.MoveFocusedCastingWithinRoutine(1)",
                 "_session.SetFocusedRecastPolicy(inspector.RecastsExisting",
@@ -1471,7 +1471,7 @@ namespace KingmakerBuffPlanner.Tests
                 // Re-review: the target-mode switches (imported castings in
                 // the wrong shape). WP4 removed the out-of-combat and
                 // animated-fallback settings (enforced policy now).
-                "bool? groupAbility = _session.FocusedCastingIsGroupAbility(_inputs());",
+                "bool? groupAbility = _session.FocusedCastingIsGroupAbility(_shown.Drawn);",
                 "if (groupAbility == true)",
                 "else if (groupAbility == false)",
                 "ActionButton(\"FocusedMode.Group\", PlannerText.Get(\"workspace.groupMode\")",

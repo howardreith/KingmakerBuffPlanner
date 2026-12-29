@@ -52,9 +52,13 @@ namespace KingmakerBuffPlanner.UI
         private void OpenClearPlan()
         {
             if (_disposed || ClearPlanOpen || _clearInput.BlocksBackground || NativeDescriptionBlocksWorkspace) return;
-            _clearConfirmation = _session.AskClearPlan(_inputs, _currentUnitIds, ReadPartyAfresh);
-            if (_clearConfirmation == null)
-            { Feedback(_session.ClearPlanUnavailableReason, true); return; }
+            string refusal;
+            ClearPlanConfirmation asked = _session.AskClearPlan(_shown, _currentUnitIds, out refusal);
+            // A party read afresh for the question is drawn before the dialog
+            // covers it: however the dialog ends, the graph behind it is true.
+            if (_shown.NeedsRedraw) RefreshView();
+            if (asked == null) { Feedback(refusal, true); return; }
+            _clearConfirmation = asked;
             CloseResources();
             NativeDescriptionPresenter.CloseIfOpen();
             _descriptionShownLastFrame = false;
@@ -98,23 +102,9 @@ namespace KingmakerBuffPlanner.UI
         private void ConfirmClearPlan()
         {
             if (_disposed || !ClearPlanOpen || NativeDescriptionBlocksWorkspace || !_clearInput.Take(Time.frameCount)) return;
-            AuthoringEditResult result = _session.ConfirmClearPlan(_clearConfirmation, _inputs,
-                _currentUnitIds, ReadPartyAfresh);
-            CloseClearPlan(result.Applied);
+            AuthoringEditResult result = _session.ConfirmClearPlan(_clearConfirmation, _shown, _currentUnitIds);
             ReportClearOutcome(result);
-            RefreshView();
-            RestoreClearFocus(result.Applied);
-        }
-
-        // Replaces the displayed snapshot. When the party cannot be read the
-        // earlier one stays on screen; nothing is edited either way.
-        private void ReadPartyAfresh()
-        {
-            try { _freshInputs(); }
-            catch (Exception exception)
-            {
-                _log("[KBP-WORKSPACE] Clear plan could not read the party again: " + exception.Message);
-            }
+            CloseClearPlan(result.Applied, true);
         }
 
         // Review P3: Clear is a command like any other (it does not go
@@ -239,7 +229,10 @@ namespace KingmakerBuffPlanner.UI
             get { return _clearParchment == null ? "clear-dialog=closed" : _clearParchment.Evidence; }
         }
 
-        private void CloseClearPlan(bool cleared)
+        // Every way out of the dialog. The background takes no input until a
+        // later neutral frame (_clearInput); a snapshot that is not drawn yet
+        // is drawn here, before that.
+        private void CloseClearPlan(bool cleared, bool redraw = false)
         {
             if (!ClearPlanOpen) return;
             _session.CancelClearPlan();
@@ -264,6 +257,7 @@ namespace KingmakerBuffPlanner.UI
             _clearRestoreToUndo = cleared;
             _clearInput.Close(Time.frameCount);
             if (ControllerEditorInputBoundary.Active != null) ControllerEditorInputBoundary.Active.ResetWorkspaceActivation();
+            if (redraw || _shown.NeedsRedraw) RefreshView();
             if (_controllerNavigation != null) _controllerNavigation.Rebuild();
             RestoreClearFocus(cleared);
         }
@@ -296,7 +290,7 @@ namespace KingmakerBuffPlanner.UI
             if (_disposed) return;
             if (ClearPlanOpen && !_session.IsClearPlanCurrent(_clearConfirmation))
             {
-                CloseClearPlan(false);
+                CloseClearPlan(false, true);
                 Feedback(PlannerText.Get("clear.changed"), true);
             }
             bool neutral = !Input.anyKey &&

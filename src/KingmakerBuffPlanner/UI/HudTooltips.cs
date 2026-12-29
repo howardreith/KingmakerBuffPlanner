@@ -17,6 +17,7 @@ namespace KingmakerBuffPlanner.UI
         internal string Language;
         internal string Campaign;
         internal string ActiveRoutine;
+        internal string ExecutionMode;
         internal int Results;
         internal bool CastingFirst;
         internal bool Running;
@@ -41,6 +42,7 @@ namespace KingmakerBuffPlanner.UI
                 string.Equals(Language, other.Language, StringComparison.Ordinal) &&
                 string.Equals(Campaign, other.Campaign, StringComparison.Ordinal) &&
                 string.Equals(ActiveRoutine, other.ActiveRoutine, StringComparison.Ordinal) &&
+                string.Equals(ExecutionMode, other.ExecutionMode, StringComparison.Ordinal) &&
                 Results == other.Results && CastingFirst == other.CastingFirst && Running == other.Running &&
                 Held == other.Held && ClassicRunning == other.ClassicRunning && ClassicHeld == other.ClassicHeld;
         }
@@ -118,6 +120,7 @@ namespace KingmakerBuffPlanner.UI
             CastingWorkspaceSession session = _session();
             state.Session = session;
             state.Plan = session == null ? null : session.Document;
+            state.ExecutionMode = session == null ? null : session.ExecutionMode;
             state.Campaign = _loadedCampaign();
             state.Running = _running();
             state.Held = state.Running && _held();

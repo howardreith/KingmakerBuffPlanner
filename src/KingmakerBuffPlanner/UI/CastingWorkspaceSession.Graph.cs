@@ -306,12 +306,14 @@ namespace KingmakerBuffPlanner.UI
             // plan: the two budget views the addendum requires. The caster
             // lane's counts come from the one-pass plan's own ledger.
             SettleSelectionForParty(inputs);
-            SettleBuffSelection(inputs);
             CurrentPartyPlanView party = PartyView(inputs);
             ExplicitCastingPlan plan = Compile(inputs, SelectedRoutineId, false);
             CastingApplyDecision routineGate = _gate.Evaluate(
                 plan, ApplyMode, SelectedRoutineId);
             RefreshProblemNavigation(routineGate);
+            // After it: removing the last blocker ends the navigation that was
+            // holding the removed casting's buff selected.
+            SettleBuffSelection(inputs);
             CastingForecast onePass = ForecastOnePass(inputs);
             RefreshPoolLabels(inputs);
             if (EditingFocusCastingId != null && FocusedCasting() == null)

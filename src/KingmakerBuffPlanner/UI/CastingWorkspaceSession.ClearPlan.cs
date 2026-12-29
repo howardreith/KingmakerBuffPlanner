@@ -78,31 +78,42 @@ namespace KingmakerBuffPlanner.UI
 
         // Opening the question. The open workspace renders one snapshot for as
         // long as it stays open, so who it shows is first compared with who is
-        // here; a difference is read afresh, and the question counts that.
-        internal ClearPlanConfirmation AskClearPlan(Func<CastingWorkspaceInputs> displayed,
-            Func<IEnumerable<string>> currentUnitIds, Action readAfresh)
+        // here; a difference is read afresh, and the question counts that. A
+        // party that cannot be read is not asked about.
+        internal ClearPlanConfirmation AskClearPlan(WorkspaceDisplaySnapshot shown,
+            Func<IEnumerable<string>> currentUnitIds, out string refusal)
         {
+            CancelClearPlan();
+            refusal = ClearPlanUnavailableReason;
+            if (refusal != null) return null;
             string here = CurrentMembership(currentUnitIds);
-            if (CanClearPlan && here.Length != 0 && here != PartyView(displayed()).MembershipSignature) readAfresh();
-            return BeginClearPlan(displayed());
+            if (here.Length == 0 || ((shown.Unread || here != PartyView(shown.Current).MembershipSignature) &&
+                !shown.TryReadAfresh()))
+            {
+                refusal = PlannerText.Get("clear.partyUnreadable");
+                return null;
+            }
+            ClearPlanConfirmation asked = BeginClearPlan(shown.Current);
+            refusal = ClearPlanUnavailableReason;
+            return asked;
         }
 
         // The press that clears. The displayed snapshot can only agree with
         // itself, so the party is read again here, once: the plan is cleared
         // only while exactly the characters the question was about are here.
+        // Otherwise the question is over, whether or not they can be read.
         internal AuthoringEditResult ConfirmClearPlan(ClearPlanConfirmation confirmation,
-            Func<CastingWorkspaceInputs> displayed, Func<IEnumerable<string>> currentUnitIds, Action readAfresh)
+            WorkspaceDisplaySnapshot shown, Func<IEnumerable<string>> currentUnitIds)
         {
-            if (!CanClearPlan) return ClearPlan(confirmation, displayed());
+            if (!CanClearPlan) return ClearPlan(confirmation, shown.Current);
             string here = CurrentMembership(currentUnitIds);
-            if (confirmation == null || here.Length == 0 || here != confirmation.Membership)
+            if (confirmation == null || shown.Unread || here.Length == 0 || here != confirmation.Membership)
             {
                 CancelClearPlan();
-                readAfresh();
-                return AuthoringEditResult.Refuse(PlannerText.Get(here.Length == 0 ? "clear.partyUnreadable"
-                    : "clear.partyChanged"));
+                bool read = here.Length != 0 && shown.TryReadAfresh();
+                return AuthoringEditResult.Refuse(PlannerText.Get(read ? "clear.partyChanged" : "clear.partyUnreadable"));
             }
-            return ClearPlan(confirmation, displayed());
+            return ClearPlan(confirmation, shown.Current);
         }
 
         // Empty when it cannot be established.

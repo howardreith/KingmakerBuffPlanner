@@ -278,7 +278,7 @@ namespace KingmakerBuffPlanner.Tests
                 !view.Contains("SpellScrollBackdrop"), "the planner still draws its own description scroll");
             string inspect = SourceBlock(view, "private void AddSpellInspect(");
             Expect(inspect != null &&
-                inspect.Contains("bool inspectVariant = exactVariant || _inputs().InspectVariantInCatalogue(ability);") &&
+                inspect.Contains("bool inspectVariant = exactVariant || _shown.Drawn.InspectVariantInCatalogue(ability);") &&
                 inspect.Contains("_description.Open(ability, inspectVariant, casterUnitId)") &&
                 inspect.Contains("NativeDescriptionPresenter.ControllerDescription(ability, inspectVariant, casterUnitId)") &&
                 !inspect.Contains("_session."), "mouse and controller must inspect the same ability read-only");

@@ -224,17 +224,18 @@ namespace KingmakerBuffPlanner.Tests
                 string[] here = { "unit-bard" };
                 CastingWorkspaceInputs cached = null;
                 int fresh = 0;
-                Func<CastingWorkspaceInputs> displayed = () => cached ?? (cached = PartyOf(here));
-                Action readAfresh = () => { fresh++; if (here.Length != 0) cached = PartyOf(here); };
+                var shown = new WorkspaceDisplaySnapshot(() => cached ?? (cached = PartyOf(here)),
+                    () => { fresh++; return cached = PartyOf(here); });
                 bool failed = false;
                 Func<IEnumerable<string>> live = () =>
                 {
                     if (failed) throw new InvalidOperationException("no party");
                     return here;
                 };
-                session.BuildGraph(displayed());
+                session.BuildGraph(shown.Draw());
                 string before = PartyIntent(session.Document), files = ProblemFiles(dir);
-                ClearPlanConfirmation asked = session.AskClearPlan(displayed, live, readAfresh);
+                string refusal;
+                ClearPlanConfirmation asked = session.AskClearPlan(shown, live, out refusal);
                 Expect(asked.HiddenCount == 40 && fresh == 0, "asked: " + asked.Message);
                 if (moved == "joined") here = new[] { "unit-bard", "unit-cleric" };
                 if (moved == "pet") here = new[] { "unit-bard", "unit-t3" };
@@ -242,7 +243,7 @@ namespace KingmakerBuffPlanner.Tests
                 if (moved == "throws") failed = true;
                 // Rendering cannot notice: the snapshot is the same object.
                 Expect(session.IsClearPlanCurrent(asked), "fixture: the displayed snapshot is stale");
-                AuthoringEditResult pressed = session.ConfirmClearPlan(asked, displayed, live, readAfresh);
+                AuthoringEditResult pressed = session.ConfirmClearPlan(asked, shown, live);
                 if (moved == "none")
                 {
                     Expect(pressed.Applied && fresh == 0 && session.Document.Castings.Count == 0, "clear: " + pressed.Reason);
@@ -250,20 +251,20 @@ namespace KingmakerBuffPlanner.Tests
                     continue;
                 }
                 Expect(!pressed.Applied && PartyIntent(session.Document) == before && ProblemFiles(dir) == files &&
-                    !session.CanUndo && fresh == 1, moved + ": the plan was edited or not read afresh");
+                    !session.CanUndo && fresh == (moved == "joined" || moved == "pet" ? 1 : 0), moved + ": the plan was edited or not read afresh");
                 Expect(pressed.Reason == PlannerText.Get(moved == "joined" || moved == "pet" ? "clear.partyChanged"
                     : "clear.partyUnreadable"), moved + ": " + pressed.Reason);
-                Expect(!session.ConfirmClearPlan(asked, displayed, () => new[] { "unit-bard" }, readAfresh).Applied,
+                Expect(!session.ConfirmClearPlan(asked, shown, () => new[] { "unit-bard" }).Applied,
                     moved + ": the old question still works");
                 if (moved != "joined") continue;
-                ClearPlanConfirmation again = session.AskClearPlan(displayed, live, readAfresh);
-                Expect(again.HiddenCount < 40 && session.ConfirmClearPlan(again, displayed, live, readAfresh).Applied &&
+                ClearPlanConfirmation again = session.AskClearPlan(shown, live, out refusal);
+                Expect(again.HiddenCount < 40 && session.ConfirmClearPlan(again, shown, live).Applied &&
                     session.UndoRestoresClearedCount == 45, "the current question: " + again.Message);
                 Expect(session.Undo() && PartyIntent(session.Document) == before, "one Undo restores the whole plan");
             }
             string view = ProductionSource("UI", "CastingWorkspaceScreenView.ClearPlan.cs");
             Expect(MemberBody(view, "private void ConfirmClearPlan(").Contains(
-                    "_session.ConfirmClearPlan(_clearConfirmation, _inputs,") &&
+                    "_session.ConfirmClearPlan(_clearConfirmation, _shown, _currentUnitIds)") &&
                 !MemberBody(view, "private void TickClearPlan(").Contains("_currentUnitIds") &&
                 ProductionSource("UI", "BuffPlannerUiRoot.cs").Replace("\r\n", "\n").Contains(
                     "BuildCastingWorkspaceInputs, BuildFreshCastingWorkspaceInputs,\n" +
