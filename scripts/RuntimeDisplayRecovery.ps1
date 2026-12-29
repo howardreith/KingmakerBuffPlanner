@@ -54,6 +54,7 @@ function Invoke-KbpDisplayRecovery([string]$RunId, [string]$StateRoot, [string]$
         throw 'Display recovery transaction identity or paths disagree.'
     }
     $resuming = $null -ne $s.PSObject.Properties['modsRecovery']
+    if ($s.status -isnot [string]) { throw 'Transaction phase is ineligible for display recovery.' }
     if ($s.status -ceq 'Restored' -and $resuming -and -not (Test-Path -LiteralPath $s.lockPath)) { return $s }
     Assert-KbpDisplayRecoveryOwner $s
     if ((-not $resuming -and ($s.status -cne 'Active' -or -not $ModsOnly -or $s.restorationVerified)) -or
@@ -88,14 +89,14 @@ function Invoke-KbpDisplayRecovery([string]$RunId, [string]$StateRoot, [string]$
         [DateTimeOffset]$baseline.comparedAtUtc -lt $activated -or [DateTimeOffset]$baseline.comparedAtUtc -gt $completed) {
         throw 'Cleanup receipts fall outside the held transaction.'
     }
-    if (-not $baseline.compared -or @($baseline.blocking).Count -or @($saves.violations).Count -or
+    if (-not (Test-KbpTrue $baseline.compared) -or @($baseline.blocking).Count -or @($saves.violations).Count -or
         @($saves.blocking).Count -or $baseline.scenario -cne $completion.scenario -or
         $baseline.fixtureFamily -cne $saves.fixtureFamily -or $saves.fixtureFamily -cne $completion.fixtureFamily -or
         $baseline.workingFileName -cne $completion.fixture.workingFileName -or
         (Test-Path -LiteralPath (Join-Path $StateRoot "protected-save-violations\$RunId.json"))) {
         throw 'Missing clean protected-save comparison under the transaction lock.'
     }
-    $before = [ordered]@{}
+    $before = New-KbpNameMap
     foreach ($file in $baseline.files) { $before.Add($file.name,$file) }
     $policy = Get-KbpProtectedSavePolicy $baseline.scenario $baseline.fixtureFamily $baseline.workingFileName
     $after = Get-KbpSaveFolderSnapshot $baseline.saveRoot

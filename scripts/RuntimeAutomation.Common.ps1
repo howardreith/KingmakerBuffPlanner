@@ -286,8 +286,8 @@ function Get-KbpDisposableSavePair {
 function Get-KbpSaveFolderSnapshot {
     param([Parameter(Mandatory = $true)][string]$SaveRoot)
     if (-not (Test-Path -LiteralPath $SaveRoot -PathType Container)) { throw "Save root is unavailable: $SaveRoot" }
-    $snapshot = [ordered]@{}
-    foreach ($file in @(Get-ChildItem -LiteralPath $SaveRoot -File -Force | Sort-Object Name)) {
+    $snapshot = New-KbpNameMap
+    foreach ($file in @(Get-ChildItem -LiteralPath $SaveRoot -File -Force -ErrorAction Stop | Sort-Object Name)) {
         $snapshot[$file.Name] = [pscustomobject]@{ length = $file.Length; sha256 = Get-KbpSha256 $file.FullName }
     }
     return $snapshot
@@ -304,12 +304,13 @@ function Compare-KbpSaveFolderSnapshot {
         [string[]]$AllowedChangedFileNames = @()
     )
     $violations = New-Object System.Collections.Generic.List[string]
-    foreach ($name in @($After.Keys)) {
+    # psbase: a file called Keys would otherwise answer for the names.
+    foreach ($name in @($After.psbase.Keys)) {
         if (-not $Before.Contains($name)) { $violations.Add("new:$name"); continue }
         if ($Before[$name].sha256 -cne $After[$name].sha256 -and
-            $AllowedChangedFileNames -cnotcontains $name) { $violations.Add("changed:$name") }
+            @($AllowedChangedFileNames | Where-Object { Test-KbpSameText $_ $name }).Count -eq 0) { $violations.Add("changed:$name") }
     }
-    foreach ($name in @($Before.Keys)) {
+    foreach ($name in @($Before.psbase.Keys)) {
         if (-not $After.Contains($name)) { $violations.Add("removed:$name") }
     }
     return ,$violations.ToArray()
@@ -330,7 +331,7 @@ function Save-KbpProtectedSaveBaseline {
         [Parameter(Mandatory = $true)][string]$WorkingFileName,
         [Parameter(Mandatory = $true)][string]$SaveRoot,
         [Parameter(Mandatory = $true)]$Snapshot)
-    $files = @(foreach ($name in @($Snapshot.Keys)) {
+    $files = @(foreach ($name in @($Snapshot.psbase.Keys)) {
         [ordered]@{ name = [string]$name; length = [long]$Snapshot[$name].length; sha256 = [string]$Snapshot[$name].sha256 }
     })
     $path = Join-Path $TransactionDirectory 'protected-saves-before.json'
@@ -395,15 +396,18 @@ function Complete-KbpProtectedSaveComparison {
         [string]$StateRoot = $script:KbpRuntimeStateRoot,
         [int[]]$KnownProcessIds)
     $baseline = Read-KbpJson $BaselinePath
-    if ([bool]$baseline.compared) {
+    if ($baseline.compared -isnot [bool]) {
+        throw "The protected-save baseline does not say whether it was compared: $BaselinePath (Restore-Local.ps1 -CloseUnverifiableComparison records it for the owner's review)."
+    }
+    if ($baseline.compared) {
         return [pscustomobject]@{ violations = @(); blocking = @($baseline.blocking) }
     }
     if ($PSBoundParameters.ContainsKey('KnownProcessIds')) {
         Assert-KbpNotRunning -KnownProcessIds $KnownProcessIds
     } else { Assert-KbpNotRunning }
-    $before = [ordered]@{}
+    $before = New-KbpNameMap
     foreach ($file in @($baseline.files)) {
-        $before[[string]$file.name] = [pscustomobject]@{ length = [long]$file.length; sha256 = [string]$file.sha256 }
+        $before.Add([string]$file.name, [pscustomobject]@{ length = [long]$file.length; sha256 = [string]$file.sha256 })
     }
     $comparison = Invoke-KbpProtectedSaveComparison -Before $before -RunId ([string]$baseline.runId) `
         -Scenario ([string]$baseline.scenario) -FixtureFamily ([string]$baseline.fixtureFamily) `
@@ -468,7 +472,7 @@ function Close-KbpUnverifiableProtectedSaveComparison {
         }
         $Reason = 'baseline-unreadable'
     }
-    if ([bool]$baseline.compared) { return @($baseline.blocking) }
+    if (Test-KbpTrue $baseline.compared) { return @($baseline.blocking) }
     $blocking = @('unverifiable:' + $Reason)
     $folder = Join-Path $StateRoot 'protected-save-violations'
     New-Item -ItemType Directory -Path $folder -Force | Out-Null

@@ -26,7 +26,7 @@ $baselinePath = Join-Path (Split-Path -Parent $statePath) 'protected-saves-befor
 $pending = $false
 if (Test-Path -LiteralPath $baselinePath -PathType Leaf) {
     # An unreadable baseline is a pending comparison that cannot be made.
-    try { $pending = -not [bool](Read-KbpJson $baselinePath).compared }
+    try { $pending = -not (Test-KbpTrue (Read-KbpJson $baselinePath).compared) }
     catch { $pending = $true }
 }
 # Re-review (harness): the launcher skips the comparison only after making
@@ -40,6 +40,8 @@ if ($CloseUnverifiableComparison -and -not $pending) {
 if (-not $PSCmdlet.ShouldProcess($RunId, 'restore and hash-verify the exact pre-run Mods state')) { return }
 function Invoke-LocalRecovery {
     $transaction = Read-KbpJson $statePath
+    # Nothing is compared, recorded or put back for a damaged one.
+    if ($transaction.status -isnot [string]) { throw "Runtime transaction state has no status: $statePath" }
     if ($RestoreModsOnly -or $null -ne $transaction.PSObject.Properties['modsRecovery']) {
         if ($SkipProtectedSaveComparison -or $CloseUnverifiableComparison) { throw 'Display recovery requires clean save evidence.' }
         . (Join-Path $PSScriptRoot 'RuntimeDisplayRecovery.ps1')
