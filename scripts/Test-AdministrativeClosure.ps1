@@ -1,8 +1,8 @@
 [CmdletBinding()]
 param(
-    # Every case has its own fresh fixture, so by default four processes
-    # share them; one of them alone: -Part 1..4.
-    [ValidateRange(0, 4)][int]$Part = 0)
+    # Every case has its own fresh fixture, so by default eight processes
+    # share them; one of them alone: -Part 1..8.
+    [ValidateRange(0, 8)][int]$Part = 0)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 if ($Part -eq 0) {
@@ -11,7 +11,7 @@ if ($Part -eq 0) {
     try {
         # Input is redirected on purpose: nobody can type a confirmation here.
         [IO.File]::WriteAllText("$logs\input", '')
-        $parts = @(foreach ($number in 1..4) {
+        $parts = @(foreach ($number in 1..8) {
             $process = Start-Process powershell.exe -NoNewWindow -PassThru -RedirectStandardInput "$logs\input" `
                 -RedirectStandardOutput "$logs\$number.out" -RedirectStandardError "$logs\$number.err" `
                 -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -Command "& ''' + $PSCommandPath + ''' -Part ' + $number + '"')
@@ -19,7 +19,7 @@ if ($Part -eq 0) {
             $process
         })
         $names = @(); $failures = @()
-        foreach ($number in 1..4) {
+        foreach ($number in 1..8) {
             $parts[$number - 1].WaitForExit()
             $output = [IO.File]::ReadAllText("$logs\$number.out")
             Write-Host $output.TrimEnd()
@@ -46,7 +46,9 @@ $originalMove = (Get-Command Move-KbpClosureRecord).ScriptBlock
 $processCheck = (Get-Command Assert-KbpNotRunning).ScriptBlock
 $displayRead = (Get-Command Compare-KbpPhysicalDisplaySnapshot).ScriptBlock
 function Assert-KbpNotRunning { & $processCheck -KnownProcessIds $script:processIds }
-function Get-KbpGamePath { $game }
+function Get-KbpGamePath { if (-not $script:configured) { throw 'GamePath.props is missing.' }; $script:configured }
+$signature = (Get-Command Get-KbpForeignActivitySignature).ScriptBlock
+function Get-KbpForeignActivitySignature { & $signature -GameCount { @($script:processIds).Count } }
 function Get-KbpRegistryValueSnapshot($KeyPath) {
     $values = [ordered]@{}
     foreach ($name in $script:registry.Keys) {
@@ -54,7 +56,11 @@ function Get-KbpRegistryValueSnapshot($KeyPath) {
     }
     return $values
 }
-function Get-KbpSessionDisplaySnapshot { return $script:currentDisplay }
+# Every reading of the display is a moment at which something can happen.
+function Get-KbpSessionDisplaySnapshot {
+    if (++$script:displayReads -eq $script:injectAt) { [void](& $script:injection) }
+    return $script:currentDisplay
+}
 function Move-KbpClosureRecord($Temporary, $Path) {
     if ($script:stopAt -ceq 'before') { throw 'injected interruption' }
     & $originalMove $Temporary $Path
@@ -83,6 +89,7 @@ function Reset-Fixture {
     if (Test-Path -LiteralPath $lab) { Remove-Item -LiteralPath $lab -Recurse -Force }
     Copy-Item -LiteralPath $master -Destination $lab -Recurse -Force
     $script:processIds = @(); $script:stopAt = ''; $script:currentDisplay = $changed
+    $script:configured = $game; $script:displayReads = 0; $script:injectAt = 0; $script:injection = {}
     $script:registry = [ordered]@{ 'Language_h11' = 'enGB'; 'unity.player_session_count_h22' = '8' }
 }
 
@@ -154,7 +161,7 @@ function Complete-Case([string]$Name) { Write-Host "PASS closure-$Name"; $script
 # Every case that must be refused: nothing may change, before or after.
 function Test-Refusal([string]$Name, [string]$Pattern, [scriptblock]$Prepare, [scriptblock]$Action = { Close }) {
     $script:cases++
-    if ($script:cases % 4 -ne $Part - 1) { return }
+    if ($script:cases % 8 -ne $Part - 1) { return }
     Reset-Fixture
     & $Prepare
     $before = @(Get-KbpDirectoryManifest $lab)
@@ -163,9 +170,39 @@ function Test-Refusal([string]$Name, [string]$Pattern, [scriptblock]$Prepare, [s
     Complete-Case $Name
 }
 
+# A refusal in the middle of a closing that also changes the fixture itself:
+# no record, and no folder for one.
+function Assert-NothingClosed([string]$Failure, [string]$Pattern, [string]$Name) {
+    if ($Failure -notlike $Pattern) { throw "$Name`: expected '$Pattern', got '$Failure'." }
+    Assert-Result (-not (Test-Path -LiteralPath (Split-Path -Parent $record))) "$Name wrote something."
+}
+# The state moves on, with nothing in its summary to show for it: after the
+# preview, and again while the owner types.
+function Test-Stale([string]$Name, [scriptblock]$Prepare, [scriptblock]$Change) {
+    $script:cases++
+    if ($script:cases % 8 -ne $Part - 1) { return }
+    Reset-Fixture
+    & $Prepare
+    $shown = Preview
+    Assert-Result ($shown.eligible -and $shown.previewSha256 -ceq (Preview).previewSha256) "$Name`: the preview is not repeatable."
+    & $Change
+    $now = Preview
+    Assert-Result ($now.eligible -and ($now.differences -join '|') -ceq ($shown.differences -join '|') -and
+        ($now.comparisons | ConvertTo-Json) -ceq ($shown.comparisons | ConvertTo-Json)) "$Name is not a change of the same kind."
+    Assert-NothingClosed (Get-Failure { Close $shown.previewSha256 }) '*not the one that was previewed*' $Name
+    Reset-Fixture
+    & $Prepare
+    Assert-NothingClosed (Get-Failure {
+        function Assert-KbpClosureTyped { & $Change }
+        Close
+    }) '*changed during the confirmation*' "$Name while typing"
+    Complete-Case "stale-$Name"
+}
+
 try {
     [void][IO.Directory]::CreateDirectory($lab)
     $script:processIds = @(); $script:stopAt = ''; $script:currentDisplay = $changed
+    $script:configured = $game; $script:displayReads = 0; $script:injectAt = 0; $script:injection = {}
     New-RecoveredRun
     # 1: with its lock and receipts the ordinary way still finishes the run.
     Copy-Item -LiteralPath $lab -Destination $master -Recurse
@@ -204,6 +241,7 @@ try {
     $before = @(Get-KbpDirectoryManifest $lab)
     $preview = Preview
     Write-KbpClosurePreview $preview *> $null
+    Assert-Result (@($preview.observed.Keys).Count -eq 11 -and @($preview.observed.Values | Where-Object { $_ -cnotmatch '^([0-9a-f]{40}|[0-9a-f]{64}|missing)$' }).Count -eq 0) 'The preview binds something else than digests.'
     Assert-Result (Test-KbpManifestEqual $before @(Get-KbpDirectoryManifest $lab)) 'The preview wrote something.'
     Assert-Result ($preview.eligible -and $preview.closureRecord -ceq 'none' -and $preview.missingEvidence.Count -eq 5 -and
         $preview.differences.Count -eq 6 -and $preview.previewSha256 -ceq (Preview).previewSha256) ("Preview: " + ($preview | ConvertTo-Json -Depth 6))
@@ -254,7 +292,7 @@ try {
         $script:stopAt = $point
         Assert-Refuses { Close } '*injected interruption*'
         Assert-Result ((Test-Path -LiteralPath $record) -eq ($point -ceq 'after') -and
-            @(Get-ChildItem -LiteralPath (Split-Path -Parent $record) -Force | Where-Object Name -cne "$id.json").Count -eq 0) 'An interruption left a partial record.'
+            @(Get-ChildItem -LiteralPath (Split-Path -Parent $record) -Force -ErrorAction SilentlyContinue | Where-Object Name -cne "$id.json").Count -eq 0) 'An interruption left a partial record.'
         if ($point -ceq 'before') { Assert-Refuses { Admit } '*Unresolved runtime transaction*' } else { Admit }
         $script:stopAt = ''
         [void](Close)
@@ -295,6 +333,66 @@ try {
     Test-Refusal 'record-of-another-run' $notAccepted { & $closing; Edit-Record { param($v) $v.runId = 'other'; $v.acknowledgement.runId = 'other' } } $admit
     Test-Refusal 'record-copied-from-other-evidence' $notAccepted { & $closing; Edit-Record { param($v) $v.evidence.'transaction.json' = 'b' * 64 } } $admit
     Test-Refusal 'conflicting-record' '*already exists and is not accepted*' { & $closing; Edit-Json $record { param($v) $v.closedAtUtc = 'other' } }
+
+    # The record binds what it closed, whether or not anything is still
+    # listed as unresolved. Asked of the check and of the deployment entry.
+    $enter = { Enter-KbpRuntimeTransaction @next }
+    $gone = [ordered]@{
+        'transaction-folder-removed' = { Remove-Item -LiteralPath $dir -Recurse }
+        'transaction-folder-moved-away' = { Move-Item -LiteralPath $dir -Destination "$lab\moved" }
+        'both-listed-files-removed' = { Remove-Item -LiteralPath $statePath, $physical }
+        'said-to-be-restored' = { Edit-Json $statePath { param($v) $v.status = 'Restored' }; Edit-Json $physical { param($v) $v.restored = $true } }
+    }
+    foreach ($name in $gone.Keys) {
+        $lose = $gone[$name]
+        Test-Refusal "closed-$name" $notAccepted { & $closing; & $lose } $admit
+        Test-Refusal "closed-$name-deployment" $notAccepted { & $closing; & $lose } $enter
+    }
+    foreach ($file in $script:KbpClosureEvidenceFiles) {
+        Test-Refusal "closed-without-$file" $notAccepted { & $closing; Remove-Item -LiteralPath (Join-Path $dir $file) } $admit
+        Test-Refusal "closed-with-another-$file" $notAccepted { & $closing; Edit-Json (Join-Path $dir $file) { param($v) $v | Add-Member note 'later' } } $admit
+    }
+    Test-Refusal 'orphaned-record' $notAccepted { & $closing
+        foreach ($path in @($dir, $ev, $backupRoot, $stage)) { if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse } } } $admit
+    Test-Refusal 'orphaned-record-of-an-unknown-run' '*closure record*names no closable run*' {
+        & $closing; Write-KbpJsonAtomic (Join-Path (Split-Path -Parent $record) 'another.json') @{ runId = 'another' } } $admit
+
+    # Another installation than the one the run changed.
+    $gameB = Join-Path $lab 'game-b'
+    $install = { [void][IO.Directory]::CreateDirectory("$gameB\Mods"); [IO.File]::WriteAllText("$gameB\Kingmaker.exe", 'fixture') }
+    $occupied = { & $install; Write-KbpJsonAtomic "$gameB\Mods\.kbp-runtime-sentinel.json" @{ schemaVersion = 1; runId = 'another' } }
+    $elsewhere = '*another game installation*'
+    Test-Refusal 'configured-elsewhere' $elsewhere { & $install; $script:configured = $gameB }
+    Test-Refusal 'configured-elsewhere-with-a-candidate' $elsewhere { & $occupied; $script:configured = $gameB }
+    Test-Refusal 'configured-elsewhere-after-closure' $elsewhere { & $closing; & $occupied; $script:configured = $gameB } $admit
+    Test-Refusal 'configured-elsewhere-deployment' $elsewhere { & $closing; & $install; $script:configured = $gameB } $enter
+    Test-Refusal 'no-configured-installation' '*configured game installation*' { $script:configured = $null }
+    Test-Refusal 'no-configured-installation-after-closure' '*configured game installation*' { & $closing; $script:configured = $null } $admit
+    Test-Refusal 'deployment-to-another-target' $elsewhere { & $closing; & $install } {
+        $other = $next.Clone(); $other.KingmakerInstallDir = $gameB; Enter-KbpRuntimeTransaction @other }
+    Test-Refusal 'install-to-another-target' $elsewhere { & $closing; & $install } {
+        Assert-KbpNoUnresolvedTransaction $script:KbpRuntimeStateRoot -FixtureLockPath $fixtureLock -GameRoot $gameB }
+    Reset-Fixture
+    [void](Close)
+    Assert-KbpNoUnresolvedTransaction $script:KbpRuntimeStateRoot -FixtureLockPath $fixtureLock -GameRoot ($game.ToUpperInvariant() + '\')
+    foreach ($entry in @('Deploy-Local.ps1', 'Install-Local.ps1', 'Restore-InstallLocal.ps1', 'RuntimeHarness.Common.ps1')) {
+        Assert-Result ([IO.File]::ReadAllText((Join-Path $PSScriptRoot $entry)) -cmatch '(?m)^\s*Assert-KbpNoUnresolvedTransaction \S+ -GameRoot ') "$entry does not say which installation it changes."
+    }
+    Complete-Case 'matching-installation'
+
+    # The kept candidate turns up again after the closure.
+    $staged = "$backupRoot\Mods.staged"
+    $returned = { & $closing; [void][IO.Directory]::CreateDirectory($backupRoot); Copy-Item -LiteralPath $kept -Destination $staged -Recurse }
+    $contradicts = '*kept candidate contradicts*'
+    Test-Refusal 'candidate-returned-empty' $contradicts { & $closing; [void][IO.Directory]::CreateDirectory($staged) } $admit
+    Test-Refusal 'candidate-returned-changed' $contradicts { & $returned; [IO.File]::WriteAllText("$staged\changed.cfg", 'written by the RUN') } $admit
+    Test-Refusal 'candidate-returned-changed-deployment' $contradicts { & $returned; [IO.File]::WriteAllText("$staged\changed.cfg", 'written by the RUN') } $enter
+    Test-Refusal 'candidate-returned-of-another-run' $contradicts { & $returned; Edit-Json "$staged\.kbp-runtime-sentinel.json" { param($v) $v.runId = 'another' } } $admit
+    Test-Refusal 'candidate-returned-as-a-file' $contradicts { & $closing; [void][IO.Directory]::CreateDirectory($backupRoot); [IO.File]::WriteAllText($staged, 'x') } $admit
+    Reset-Fixture
+    & $returned
+    Admit
+    Complete-Case 'candidate-returned-unchanged'
 
     # The transaction: another run, place, phase or evidence.
     $copy = { param($name)
@@ -386,6 +484,49 @@ try {
         function Assert-KbpClosureTyped { $script:currentDisplay = $original }
         Close
     }
+    $later = { [IO.File]::WriteAllText("$saveRoot\Auto_1.zks", 'a later save') }
+    Test-Stale 'settings-changed-again' {} { [IO.File]::WriteAllText("$live\SomeMod\loaded_blueprints.txt", 'other start') }
+    Test-Stale 'settings-rewritten-again' {} { Start-Sleep -Milliseconds 30; [IO.File]::WriteAllText("$live\SomeMod\Settings.xml", 'original Settings.xml') }
+    Test-Stale 'registry-counted-on' {} { $script:registry['unity.player_session_count_h22'] = '9' }
+    Test-Stale 'later-save-replaced' $later { Remove-Item -LiteralPath "$saveRoot\Auto_1.zks"; [IO.File]::WriteAllText("$saveRoot\Auto_2.zks", 'a later save') }
+    Test-Stale 'later-save-rewritten' $later { [IO.File]::WriteAllText("$saveRoot\Auto_1.zks", 'a LATER save') }
+
+    # Somebody starts while the last comparisons run. The moments are the
+    # readings of the display: the first of the closing, the last comparison
+    # itself, the look after it, and the look just before the record.
+    Reset-Fixture
+    $digest = (Preview).previewSha256
+    $script:displayReads = 0
+    [void](Close $digest)
+    $moments = $script:displayReads
+    $anotherRun = { [void][IO.Directory]::CreateDirectory("$dir-other"); Write-KbpJsonAtomic "$dir-other\transaction.json" @{ runId = 'another'; status = 'Active' } }
+    $starts = [ordered]@{
+        'foreign-lease' = { [IO.File]::WriteAllText($foreign, 'x') }
+        'game' = { $script:processIds = @(1234) }
+        'deployment' = { New-KbpOwnedLock $lock 'another' $token }
+        'fixture-change' = { [IO.File]::WriteAllText($fixtureLock, '{"runId":"another"}') }
+        'unrelated-transaction' = $anotherRun
+    }
+    # Over before the closing ends: seen by what it left behind.
+    $passing = [ordered]@{
+        'foreign-run' = { [IO.File]::WriteAllText($foreign, 'x'); [void][IO.Directory]::CreateDirectory("$lab\foreign-run-7"); Remove-Item -LiteralPath $foreign }
+        'own-run' = { [void][IO.Directory]::CreateDirectory("$dir-other"); Write-KbpJsonAtomic "$dir-other\transaction.json" @{ runId = 'another'; status = 'Restored' } }
+        'mods-written' = { [IO.File]::WriteAllText("$live\SomeMod\loaded_blueprints.txt", 'a start in between') }
+        'save-written' = { [IO.File]::WriteAllText("$saveRoot\Auto_9.zks", 'x') }
+    }
+    foreach ($name in @($starts.Keys) + @($passing.Keys)) {
+        $script:cases++
+        if ($script:cases % 8 -ne $Part - 1) { continue }
+        foreach ($moment in @(@(1 | Where-Object { $starts.Contains($name) }) + @([Math]::Max(1, $moments - 2)..$moments) | Sort-Object -Unique)) {
+            Reset-Fixture
+            $digest = (Preview).previewSha256
+            $script:displayReads = 0; $script:injectAt = $moment
+            $script:injection = if ($starts.Contains($name)) { $starts[$name] } else { $passing[$name] }
+            Assert-NothingClosed (Get-Failure { Close $digest }) '?*' "$name at moment $moment of $moments"
+        }
+        Complete-Case "raced-by-$name"
+    }
+
     $mutex = [Threading.Mutex]::new($false, "Global\KbpRestore-$id")
     $holder = [PowerShell]::Create().AddScript({ param($m) [void]$m.WaitOne(0); Start-Sleep -Seconds 60 }).AddArgument($mutex)
     try {

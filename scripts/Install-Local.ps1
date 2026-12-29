@@ -78,7 +78,7 @@ Assert-KbpNoForeignRuntimeLease
 if (@(Get-Process -Name UnityModManager -ErrorAction SilentlyContinue).Count -ne 0) {
     throw 'Unity Mod Manager is running.'
 }
-Assert-KbpNoUnresolvedTransaction $script:KbpRuntimeStateRoot
+Assert-KbpNoUnresolvedTransaction $script:KbpRuntimeStateRoot -GameRoot $game
 $mods = Join-Path $game 'Mods'
 if (-not (Test-Path -LiteralPath $mods -PathType Container)) { throw 'The live Mods directory is missing.' }
 $planner = Join-Path $mods 'KingmakerBuffPlanner'

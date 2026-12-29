@@ -833,10 +833,33 @@ function Get-KbpClosureEvidenceHashes([string]$StateRoot, [string]$RunId) {
     return $hashes
 }
 
+# The first of these paths, or of the folders above them, that is a link.
+function Find-KbpLinkedPath([string[]]$Paths) {
+    foreach ($path in $Paths) {
+        while ($path) {
+            if ((Test-Path -LiteralPath $path) -and
+                ((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $path }
+            $path = Split-Path -Parent $path
+        }
+    }
+}
+
+# The kept candidate was lost; nothing is read while it is absent. Should it
+# reappear it must be exactly the recorded one, its sentinel included.
+function Get-KbpClosureCandidateProblem($State) {
+    if (-not (Test-Path -LiteralPath $State.stagedQuarantine)) { return }
+    if (-not (Test-Path -LiteralPath $State.stagedQuarantine -PathType Container) -or
+        (Find-KbpLinkedPath $State.stagedQuarantine) -or
+        -not (Test-KbpManifestEqual $State.observedStagedManifest @(Get-KbpDirectoryManifest $State.stagedQuarantine))) {
+        return 'the kept candidate contradicts its manifest'
+    }
+}
+
 # Why this transaction is not the one that may be closed (nothing when it
 # is). Cheap enough for every admission; the full comparison with the live
 # folders is Get-KbpClosureAssessment (RuntimeAdministrativeClosure.ps1).
-function Get-KbpClosureIdentityProblems([string]$StateRoot, [string]$RunId) {
+# GameRoot: the installation the caller is about to change, when it says so.
+function Get-KbpClosureIdentityProblems([string]$StateRoot, [string]$RunId, [string]$GameRoot) {
     # Exact spelling: a hashtable key alone would ignore case.
     if (@($script:KbpClosableTransactions.Keys) -cnotcontains $RunId) { return "run $RunId is not a named closable transaction" }
     $pin = $script:KbpClosableTransactions[$RunId]
@@ -848,13 +871,8 @@ function Get-KbpClosureIdentityProblems([string]$StateRoot, [string]$RunId) {
     foreach ($name in $script:KbpClosureEvidenceFiles) {
         if (-not (Test-Path -LiteralPath (Join-Path $directory $name) -PathType Leaf)) { return "surviving evidence is missing: $name" }
     }
-    foreach ($path in @($directory, $backup, $evidence, $staging, (Join-Path $StateRoot 'administrative-closures'))) {
-        while ($path) {
-            if ((Test-Path -LiteralPath $path) -and
-                ((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { return "ambiguous link in a lab path: $path" }
-            $path = Split-Path -Parent $path
-        }
-    }
+    $link = Find-KbpLinkedPath @($directory, $backup, $evidence, $staging, (Join-Path $StateRoot 'administrative-closures'))
+    if ($link) { return "ambiguous link in a lab path: $link" }
     $state = Read-KbpJson (Join-Path $directory 'transaction.json')
     $expected = [ordered]@{
         'schemaVersion' = 1; 'runId' = $RunId; 'status' = $pin.status; 'packageSha256' = $pin.packageSha256
@@ -872,6 +890,14 @@ function Get-KbpClosureIdentityProblems([string]$StateRoot, [string]$RunId) {
     }
     $game = [string](Get-KbpJsonValue $state 'gameRoot')
     if ([string]::IsNullOrWhiteSpace($game) -or $state.modsPath -cne (Join-Path $game 'Mods')) { return 'the transaction does not name its Mods folder' }
+    # What the transaction says about itself does not decide which game is
+    # meant: that is the configured installation, and the one being changed.
+    try { $configured = Get-KbpGamePath } catch { return "the configured game installation cannot be established ($($_.Exception.Message))" }
+    foreach ($root in @($configured, $GameRoot) | Where-Object { $_ }) {
+        if ([IO.Path]::GetFullPath($root).TrimEnd('\') -ine [IO.Path]::GetFullPath($game).TrimEnd('\')) { return 'the transaction belongs to another game installation' }
+    }
+    $link = Find-KbpLinkedPath $state.modsPath
+    if ($link) { return "ambiguous link in the game path: $link" }
     foreach ($name in @('display-physical.json', 'display-physical.original.json')) {
         if ((Get-KbpSha256 (Join-Path $directory $name)) -cne $pin.displaySha256) { return "$name is not the recorded physical snapshot" }
     }
@@ -887,16 +913,17 @@ function Get-KbpClosureIdentityProblems([string]$StateRoot, [string]$RunId) {
     if (Test-Path -LiteralPath $state.originalBackup) { return 'a backup of the original Mods folder still waits to be put back' }
     if (Test-Path -LiteralPath (Join-Path $state.modsPath '.kbp-runtime-sentinel.json')) { return 'a test candidate is active in the live Mods folder' }
     if ((Test-Path -LiteralPath $staging) -and @(Get-ChildItem -LiteralPath $staging -Force).Count -ne 0) { return 'the run still has staged files' }
+    return (Get-KbpClosureCandidateProblem $state)
 }
 
 # Why the closure record of this run is not accepted; nothing when it is.
-function Get-KbpClosureRecordProblem([string]$StateRoot, [string]$RunId) {
+function Get-KbpClosureRecordProblem([string]$StateRoot, [string]$RunId, [string]$GameRoot) {
     try {
         $path = Get-KbpClosureRecordPath $StateRoot $RunId
         if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return 'there is no closure record' }
         $record = Read-KbpJson $path
         foreach ($field in @('acknowledgement.reviewedBy', 'acknowledgement.note', 'acknowledgement.acknowledgedAtUtc',
-                'closedAtUtc', 'previewSha256', 'harnessCommit', 'missingEvidence', 'differences', 'comparisons')) {
+                'closedAtUtc', 'previewSha256', 'harnessCommit', 'missingEvidence', 'differences', 'comparisons', 'observed')) {
             $value = Get-KbpJsonValue $record $field
             if ($null -eq $value -or ($value -is [string] -and [string]::IsNullOrWhiteSpace($value))) { return "the closure record lacks $field" }
         }
@@ -911,7 +938,7 @@ function Get-KbpClosureRecordProblem([string]$StateRoot, [string]$RunId) {
         if ((Get-KbpJsonValue $record 'contentSha256') -cne (Get-KbpClosureContentSha256 $record)) { return 'the closure record was altered or is incomplete' }
         $current = Get-KbpClosureEvidenceHashes $StateRoot $RunId
         if ((ConvertTo-Json (Get-KbpJsonValue $record 'evidence') -Compress) -cne (ConvertTo-Json $current -Compress)) { return 'the evidence changed after the closure' }
-        return (Get-KbpClosureIdentityProblems $StateRoot $RunId)
+        return (Get-KbpClosureIdentityProblems $StateRoot $RunId $GameRoot)
     }
     catch { return "the closure record cannot be checked ($($_.Exception.Message))" }
 }
@@ -962,7 +989,9 @@ function Get-KbpClosableRunOf([string]$StateRoot, $Entry) {
     }
 }
 
-function Assert-KbpNoUnresolvedTransaction([string]$StateRoot, [string]$FixtureLockPath) {
+# GameRoot: the installation the caller is about to change. A closure says
+# something about one installation only.
+function Assert-KbpNoUnresolvedTransaction([string]$StateRoot, [string]$FixtureLockPath, [string]$GameRoot) {
     if (-not $PSBoundParameters.ContainsKey('FixtureLockPath')) {
         $FixtureLockPath = Get-KbpDefaultFixtureLockPath $StateRoot
     }
@@ -970,12 +999,21 @@ function Assert-KbpNoUnresolvedTransaction([string]$StateRoot, [string]$FixtureL
     if (Test-Path -LiteralPath $lock) { throw "Unresolved runtime deployment lock exists: $lock" }
     Assert-KbpFixtureLockAbsent $FixtureLockPath
     Assert-KbpNoPendingProtectedSaveComparison $StateRoot
+    # A closure is checked because it exists, not because something is still
+    # listed as unresolved: evidence that is gone lists nothing.
     $closed = @{}
+    foreach ($runId in $script:KbpClosableTransactions.Keys) {
+        if (-not (Test-Path -LiteralPath (Get-KbpClosureRecordPath $StateRoot $runId))) { continue }
+        $problem = Get-KbpClosureRecordProblem $StateRoot $runId $GameRoot
+        if ($problem) { throw "Unresolved runtime transaction ${runId}: its administrative closure is not accepted: $problem." }
+        $closed[$runId] = $true
+    }
     foreach ($entry in @(Get-KbpUnresolvedTransactions $StateRoot)) {
         $runId = Get-KbpClosableRunOf $StateRoot $entry
-        if (-not $runId -or -not (Test-Path -LiteralPath (Get-KbpClosureRecordPath $StateRoot $runId))) { throw $entry.message }
-        if (-not $closed.ContainsKey($runId)) { $closed[$runId] = Get-KbpClosureRecordProblem $StateRoot $runId }
-        if ($closed[$runId]) { throw "$($entry.message) Its administrative closure is not accepted: $($closed[$runId])." }
+        if (-not $runId -or -not $closed.ContainsKey($runId)) { throw $entry.message }
+    }
+    foreach ($file in @(Get-ChildItem -LiteralPath (Join-Path $StateRoot 'administrative-closures') -Filter *.json -File -Force -ErrorAction SilentlyContinue)) {
+        if (@($script:KbpClosableTransactions.Keys) -cnotcontains $file.BaseName) { throw "An administrative closure record names no closable run: $($file.Name)" }
     }
 }
 
@@ -1029,7 +1067,7 @@ function Enter-KbpRuntimeTransaction {
             throw 'Public runtime transaction roots must be the exact project-owned lab roots.'
         }
     }
-    Assert-KbpNoUnresolvedTransaction $StateRoot
+    Assert-KbpNoUnresolvedTransaction $StateRoot -GameRoot $game
 
     $token = [Guid]::NewGuid().ToString('N')
     $lockPath = Join-Path $StateRoot 'deployment.lock'

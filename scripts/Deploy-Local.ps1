@@ -31,7 +31,7 @@ $compatibilityProfile = Get-KbpCompatibilityProfile $CompatibilityProfileId
 [void](Assert-KbpInstallationPreflight -Profile $compatibilityProfile -Loader (Get-KbpLoaderIdentity $LoaderId) `
     -KingmakerInstallDir $KingmakerInstallDir)
 Assert-KbpNotRunning
-Assert-KbpNoUnresolvedTransaction $script:KbpRuntimeStateRoot
+Assert-KbpNoUnresolvedTransaction $script:KbpRuntimeStateRoot -GameRoot $KingmakerInstallDir
 $WhatIfPreference = $requestedWhatIf
 if (-not $PSCmdlet.ShouldProcess(
     (Join-Path $KingmakerInstallDir 'Mods'),

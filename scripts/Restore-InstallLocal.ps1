@@ -102,7 +102,7 @@ if (-not $liveGameRoot) {
     catch { $liveGameRoot = $false }
 }
 if ($liveGameRoot) { Assert-KbpNoForeignRuntimeLease }
-Assert-KbpNoUnresolvedTransaction $StateRoot
+Assert-KbpNoUnresolvedTransaction $StateRoot -GameRoot $gameRootFull
 
 # A failed attempt keeps its evidence; a retry gets fresh owned paths.
 $attempt = 1
