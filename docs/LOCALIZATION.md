@@ -70,6 +70,8 @@ The no-cast native UI fixture now looks up Resistance by its blueprint GUID in t
 
 ### Mods recovery for zhcn19-zh-auto-01
 
+The lock and receipts named below no longer exist. [LAB-ADMINISTRATIVE-CLOSURE.md](LAB-ADMINISTRATIVE-CLOSURE.md) has the later state and the proposed closure.
+
 The Chinese/Automatic game-side checks passed on frozen 0.6.19. The original transaction failed completion on physical display verification. Its unchanged `runtime-evidence/zhcn19-zh-auto-01/run-completion.json` has SHA-256 `d118e4d30d705f9f59f4516b9b164e7e4536d334624385f7b85969fd973286ab`. The lock-time single-monitor snapshot remains in `runtime-state/transactions/zhcn19-zh-auto-01/display-physical.json`, SHA-256 `6d00fd4563a6749e990d9c1eebc52dac89b9e983b5fec5da5f66055960122e7e`. Paths beginning with `runtime-` are relative to the lab root.
 
 Recovery harness `416032f3b967f3243dfd45b27ac6c913d1a01777` ran from the PR worktree `KBP-ZHCN-LiveReport`. In Windows PowerShell 5.1, `scripts/Test-DisplayTransaction.ps1` passed 10/10 checks, including the 16/16 filesystem cases in `Test-DisplayModsRecovery.ps1`. These exercised interruption before, between and after the renames, refusal before mutation, retries, WhatIf, ordinary restoration, and guarded finalization on a matching display. The test log is `artifacts/recovery-zhcn19/display-transaction.txt` in the PR worktree. The product DLL and ZIP retain their frozen identities.

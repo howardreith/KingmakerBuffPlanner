@@ -770,6 +770,198 @@ function Assert-KbpNoUnacknowledgedSaveViolation {
     }
 }
 
+# ---- Administrative closure of one unverifiable transaction ----------------
+# docs/LAB-ADMINISTRATIVE-CLOSURE.md. A failed windowed run whose Mods folder
+# was put back under its lock, and whose lock and receipts were later lost,
+# can never pass ordinary restoration. The owner may acknowledge that and
+# close it. That is a statement about the lab, never a passed test or a
+# verified restoration: the transaction and its snapshots stay as they are.
+#
+# Not a rule for missing locks: only the runs named here, by the values their
+# recovery was reported with at the time (docs/LOCALIZATION.md), can be closed.
+$script:KbpClosableTransactions = @{
+    'zhcn19-zh-auto-01' = @{
+        status = 'ModsRestoredPendingDisplay'
+        packageSha256 = '34e90fe9cb9881cbe309b49fc1bb10380313c10ac5f17f163c1e585edc7f910e'
+        completionSha256 = 'd118e4d30d705f9f59f4516b9b164e7e4536d334624385f7b85969fd973286ab'
+        recoveryReceiptSha256 = 'f06c767c16c5025cc6bc1f423202485a0b2ecd5d17770e092dd8ad69d297e439'
+        displaySha256 = '6d00fd4563a6749e990d9c1eebc52dac89b9e983b5fec5da5f66055960122e7e'
+        originalManifestSha256 = 'd21e8c400a04f36f7813a73cb040384094e6ff8c02ca1ef9365ab5b4eb068f56'
+        originalEntries = 1134
+        candidateManifestSha256 = 'a9a113ff2f87724b4bc0b550e84f46417933e03171db70d3ecad8b99c30d0110'
+        candidateEntries = 1116
+        protectedSaves = 95
+    }
+}
+$script:KbpClosureEvidenceFiles = @('transaction.json', 'display-physical.json', 'display-physical.original.json',
+    'display-registry.json', 'protected-saves-before.json')
+$script:KbpClosureStatement = 'The recorded original state of this run can no longer be verified. The run failed and ' +
+    'stays failed; nothing was restored or verified by this record. The owner accepts the remaining uncertainty.'
+
+function Get-KbpClosureRecordPath([string]$StateRoot, [string]$RunId) {
+    return (Join-Path $StateRoot ('administrative-closures\' + $RunId + '.json'))
+}
+
+# A value at a dotted path, or $null when any part of it is missing.
+function Get-KbpJsonValue($Value, [string]$Path) {
+    foreach ($name in $Path.Split('.')) {
+        if ($null -eq $Value -or $null -eq $Value.PSObject.Properties[$name]) { return $null }
+        $Value = $Value.PSObject.Properties[$name].Value
+    }
+    return ,$Value
+}
+
+function Get-KbpTextSha256([string]$Text) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { return [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($Text))).Replace('-', '').ToLowerInvariant() }
+    finally { $sha.Dispose() }
+}
+
+# Over every field but the digest itself, as read back from JSON.
+function Get-KbpClosureContentSha256($Record) {
+    $body = $Record | ConvertTo-Json -Depth 20 | ConvertFrom-Json
+    $body.PSObject.Properties.Remove('contentSha256')
+    return (Get-KbpTextSha256 ($body | ConvertTo-Json -Depth 20 -Compress))
+}
+
+function Get-KbpClosureEvidenceHashes([string]$StateRoot, [string]$RunId) {
+    $hashes = [ordered]@{}
+    foreach ($name in $script:KbpClosureEvidenceFiles) {
+        $path = Join-Path $StateRoot ('transactions\' + $RunId + '\' + $name)
+        $hashes[$name] = if (Test-Path -LiteralPath $path -PathType Leaf) { Get-KbpSha256 $path } else { 'missing' }
+    }
+    return $hashes
+}
+
+# Why this transaction is not the one that may be closed (nothing when it
+# is). Cheap enough for every admission; the full comparison with the live
+# folders is Get-KbpClosureAssessment (RuntimeAdministrativeClosure.ps1).
+function Get-KbpClosureIdentityProblems([string]$StateRoot, [string]$RunId) {
+    # Exact spelling: a hashtable key alone would ignore case.
+    if (@($script:KbpClosableTransactions.Keys) -cnotcontains $RunId) { return "run $RunId is not a named closable transaction" }
+    $pin = $script:KbpClosableTransactions[$RunId]
+    if ([IO.Path]::GetFullPath($StateRoot).TrimEnd('\') -ine $script:KbpRuntimeStateRoot) { return 'the state root is not the lab root' }
+    $directory = Join-Path $StateRoot ('transactions\' + $RunId)
+    $backup = Join-Path $script:KbpRuntimeBackupRoot $RunId
+    $evidence = Join-Path $script:KbpRuntimeEvidenceRoot $RunId
+    $staging = Join-Path $script:KbpRuntimeStagingRoot $RunId
+    foreach ($name in $script:KbpClosureEvidenceFiles) {
+        if (-not (Test-Path -LiteralPath (Join-Path $directory $name) -PathType Leaf)) { return "surviving evidence is missing: $name" }
+    }
+    foreach ($path in @($directory, $backup, $evidence, $staging, (Join-Path $StateRoot 'administrative-closures'))) {
+        while ($path) {
+            if ((Test-Path -LiteralPath $path) -and
+                ((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { return "ambiguous link in a lab path: $path" }
+            $path = Split-Path -Parent $path
+        }
+    }
+    $state = Read-KbpJson (Join-Path $directory 'transaction.json')
+    $expected = [ordered]@{
+        'schemaVersion' = 1; 'runId' = $RunId; 'status' = $pin.status; 'packageSha256' = $pin.packageSha256
+        'originalExisted' = $true; 'restorationVerified' = $false; 'restoredAtUtc' = $null
+        'externallyStagedModsRestored' = $true; 'stagedQuarantineKept' = $true
+        'lockPath' = (Join-Path $StateRoot 'deployment.lock'); 'originalBackup' = (Join-Path $backup 'Mods.original')
+        'stagedQuarantine' = (Join-Path $backup 'Mods.staged'); 'stagingRunRoot' = $staging
+        'modsRecovery.proof.completion' = $pin.completionSha256
+        'modsRecovery.proof.originalManifest' = $pin.originalManifestSha256
+        'modsRecovery.stagedManifest' = $pin.candidateManifestSha256; 'modsRecovery.displaySha256' = $pin.displaySha256
+    }
+    foreach ($field in $expected.Keys) {
+        $actual = Get-KbpJsonValue $state $field
+        if ((ConvertTo-Json $actual -Compress) -cne (ConvertTo-Json $expected[$field] -Compress)) { return "transaction field $field differs from the recorded recovery" }
+    }
+    $game = [string](Get-KbpJsonValue $state 'gameRoot')
+    if ([string]::IsNullOrWhiteSpace($game) -or $state.modsPath -cne (Join-Path $game 'Mods')) { return 'the transaction does not name its Mods folder' }
+    foreach ($name in @('display-physical.json', 'display-physical.original.json')) {
+        if ((Get-KbpSha256 (Join-Path $directory $name)) -cne $pin.displaySha256) { return "$name is not the recorded physical snapshot" }
+    }
+    foreach ($pair in @(@('display-registry.json', 'registry'), @('protected-saves-before.json', 'saveBaseline'))) {
+        if ((Get-KbpSha256 (Join-Path $directory $pair[0])) -cne (Get-KbpJsonValue $state ('modsRecovery.proof.' + $pair[1]))) { return "$($pair[0]) is not the file the recovery was proved with" }
+    }
+    # What was lost stays lost; should it reappear, it must be the original.
+    foreach ($pair in @(@('run-completion.json', $pin.completionSha256), @('mods-recovery.json', $pin.recoveryReceiptSha256),
+            @('protected-saves.json', (Get-KbpJsonValue $state 'modsRecovery.proof.saveComparison')))) {
+        $path = Join-Path $evidence $pair[0]
+        if ((Test-Path -LiteralPath $path) -and (Get-KbpSha256 $path) -cne $pair[1]) { return "$($pair[0]) contradicts the recorded recovery" }
+    }
+    if (Test-Path -LiteralPath $state.originalBackup) { return 'a backup of the original Mods folder still waits to be put back' }
+    if (Test-Path -LiteralPath (Join-Path $state.modsPath '.kbp-runtime-sentinel.json')) { return 'a test candidate is active in the live Mods folder' }
+    if ((Test-Path -LiteralPath $staging) -and @(Get-ChildItem -LiteralPath $staging -Force).Count -ne 0) { return 'the run still has staged files' }
+}
+
+# Why the closure record of this run is not accepted; nothing when it is.
+function Get-KbpClosureRecordProblem([string]$StateRoot, [string]$RunId) {
+    try {
+        $path = Get-KbpClosureRecordPath $StateRoot $RunId
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return 'there is no closure record' }
+        $record = Read-KbpJson $path
+        foreach ($field in @('acknowledgement.reviewedBy', 'acknowledgement.note', 'acknowledgement.acknowledgedAtUtc',
+                'closedAtUtc', 'previewSha256', 'harnessCommit', 'missingEvidence', 'differences', 'comparisons')) {
+            $value = Get-KbpJsonValue $record $field
+            if ($null -eq $value -or ($value -is [string] -and [string]::IsNullOrWhiteSpace($value))) { return "the closure record lacks $field" }
+        }
+        $expected = [ordered]@{
+            'schemaVersion' = 1; 'kind' = 'kbp-administrative-closure'; 'disposition' = 'ClosedUnverifiable'; 'runId' = $RunId
+            'statement' = $script:KbpClosureStatement; 'testPassed' = $false; 'restorationVerified' = $false
+            'physicalDisplayVerified' = $false; 'acknowledgement.runId' = $RunId; 'acknowledgement.statement' = $script:KbpClosureStatement
+        }
+        foreach ($field in $expected.Keys) {
+            if ((ConvertTo-Json (Get-KbpJsonValue $record $field) -Compress) -cne (ConvertTo-Json $expected[$field] -Compress)) { return "the closure record has an unexpected $field" }
+        }
+        if ((Get-KbpJsonValue $record 'contentSha256') -cne (Get-KbpClosureContentSha256 $record)) { return 'the closure record was altered or is incomplete' }
+        $current = Get-KbpClosureEvidenceHashes $StateRoot $RunId
+        if ((ConvertTo-Json (Get-KbpJsonValue $record 'evidence') -Compress) -cne (ConvertTo-Json $current -Compress)) { return 'the evidence changed after the closure' }
+        return (Get-KbpClosureIdentityProblems $StateRoot $RunId)
+    }
+    catch { return "the closure record cannot be checked ($($_.Exception.Message))" }
+}
+
+# Everything under the state root that keeps a run from starting, in the
+# order it is reported.
+function Get-KbpUnresolvedTransactions([string]$StateRoot) {
+    foreach ($stateFile in @(Get-ChildItem -LiteralPath $StateRoot -Filter transaction.json -File -Recurse -ErrorAction SilentlyContinue)) {
+        $state = Read-KbpJson $stateFile.FullName
+        if ($state.status -cne 'Restored') {
+            [pscustomobject]@{ kind = 'transaction'; path = $stateFile.FullName
+                message = "Unresolved runtime transaction exists: $($state.runId) status=$($state.status)" }
+        }
+    }
+    # A display-mode run whose game registry was not restored yet.
+    foreach ($snapshotFile in @(Get-ChildItem -LiteralPath $StateRoot -Filter display-registry.json -File -Recurse -ErrorAction SilentlyContinue)) {
+        $snapshotState = Read-KbpJson $snapshotFile.FullName
+        if (-not [bool]$snapshotState.restored) {
+            [pscustomobject]@{ kind = 'registry'; path = $snapshotFile.FullName
+                message = "Unrestored game registry snapshot exists: $($snapshotFile.FullName) (Restore-Local.ps1 -RunId $($snapshotState.runId) restores it)." }
+        }
+    }
+    # A windowed run whose physical-display verification did not complete.
+    foreach ($snapshotFile in @(Get-ChildItem -LiteralPath $StateRoot -Filter display-physical.json -File -Recurse -ErrorAction SilentlyContinue)) {
+        $snapshotState = Read-KbpPhysicalDisplaySnapshotFile $snapshotFile.FullName
+        if (-not [bool]$snapshotState.restored) {
+            [pscustomobject]@{ kind = 'physical-display'; path = $snapshotFile.FullName
+                message = "Unverified physical display snapshot exists: $($snapshotFile.FullName) (Restore-Local.ps1 -RunId $($snapshotState.runId) verifies it without overwriting user settings)." }
+        }
+    }
+    # Review K6: an interrupted or unrecoverable install rollback is an
+    # unresolved transaction too.
+    foreach ($installFile in @(Get-ChildItem -LiteralPath $StateRoot -Filter install.json -File -Recurse -ErrorAction SilentlyContinue)) {
+        $record = Read-KbpJson $installFile.FullName
+        if (@('RollingBack', 'RollbackRecoveryNeeded') -ccontains [string]$record.status) {
+            [pscustomobject]@{ kind = 'install'; path = $installFile.FullName
+                message = "Unresolved install rollback exists: $($installFile.FullName) status=$($record.status)" }
+        }
+    }
+}
+
+# The named closable run an unresolved entry belongs to: only its
+# transaction and its own pending physical snapshot, at their exact places.
+function Get-KbpClosableRunOf([string]$StateRoot, $Entry) {
+    $name = switch ($Entry.kind) { 'transaction' { 'transaction.json' } 'physical-display' { 'display-physical.json' } default { return } }
+    foreach ($runId in $script:KbpClosableTransactions.Keys) {
+        if ($Entry.path -ieq [IO.Path]::GetFullPath((Join-Path $StateRoot ('transactions\' + $runId + '\' + $name)))) { return $runId }
+    }
+}
+
 function Assert-KbpNoUnresolvedTransaction([string]$StateRoot, [string]$FixtureLockPath) {
     if (-not $PSBoundParameters.ContainsKey('FixtureLockPath')) {
         $FixtureLockPath = Get-KbpDefaultFixtureLockPath $StateRoot
@@ -778,33 +970,12 @@ function Assert-KbpNoUnresolvedTransaction([string]$StateRoot, [string]$FixtureL
     if (Test-Path -LiteralPath $lock) { throw "Unresolved runtime deployment lock exists: $lock" }
     Assert-KbpFixtureLockAbsent $FixtureLockPath
     Assert-KbpNoPendingProtectedSaveComparison $StateRoot
-    foreach ($stateFile in @(Get-ChildItem -LiteralPath $StateRoot -Filter transaction.json -File -Recurse -ErrorAction SilentlyContinue)) {
-        $state = Read-KbpJson $stateFile.FullName
-        if ($state.status -cne 'Restored') {
-            throw "Unresolved runtime transaction exists: $($state.runId) status=$($state.status)"
-        }
-    }
-    # A display-mode run whose game registry was not restored yet.
-    foreach ($snapshotFile in @(Get-ChildItem -LiteralPath $StateRoot -Filter display-registry.json -File -Recurse -ErrorAction SilentlyContinue)) {
-        $snapshotState = Read-KbpJson $snapshotFile.FullName
-        if (-not [bool]$snapshotState.restored) {
-            throw "Unrestored game registry snapshot exists: $($snapshotFile.FullName) (Restore-Local.ps1 -RunId $($snapshotState.runId) restores it)."
-        }
-    }
-    # A windowed run whose physical-display verification did not complete.
-    foreach ($snapshotFile in @(Get-ChildItem -LiteralPath $StateRoot -Filter display-physical.json -File -Recurse -ErrorAction SilentlyContinue)) {
-        $snapshotState = Read-KbpPhysicalDisplaySnapshotFile $snapshotFile.FullName
-        if (-not [bool]$snapshotState.restored) {
-            throw "Unverified physical display snapshot exists: $($snapshotFile.FullName) (Restore-Local.ps1 -RunId $($snapshotState.runId) verifies it without overwriting user settings)."
-        }
-    }
-    # Review K6: an interrupted or unrecoverable install rollback is an
-    # unresolved transaction too.
-    foreach ($installFile in @(Get-ChildItem -LiteralPath $StateRoot -Filter install.json -File -Recurse -ErrorAction SilentlyContinue)) {
-        $record = Read-KbpJson $installFile.FullName
-        if (@('RollingBack', 'RollbackRecoveryNeeded') -ccontains [string]$record.status) {
-            throw "Unresolved install rollback exists: $($installFile.FullName) status=$($record.status)"
-        }
+    $closed = @{}
+    foreach ($entry in @(Get-KbpUnresolvedTransactions $StateRoot)) {
+        $runId = Get-KbpClosableRunOf $StateRoot $entry
+        if (-not $runId -or -not (Test-Path -LiteralPath (Get-KbpClosureRecordPath $StateRoot $runId))) { throw $entry.message }
+        if (-not $closed.ContainsKey($runId)) { $closed[$runId] = Get-KbpClosureRecordProblem $StateRoot $runId }
+        if ($closed[$runId]) { throw "$($entry.message) Its administrative closure is not accepted: $($closed[$runId])." }
     }
 }
 
