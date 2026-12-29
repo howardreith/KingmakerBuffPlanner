@@ -34,7 +34,7 @@ all of this and writes nothing. Every line must hold.
 
 | Subject | Requirement |
 | --- | --- |
-| Identity | Exact run, lab roots, recorded paths and phase, no links in the lab paths |
+| Identity | Exact run, lab roots, recorded paths and phase, no links in the lab paths or among the surviving evidence |
 | Surviving evidence | Transaction, both copies of the display snapshot, registry snapshot and save baseline are present and carry the recorded hashes. Both manifests are recomputed from their entries |
 | Missing evidence | Listed as missing. If a receipt or the kept candidate reappears, it must be the recorded one, otherwise it is a conflict |
 | Installation | The transaction's game folder is the one in `GamePath.props`, with no link in its path. If that cannot be established, nothing is closed |
@@ -76,11 +76,11 @@ nothing.
 
 The comparison takes a while. Two things guard it:
 
-- The identity and every check for other activity are asked again after the
-  comparison, and once more between writing the unfinished record and renaming
-  it. The search through the lab's history comes first; the locks, the lease and
-  the game, which are read at once, come last.
-- At the same moments a light signature is taken: names, sizes and times of the
+- After the comparison, and once more between writing the unfinished record and
+  renaming it, four things are asked in this order: the lab's history, which
+  takes longest to search, a light signature, the identity, and last the locks,
+  the lease and the game. Each also sees what happened during those before it.
+- The signature is compared with the one from before the comparison: names, sizes and times of the
   live Mods, the saves, `runtime-state` and this run's own receipts, backups and
   staged files, the registry values, the display,
   and the other project's lease, state folder and running games
@@ -91,8 +91,9 @@ closed.
 
 This is not a lock. The closure takes no deployment lock, because the run's own
 lock is lost and must not be replaced. Somebody can still start while the last
-three of these checks and the rename follow one another. The comparison is then
-already finished, and what they do is ordinary later activity. A game that started and ended
+of these looks and the rename follow one another, or change a file behind the
+signature without holding a lock. The comparison is then already finished, and
+what they do is ordinary later activity. A game that started and ended
 between two looks without changing any of the places above goes unnoticed.
 
 ## What admission does with it
