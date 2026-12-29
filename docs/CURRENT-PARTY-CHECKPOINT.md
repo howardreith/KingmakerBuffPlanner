@@ -105,7 +105,7 @@ offline.
 | A second error could replace the first; an unwritten record left no trace of who is missing | The first is thrown, the others are recorded. The result itself names what is unfinished |
 | After three black recaptures the scenario went on; a picture of another page with the same people passed | It ends before the next step. The page's castings and hidden count must match too |
 | Both judges: several members in one text; "saved plan unchanged" and "distinct" pictures said more than was compared | The launcher compares members one by one and by their characters. The words say what is compared: castings and their order, and each picture against the one before |
-| The removal run could not notice a wrong announcement in the footer | Read from the header notice as it is displayed |
+| The removal run could not notice a wrong announcement in the footer | Read from the header notice as it is displayed. A notice that could not be read refuses the run |
 
 ### Evidence for the third review (offline, on DATA)
 

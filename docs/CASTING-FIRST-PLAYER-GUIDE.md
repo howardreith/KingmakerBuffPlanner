@@ -243,7 +243,7 @@ for example when one of them is alone in the capital.
   party**, and running it casts nothing. You can still add castings.
 - **Clear plan** clears every routine and says how many hidden castings that
   includes. One **Undo** restores them all. If the party changes before you
-  confirm, nothing is cleared and you are asked again. If the planner cannot
+  confirm, nothing is cleared, the question closes and you can open it again. If the planner cannot
   read the party, you cannot edit the plan until it can. **Undo** still works.
 - **Needs a caster** now means only that no caster was ever chosen. Someone
   who is here but cannot cast (no slots left, spell not known, target
@@ -256,10 +256,10 @@ source, choosing enhancements, Undo, changing a setting or the casting
 mode - is saved the moment you make it. Browsing, hovering, reading a
 description and selecting never write anything.
 
-The footer shows the save state: **Saved**, **Saving...** or **Not saved**.
-If a save fails, the footer says why, your edits stay in the planner, the
+A successful save says nothing. If a save fails, a notice at the top says
+why, your edits stay in the planner, the
 last good file on disk is kept, and runs refuse until the newest edit is
-saved. The footer then offers **Retry save** (or **Reload** when the stored
+saved. The notice then offers **Retry save** (or **Reload** when the stored
 plan itself could not be read).
 
 ## When a spell leaves a spellbook
@@ -267,7 +267,7 @@ plan itself could not be read).
 If you un-prepare the last prepared copy of a spell, the castings that
 depended on it are removed too (0.4.2). This happens the next time you open
 the planner or press a routine, with the spellbook closed. The edit saves
-itself, and the footer says what it did, for example: "Removed 2 Mind Blank
+itself, and a notice at the top says what it did, for example: "Removed 2 Mind Blank
 castings: no longer prepared in Felix's and Leinna's spellbooks. Undo
 available." **Undo** brings them back, and they then stay until that
 spellbook changes again. The plan from before the first such removal is kept
