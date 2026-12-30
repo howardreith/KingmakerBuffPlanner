@@ -222,7 +222,7 @@ Undo); it does not change castings you already made.
 
 ## Characters outside the current party
 
-*After 0.6.25.* You keep one saved plan for the campaign. The planner shows,
+*From 0.6.26.* You keep one saved plan for the campaign. The planner shows,
 counts and casts only what applies to the characters who are with you now,
 for example when one of them is alone in the capital.
 
@@ -275,7 +275,7 @@ planner in another campaign. The plan from before such a removal is kept beside 
 (`*.pre-spellbook-removal*.orig`).
 
 A spontaneous caster who no longer knows a spell (retraining) keeps its
-castings (after 0.6.25; earlier versions removed them). They stay visible and
+castings (from 0.6.26; earlier versions removed them). They stay visible and
 say that the caster no longer knows the spell. Choose another caster or
 source, or remove them. If the caster learns the spell again, they work as
 before. If the caster still knows the spell but no longer has the metamagic

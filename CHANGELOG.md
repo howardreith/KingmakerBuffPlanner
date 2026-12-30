@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.26 - 2026-12-29 - Castings for the current party
+
+- The Casting workspace, HUD buttons and controller menu show, count and cast only the castings that apply to the characters in the party. The others stay saved and return when the party does. "N hidden (outside party)" opens a read-only list of the complete plan.
+- "Needs a caster" now means only that no caster was chosen.
+- Clear plan says how many hidden castings it includes. If the party cannot be read, nothing is cast or edited until it can.
+- When a spontaneous caster forgets a spell, its castings stay, blocked with the reason, instead of being removed.
+- Development tooling: an interrupted test run is restored only from its own validated records, and one unverifiable lab run can be closed after the owner's review.
+- Owner-authorized pre-runtime release. [Release notes](docs/RELEASE-NOTES-0.6.26.md)
+
 ## 0.6.25 - 2026-12-17 - Spellbook names with Fumi's Codex
 
 - Fixed a case where the planner listed Stoneskin, Communal as "Ring of Power" even with no ring equipped. The catalogue uses the spell's own name and description before you choose a caster.

@@ -1,5 +1,11 @@
 # Mr. Bard's Kingmaker Buff Planner
 
+## [0.6.26 release](https://github.com/howardreith/KingmakerBuffPlanner/releases/tag/v0.6.26)
+
+The Casting workspace shows, counts and casts only what applies to the
+characters who are in the party. Castings of absent characters stay saved
+and return with them. [Release notes](docs/RELEASE-NOTES-0.6.26.md)
+
 ## [0.6.25 release](https://github.com/howardreith/KingmakerBuffPlanner/releases/tag/v0.6.25)
 
 With Fumi's Codex installed, both planners now list Stoneskin, Communal
