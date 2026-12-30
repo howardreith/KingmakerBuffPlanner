@@ -1,6 +1,6 @@
 [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'High')]
 param(
-    [Parameter(Mandatory = $true)][ValidatePattern('^[A-Za-z0-9._-]{1,100}$')][string]$RunId,
+    [Parameter(Mandatory = $true)][ValidatePattern('\A[A-Za-z0-9._-]{0,99}[A-Za-z0-9_-]\z', Options = 'None')][string]$RunId,
     # Recover the original Mods under the held lock after an isolated display mismatch.
     [switch]$RestoreModsOnly,
     # The launcher compares the protected saves itself (before calling this).
@@ -12,22 +12,52 @@ param(
     [switch]$CloseUnverifiableComparison,
     # Test seams: the lab's own roots unless a test names others.
     [string]$StateRoot,
-    [string]$EvidenceRoot)
+    [string]$EvidenceRoot,
+    [string]$StagingRoot,
+    [string]$BackupRoot,
+    [string]$RegistryKeyPath,
+    # The installation the run was deployed to, unless it is that of GamePath.props.
+    [string]$KingmakerInstallDir)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'RuntimeAutomation.Common.ps1')
+$namedRegistryKey = -not [string]::IsNullOrEmpty($RegistryKeyPath)
 if ([string]::IsNullOrEmpty($StateRoot)) { $StateRoot = $script:KbpRuntimeStateRoot }
 if ([string]::IsNullOrEmpty($EvidenceRoot)) { $EvidenceRoot = $script:KbpRuntimeEvidenceRoot }
+
+if ([string]::IsNullOrEmpty($StagingRoot)) { $StagingRoot = $script:KbpRuntimeStagingRoot }
+if ([string]::IsNullOrEmpty($BackupRoot)) { $BackupRoot = $script:KbpRuntimeBackupRoot }
+if ([string]::IsNullOrEmpty($KingmakerInstallDir)) { $KingmakerInstallDir = Get-KbpGamePath }
+# Each is one folder from here on, wherever .NET or PowerShell would start.
+$StateRoot = Get-KbpAbsolutePath $StateRoot; $EvidenceRoot = Get-KbpAbsolutePath $EvidenceRoot
+$StagingRoot = Get-KbpAbsolutePath $StagingRoot; $BackupRoot = Get-KbpAbsolutePath $BackupRoot
+$KingmakerInstallDir = Get-KbpAbsolutePath $KingmakerInstallDir
+# Another state, staging, backup or evidence folder is a harness test's, and
+# then all of them are, the game included: what is there may be deleted.
+if (-not ((Test-KbpSamePath $StateRoot $script:KbpRuntimeStateRoot) -and (Test-KbpSamePath $StagingRoot $script:KbpRuntimeStagingRoot) -and
+        (Test-KbpSamePath $BackupRoot $script:KbpRuntimeBackupRoot) -and (Test-KbpSamePath $EvidenceRoot $script:KbpRuntimeEvidenceRoot))) {
+    foreach ($named in @($StateRoot, $StagingRoot, $BackupRoot, $EvidenceRoot, $KingmakerInstallDir)) {
+        if (-not (Test-KbpHarnessTestPath $named)) { throw "Only a harness test names other roots, all of them its own: $named" }
+    }
+    # Never the game's own key: without one of its own, a test has none.
+    if ($namedRegistryKey -and $RegistryKeyPath -cnotmatch '\AHKCU:\\Software\\KbpRecoveryOwnership-[0-9a-f]{32}\z') {
+        throw "A harness test names only a registry key of its own: $RegistryKeyPath"
+    }
+}
+elseif ($namedRegistryKey) { throw 'Only a harness test names another registry key.' }
+else { $RegistryKeyPath = $script:KbpGameRegistryKey }
+$roots = @{ StateRoot = $StateRoot; StagingRoot = $StagingRoot; BackupRoot = $BackupRoot; KingmakerInstallDir = $KingmakerInstallDir }
 
 $statePath = Join-Path $StateRoot ('transactions\' + $RunId + '\transaction.json')
 if (-not (Test-Path -LiteralPath $statePath -PathType Leaf)) { throw "Runtime transaction state is missing: $statePath" }
 $baselinePath = Join-Path (Split-Path -Parent $statePath) 'protected-saves-before.json'
 $pending = $false
 if (Test-Path -LiteralPath $baselinePath -PathType Leaf) {
-    # An unreadable baseline is a pending comparison that cannot be made.
-    try { $pending = -not (Test-KbpTrue (Read-KbpJson $baselinePath).compared) }
-    catch { $pending = $true }
+    # An unreadable baseline is a pending comparison that cannot be made;
+    # another run's is refused.
+    $baseline = Get-KbpProtectedSaveBaseline $baselinePath $RunId
+    $pending = $null -eq $baseline -or -not (Test-KbpTrue $baseline.compared)
 }
 # Re-review (harness): the launcher skips the comparison only after making
 # it; while it is pending, it is never skipped.
@@ -40,29 +70,25 @@ if ($CloseUnverifiableComparison -and -not $pending) {
 if (-not $PSCmdlet.ShouldProcess($RunId, 'restore and hash-verify the exact pre-run Mods state')) { return }
 function Invoke-LocalRecovery {
     $transaction = Read-KbpJson $statePath
-    # Nothing is compared, recorded or put back for a damaged one.
-    if ($transaction.status -isnot [string]) { throw "Runtime transaction state has no status: $statePath" }
+    # Nothing is compared, recorded or put back for a damaged one, or another run's.
+    Assert-KbpTransactionIdentity $transaction $RunId
     if ($RestoreModsOnly -or $null -ne $transaction.PSObject.Properties['modsRecovery']) {
         if ($SkipProtectedSaveComparison -or $CloseUnverifiableComparison) { throw 'Display recovery requires clean save evidence.' }
         . (Join-Path $PSScriptRoot 'RuntimeDisplayRecovery.ps1')
-        $recovered = Invoke-KbpDisplayRecovery $RunId $StateRoot $EvidenceRoot -ModsOnly:$RestoreModsOnly
+        $recovered = Invoke-KbpDisplayRecovery $RunId $StateRoot $EvidenceRoot -ModsOnly:$RestoreModsOnly -KingmakerInstallDir $KingmakerInstallDir
         Write-Host "Mods recovery: run=$RunId phase=$($recovered.status) restorationVerified=$($recovered.restorationVerified)"
         return
     }
 # A display-mode run's saved game registry comes back first (the game must
-# not run); an already restored snapshot is left as it is.
-$registryPath = Join-Path (Split-Path -Parent $statePath) 'display-registry.json'
-if (Test-Path -LiteralPath $registryPath -PathType Leaf) {
-    $registryRestored = @(Restore-KbpRegistrySnapshotFile -Path $registryPath)
-    Write-Host "Game registry restoration: verified=True run=$RunId values=$($registryRestored.Count)"
+# not run); an already restored snapshot is left as it is. Every record of the
+# run is checked before that, as in the launcher's own cleanup.
+$settings = Restore-KbpRunSettings -RunId $RunId -RegistryKeyPath $RegistryKeyPath -EvidenceRoot $EvidenceRoot @roots
+if ($settings.registry) {
+    Write-Host "Game registry restoration: verified=True run=$RunId values=$($settings.restoredValues.Count)"
 }
-$physicalDisplayPath = Join-Path (Split-Path -Parent $statePath) 'display-physical.json'
-if (Test-Path -LiteralPath $physicalDisplayPath -PathType Leaf) {
-    $displayTransactionActive = [string](Read-KbpJson $statePath).status -cne 'Restored'
-    $physicalDisplay = Confirm-KbpPhysicalDisplaySnapshotFile -Path $physicalDisplayPath `
-        -CurrentSnapshot (Get-KbpSessionDisplaySnapshot) -Reverify:$displayTransactionActive
-    Write-Host ("Physical display restoration: verified=" + [bool]$physicalDisplay.restored +
-        " run=$RunId size=" + [string]$physicalDisplay.original.primarySize)
+if ($null -ne $settings.physicalDisplay) {
+    Write-Host ("Physical display restoration: verified=" + [bool]$settings.physicalDisplay.restored +
+        " run=$RunId size=" + [string]$settings.physicalDisplay.original.primarySize)
 }
 # Final review C2: a protected-save comparison the launcher could not make
 # is finished here, before the Mods restoration releases this run's lock
@@ -98,7 +124,8 @@ if ($pending) {
 if ($pending) {
     $comparison = $null
     try {
-        $comparison = Complete-KbpProtectedSaveComparison -BaselinePath $baselinePath -EvidenceDirectory $evidenceDirectory `
+        Restore-KbpPendingFixturePreparation $baselinePath $RunId $evidenceDirectory $StateRoot
+        $comparison = Complete-KbpProtectedSaveComparison -BaselinePath $baselinePath -RunId $RunId -EvidenceDirectory $evidenceDirectory `
             -StateRoot $StateRoot
     }
     catch {
@@ -114,7 +141,8 @@ if ($pending) {
         # last review: tried once more once the game is known to be closed.
         Assert-KbpNotRunning
         try {
-            $comparison = Complete-KbpProtectedSaveComparison -BaselinePath $baselinePath -EvidenceDirectory $evidenceDirectory `
+            Restore-KbpPendingFixturePreparation $baselinePath $RunId $evidenceDirectory $StateRoot
+            $comparison = Complete-KbpProtectedSaveComparison -BaselinePath $baselinePath -RunId $RunId -EvidenceDirectory $evidenceDirectory `
                 -StateRoot $StateRoot
         }
         catch {
@@ -135,7 +163,7 @@ if ($pending) {
 }
 # Re-review (harness): a restoration failure never hides a save violation.
 try {
-    $state = Restore-KbpRuntimeTransaction -RunId $RunId -StateRoot $StateRoot
+    $state = Restore-KbpRuntimeTransaction -RunId $RunId -FixtureMode:(Test-KbpHarnessTestPath $StateRoot) @roots
 }
 catch {
     if ($null -ne $saveFailure) { throw ($saveFailure + ' | Restoration: ' + $_.Exception.Message) }

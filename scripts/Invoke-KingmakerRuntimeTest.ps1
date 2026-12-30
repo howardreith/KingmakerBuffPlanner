@@ -12,7 +12,7 @@ param(
     [switch]$DiagnosticDisableHudDiscovery,
     [bool]$ExitAfterCompletion = $true,
     [string]$SteamPath = 'C:\Program Files (x86)\Steam\steam.exe',
-    [ValidatePattern('^[A-Za-z0-9._-]{1,100}$')][string]$RunId,
+    [ValidatePattern('\A[A-Za-z0-9._-]{0,99}[A-Za-z0-9_-]\z', Options = 'None')][string]$RunId,
     # Supervised manual-inspection hold (live-workspace-manual only): the
     # harness performs NO synthetic input; the host acknowledges
     # manual-ready and holds for the operator until manual-done.json /
@@ -351,6 +351,7 @@ $savePair = if ($Scenario -ceq 'live-ui-bootstrap' -or $Scenario -ceq 'live-work
     $Scenario -ceq 'live-workspace-removal' -or $Scenario -ceq 'live-workspace-native-ui' -or
     $Scenario -ceq 'live-heroism-fixture-prepare') {
     Get-KbpDisposableSavePair -Family $FixtureFamily } else { $null }
+if ($Scenario -ceq 'live-heroism-fixture-prepare') { Assert-KbpHeroismWorkingPath $savePair.working.path }
 $advancedBinding = if ($FixtureFamily -ceq 'Advanced') { Assert-KbpAdvancedFixtureBinding -Pair $savePair } else { $null }
 $advancedInspectionRunId = if ($FixtureFamily -ceq 'Advanced' -and $Scenario -ceq 'live-cast-qual') {
     Assert-KbpAdvancedInspectionPassed -Binding $advancedBinding -Pair $savePair `
@@ -1162,6 +1163,16 @@ finally {
         if ($null -ne ('KbpPhysicalInput' -as [type])) { [KbpPhysicalInput]::ReleaseTrackedKeys() }
     }
     catch { Write-Warning "Held keys not released: $($_.Exception.Message)" }
+    # Nothing is noted in an evidence folder that has become a link: what it
+    # leads to may be another run's.
+    if ($null -ne (Get-Variable -Name evidence -ErrorAction SilentlyContinue) -and -not [string]::IsNullOrWhiteSpace([string]$evidence)) {
+        $evidenceLink = Find-KbpLinkedPath $evidence
+        if ($evidenceLink) {
+            $completionFailure = "Run completion record not written: the evidence folder is a link to somewhere else: $evidenceLink"
+            Write-Warning $completionFailure
+            $evidence = ''
+        }
+    }
     try {
         # In non-interactive hosts the finally's own Write-Error can displace
         # the original terminating error from the output stream; persist the
@@ -1186,15 +1197,10 @@ finally {
             ($null -ne $displayPhysicalPath -and (Test-Path -LiteralPath $displayPhysicalPath))) {
             if (@(Get-Process -Name Kingmaker -ErrorAction SilentlyContinue).Count -eq 0) {
                 try {
-                    $displayDifferences = if ($null -ne $displayRegistryPath -and
-                        (Test-Path -LiteralPath $displayRegistryPath)) {
-                        @(Restore-KbpRegistrySnapshotFile -Path $displayRegistryPath)
-                    } else { @() }
-                    $physicalDisplay = if ($null -ne $displayPhysicalPath -and
-                        (Test-Path -LiteralPath $displayPhysicalPath)) {
-                        Confirm-KbpPhysicalDisplaySnapshotFile -Path $displayPhysicalPath `
-                            -CurrentSnapshot (Get-KbpSessionDisplaySnapshot)
-                    } else { $null }
+                    # Every record of the run is checked first, as in Restore-Local.ps1.
+                    $settings = Restore-KbpRunSettings -RunId $runId
+                    $displayDifferences = $settings.restoredValues
+                    $physicalDisplay = $settings.physicalDisplay
                     Write-KbpJsonAtomic (Join-Path $evidence 'display-mode.json') ([ordered]@{
                         schemaVersion = 1; runId = $runId; displayMode = $DisplayMode; size = $displaySize
                         modeKind = 'windowed'; restoredValues = @($displayDifferences)
@@ -1222,13 +1228,19 @@ finally {
         }
         else {
             try {
+                # Before any save is put back or compared: a damaged record or
+                # a lost lock leaves both to Restore-Local.ps1.
+                $records = Assert-KbpRecoveryRecords -RunId $runId
+                if (-not (Test-KbpRunLockHeld -State $records.state -RunId $runId)) {
+                    throw "the deployment lock is missing or not this run's"
+                }
                 if ($Scenario -ceq 'live-heroism-fixture-prepare' -and -not $runSucceeded -and
                     (Test-Path -LiteralPath (Join-Path $evidence 'heroism-preparation-transaction.json'))) {
                     Restore-KbpHeroismWorkingBackup -WorkingPath $savePair.working.path -EvidenceDirectory $evidence `
                         -ExpectedSha256 $savePair.working.sha256 -RunId $runId -BeforeSnapshot $protectedBefore
                 }
                 $comparison = if ($null -ne $protectedBaselinePath) {
-                    Complete-KbpProtectedSaveComparison -BaselinePath $protectedBaselinePath -EvidenceDirectory $evidence
+                    Complete-KbpProtectedSaveComparison -BaselinePath $protectedBaselinePath -RunId $runId -EvidenceDirectory $evidence
                 } else {
                     Invoke-KbpProtectedSaveComparison -Before $protectedBefore -RunId $runId -Scenario $Scenario `
                         -FixtureFamily $FixtureFamily -WorkingFileName ([string]$savePair.working.fileName) `

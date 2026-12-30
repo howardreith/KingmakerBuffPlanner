@@ -52,10 +52,10 @@ try {
     $entered = [IO.File]::ReadAllText($statePath)
     $damaged = Read-KbpJson $statePath; $damaged.status = $true; Write-KbpJsonAtomic $statePath $damaged
     $refusal = ''
-    try { Restore-KbpRuntimeTransaction -RunId 'success' -StateRoot $stateRoot -FixtureMode -KnownKingmakerProcessIds @() | Out-Null } catch { $refusal = $_.Exception.Message }
+    try { Restore-KbpRuntimeTransaction -RunId 'success' -StateRoot $stateRoot -StagingRoot $stagingRoot -BackupRoot $backupRoot -KingmakerInstallDir $game -FixtureMode -KnownKingmakerProcessIds @() | Out-Null } catch { $refusal = $_.Exception.Message }
     if ($refusal -notlike '*has no status*') { throw "A transaction without a status counted as restored: $refusal" }
     [IO.File]::WriteAllText($statePath, $entered)
-    $restored = Restore-KbpRuntimeTransaction -RunId 'success' -StateRoot $stateRoot -FixtureMode -KnownKingmakerProcessIds @()
+    $restored = Restore-KbpRuntimeTransaction -RunId 'success' -StateRoot $stateRoot -StagingRoot $stagingRoot -BackupRoot $backupRoot -KingmakerInstallDir $game -FixtureMode -KnownKingmakerProcessIds @()
     if (-not $restored.restorationVerified -or
         -not (Test-KbpManifestEqual $before @(Get-KbpDirectoryManifest (Join-Path $game 'Mods')))) {
         throw 'Successful transaction did not restore the exact original manifest.'
@@ -82,14 +82,14 @@ try {
     $statePath = Join-Path $transactionRoot 'transaction.json'
     Write-KbpJsonAtomic $statePath ([ordered]@{
         schemaVersion = 1; runId = $runId; token = $token; status = $interruptedStatus
-        modsPath = $mods; originalExisted = $true; originalManifest = $before
+        gameRoot = $game; modsPath = $mods; originalExisted = $true; originalManifest = $before
         originalBackup = Join-Path $backupRunRoot 'Mods.original'
         stagedQuarantine = Join-Path $backupRunRoot 'Mods.staged'
         stagingRunRoot = $stagingRunRoot; lockPath = $lockPath
         restorationVerified = $false; stagedMutationObserved = $false
         observedStagedManifest = @(); restoredAtUtc = $null; restorationFailure = $null
     })
-    $restored = Restore-KbpRuntimeTransaction -RunId $runId -StateRoot $stateRoot `
+    $restored = Restore-KbpRuntimeTransaction -RunId $runId -StateRoot $stateRoot -StagingRoot $stagingRoot -BackupRoot $backupRoot -KingmakerInstallDir $game `
         -FixtureMode -KnownKingmakerProcessIds @()
     if (-not $restored.restorationVerified -or
         -not (Test-KbpManifestEqual $before @(Get-KbpDirectoryManifest $mods)) -or
@@ -172,7 +172,7 @@ try {
         [int]$transientRecord.originalMoveAttempts -lt 2) {
         throw "A transiently held live Mods folder was not staged after a retry (attempts=$($transientRecord.originalMoveAttempts))."
     }
-    $transientRestored = Restore-KbpRuntimeTransaction -RunId 'held-entry-transient' -StateRoot $stateRoot `
+    $transientRestored = Restore-KbpRuntimeTransaction -RunId 'held-entry-transient' -StateRoot $stateRoot -StagingRoot $stagingRoot -BackupRoot $backupRoot -KingmakerInstallDir $game `
         -FixtureMode -KnownKingmakerProcessIds @()
     if (-not $transientRestored.restorationVerified -or
         -not (Test-KbpManifestEqual $heldBefore @(Get-KbpDirectoryManifest $heldMods))) {
@@ -189,7 +189,7 @@ try {
         -StateRoot $stateRoot -StagingRoot $stagingRoot -BackupRoot $backupRoot `
         -RunId 'mutation' -FixtureMode -KnownKingmakerProcessIds @() | Out-Null
     Set-Content -LiteralPath (Join-Path $game 'Mods\unexpected.txt') -Value 'runtime mutation' -Encoding Ascii
-    $restored = Restore-KbpRuntimeTransaction -RunId 'mutation' -StateRoot $stateRoot -FixtureMode -KnownKingmakerProcessIds @()
+    $restored = Restore-KbpRuntimeTransaction -RunId 'mutation' -StateRoot $stateRoot -StagingRoot $stagingRoot -BackupRoot $backupRoot -KingmakerInstallDir $game -FixtureMode -KnownKingmakerProcessIds @()
     if (-not $restored.stagedMutationObserved -or
         -not (Test-KbpManifestEqual $before @(Get-KbpDirectoryManifest (Join-Path $game 'Mods')))) {
         throw 'Staged mutation was not recorded while restoring the original.'
@@ -208,7 +208,7 @@ try {
     Enter-KbpRuntimeTransaction -PackagePath $package -KingmakerInstallDir $game `
         -StateRoot $stateRoot -StagingRoot $stagingRoot -BackupRoot $backupRoot `
         -RunId 'absent' -FixtureMode -KnownKingmakerProcessIds @() | Out-Null
-    $restored = Restore-KbpRuntimeTransaction -RunId 'absent' -StateRoot $stateRoot -FixtureMode -KnownKingmakerProcessIds @()
+    $restored = Restore-KbpRuntimeTransaction -RunId 'absent' -StateRoot $stateRoot -StagingRoot $stagingRoot -BackupRoot $backupRoot -KingmakerInstallDir $game -FixtureMode -KnownKingmakerProcessIds @()
     if (-not $restored.restorationVerified -or (Test-Path -LiteralPath (Join-Path $game 'Mods'))) {
         throw 'Original Mods absence was not restored.'
     }
@@ -276,7 +276,7 @@ try {
         @($active.compatibilityMods).Count -ne 1) {
         throw 'Exact optional fixture was not staged or recorded.'
     }
-    $restored = Restore-KbpRuntimeTransaction -RunId 'compatibility' -StateRoot $stateRoot `
+    $restored = Restore-KbpRuntimeTransaction -RunId 'compatibility' -StateRoot $stateRoot -StagingRoot $stagingRoot -BackupRoot $backupRoot -KingmakerInstallDir $game `
         -FixtureMode -KnownKingmakerProcessIds @()
     if (-not $restored.restorationVerified -or
         -not (Test-KbpManifestEqual $before @(Get-KbpDirectoryManifest (Join-Path $game 'Mods')))) {
@@ -336,7 +336,7 @@ try {
         [bool]$active.externallyStagedModsRestored) {
         throw 'The external fixture was not staged, or the installed identity was not recorded.'
     }
-    $restored = Restore-KbpRuntimeTransaction -RunId 'external-fixture' -StateRoot $stateRoot `
+    $restored = Restore-KbpRuntimeTransaction -RunId 'external-fixture' -StateRoot $stateRoot -StagingRoot $stagingRoot -BackupRoot $backupRoot -KingmakerInstallDir $game `
         -FixtureMode -KnownKingmakerProcessIds @()
     if (-not $restored.restorationVerified -or -not [bool]$restored.externallyStagedModsRestored -or
         (Get-KbpDirectoryContentIdentity $liveDep).directoryManifestSha256 -cne $liveBefore.directoryManifestSha256 -or
@@ -1452,17 +1452,51 @@ try {
         foreach ($word in @('"false"', '"true"')) {
             [IO.File]::WriteAllText($snapshotPath, ($intact -creplace '("restored":\s*)false', ('$1' + $word)))
             $refusal = ''
-            try { Restore-KbpRegistrySnapshotFile -Path $snapshotPath -KnownKingmakerProcessIds @() | Out-Null } catch { $refusal = $_.Exception.Message }
+            try { Restore-KbpRegistrySnapshotFile -Path $snapshotPath -RunId 'display-run' -KeyPath $regKey -KnownKingmakerProcessIds @() | Out-Null } catch { $refusal = $_.Exception.Message }
             if ($refusal -notlike 'Registry snapshot file is invalid*' -or [int]$reg.GetValue('W') -ne 1600) { throw "A snapshot marked $word was used: $refusal" }
         }
         # Nor does a kind that only looks right leave the values before it restored.
         [IO.File]::WriteAllText($snapshotPath, ($intact -creplace '("kind":\s*)"MultiString"', ('$1"Multi' + [char]0xAD + 'String"')))
         $refusal = ''
-        try { Restore-KbpRegistrySnapshotFile -Path $snapshotPath -KnownKingmakerProcessIds @() | Out-Null } catch { $refusal = $_.Exception.Message }
+        try { Restore-KbpRegistrySnapshotFile -Path $snapshotPath -RunId 'display-run' -KeyPath $regKey -KnownKingmakerProcessIds @() | Out-Null } catch { $refusal = $_.Exception.Message }
         if ($refusal -notlike '*cannot be restored: M' -or [int]$reg.GetValue('W') -ne 1600 -or $null -ne $reg.GetValue('S')) { throw "A snapshot with an unknown kind was used: $refusal" }
+        # Another run's snapshot, another key, and data that is not what its
+        # kind keeps: refused before the first value, and never marked restored.
+        $damage = [ordered]@{
+            'another run' = { param($v) $v.runId = 'display-other' }
+            'a run that looks alike' = { param($v) $v.runId = 'display-r' + [char]0xAD + 'un' }
+            'no run' = { param($v) $v.runId = $null }
+            'another key' = { param($v) $v.keyPath = $regKey + 'x' }
+            'another schema' = { param($v) $v.schemaVersion = '1' }
+            'a null String' = { param($v) $v.values.S.data = $null }
+            'a number as String' = { param($v) $v.values.S.data = 5 }
+            'a null DWord' = { param($v) $v.values.W.data = $null }
+            'an empty DWord' = { param($v) $v.values.W.data = '' }
+            'a true DWord' = { param($v) $v.values.W.data = $true }
+            'a null QWord' = { param($v) $v.values.Q.data = $null }
+            'a null Binary' = { param($v) $v.values.B.data = $null }
+            'a null None' = { param($v) $v.values.N.data = $null }
+            'a null MultiString' = { param($v) $v.values.M.data = $null }
+            'a text as MultiString' = { param($v) $v.values.M.data = 'a' }
+            'a null in a MultiString' = { param($v) $v.values.M.data = @('a', $null) }
+        }
+        $untouched = Get-KbpRegistryValueSnapshot -KeyPath $regKey
+        foreach ($name in @($damage.psbase.Keys)) {
+            [IO.File]::WriteAllText($snapshotPath, $intact)
+            $file = Read-KbpJson $snapshotPath; & $damage[$name] $file; Write-KbpJsonAtomic $snapshotPath $file
+            $written = Get-KbpSha256 $snapshotPath
+            $refusal = ''
+            try { Restore-KbpRegistrySnapshotFile -Path $snapshotPath -RunId 'display-run' -KeyPath $regKey -KnownKingmakerProcessIds @() | Out-Null } catch { $refusal = $_.Exception.Message }
+            if ($refusal -notlike 'Registry snapshot file *' -and $refusal -notlike 'Registry value data is not that of a *' -or
+                (Get-KbpSha256 $snapshotPath) -cne $written -or
+                @(Compare-KbpRegistrySnapshot -Before $untouched -After (Get-KbpRegistryValueSnapshot -KeyPath $regKey)).Count -ne 0) {
+                throw "A registry snapshot with $name was used: $refusal"
+            }
+        }
+        # Through both entry points: Test-RecoveryOwnership.ps1.
         [IO.File]::WriteAllText($snapshotPath, $intact)
-        $restoredValues = @(Restore-KbpRegistrySnapshotFile -Path $snapshotPath -KnownKingmakerProcessIds @())
-        $again = @(Restore-KbpRegistrySnapshotFile -Path $snapshotPath -KnownKingmakerProcessIds @())
+        $restoredValues = @(Restore-KbpRegistrySnapshotFile -Path $snapshotPath -RunId 'display-run' -KeyPath $regKey -KnownKingmakerProcessIds @())
+        $again = @(Restore-KbpRegistrySnapshotFile -Path $snapshotPath -RunId 'display-run' -KeyPath $regKey -KnownKingmakerProcessIds @())
         Assert-KbpNoUnresolvedTransaction $guardRoot
         if (-not $guarded -or $restoredValues.Count -ne 6 -or $again.Count -ne 0 -or
             [int]$reg.GetValue('W') -ne 1920 -or (@($reg.GetValue('M')) -join ',') -cne 'a,b' -or
@@ -1752,15 +1786,15 @@ try {
     # restoration failure. Final review C2: saves are compared before the
     # Mods restoration releases the run's lock.
     $finallyText = $launcherText.Substring($launcherText.IndexOf("`nfinally {"))
-    $registryAt = $finallyText.IndexOf('Restore-KbpRegistrySnapshotFile -Path $displayRegistryPath')
-    $physicalAt = $finallyText.IndexOf('Confirm-KbpPhysicalDisplaySnapshotFile -Path $displayPhysicalPath')
+    $settingsAt = $finallyText.IndexOf('Restore-KbpRunSettings -RunId $runId')
+    $recordsAt = $finallyText.IndexOf('Assert-KbpRecoveryRecords -RunId $runId')
     $modsAt = $finallyText.IndexOf("Restore-Local.ps1') -RunId `$runId")
     $savesAt = $finallyText.IndexOf('Complete-KbpProtectedSaveComparison -BaselinePath')
     $recordAt = $finallyText.IndexOf('New-KbpRunCompletionRecord')
     $enteredAt = $launcherText.IndexOf('$transactionEntered = $true')
     $snapshotAt = $launcherText.IndexOf('Save-KbpRegistrySnapshotFile -Path $displayRegistryPath')
     $physicalSnapshotAt = $launcherText.IndexOf('Save-KbpPhysicalDisplaySnapshotFile -Path $displayPhysicalPath')
-    if ($registryAt -lt 0 -or $physicalAt -lt $registryAt -or $savesAt -lt $physicalAt -or
+    if ($settingsAt -lt 0 -or $recordsAt -lt $settingsAt -or $savesAt -lt $recordsAt -or
         $modsAt -lt $savesAt -or $recordAt -lt $modsAt -or
         $enteredAt -lt 0 -or $snapshotAt -lt $enteredAt -or $physicalSnapshotAt -lt $enteredAt -or
         $finallyText -notmatch '\$restoreFailure = if \(\$null -eq \$restoreFailure\) \{ \$displayFailure \}') {
@@ -1892,9 +1926,9 @@ try {
     try { Assert-KbpNoUnresolvedTransaction $saveState -FixtureLockPath '' }
     catch { $pending = $_.Exception.Message -like '*protected-save comparison of run save-run is pending*' }
     [IO.File]::WriteAllText((Join-Path $saveFolder 'Manual_1_Ordinary.zks'), 'changed by the run')
-    $firstComparison = Complete-KbpProtectedSaveComparison -BaselinePath $baselinePath -EvidenceDirectory $saveEvidence `
+    $firstComparison = Complete-KbpProtectedSaveComparison -BaselinePath $baselinePath -RunId 'save-run' -EvidenceDirectory $saveEvidence `
         -StateRoot $saveState -KnownProcessIds @()
-    $secondComparison = Complete-KbpProtectedSaveComparison -BaselinePath $baselinePath -EvidenceDirectory $saveEvidence `
+    $secondComparison = Complete-KbpProtectedSaveComparison -BaselinePath $baselinePath -RunId 'save-run' -EvidenceDirectory $saveEvidence `
         -StateRoot $saveState -KnownProcessIds @()
     Assert-KbpNoUnresolvedTransaction $saveState -FixtureLockPath ''
     $violationBlocks = $false
@@ -1920,7 +1954,7 @@ try {
     $cleanBaseline = Save-KbpProtectedSaveBaseline -TransactionDirectory $cleanTransaction -RunId 'clean-run' `
         -Scenario 'live-cast-qual' -FixtureFamily 'Automation' -WorkingFileName 'Manual_2_WORKING.zks' `
         -SaveRoot $saveFolder -Snapshot (Get-KbpSaveFolderSnapshot -SaveRoot $saveFolder)
-    $cleanComparison = Complete-KbpProtectedSaveComparison -BaselinePath $cleanBaseline -EvidenceDirectory $saveEvidence `
+    $cleanComparison = Complete-KbpProtectedSaveComparison -BaselinePath $cleanBaseline -RunId 'clean-run' -EvidenceDirectory $saveEvidence `
         -StateRoot $saveState -KnownProcessIds @()
     if (@($cleanComparison.blocking).Count -ne 0 -or
         (Test-Path -LiteralPath (Join-Path $saveState 'protected-save-violations\clean-run.json'))) {
@@ -1940,7 +1974,7 @@ try {
     $intact = [IO.File]::ReadAllText($namesBaseline)
     [IO.File]::WriteAllText($namesBaseline, ($intact -creplace '("compared":\s*)false', '$1"true"'))
     $refusal = ''
-    try { Complete-KbpProtectedSaveComparison -BaselinePath $namesBaseline -EvidenceDirectory (Join-Path $savesRoot 'none') -StateRoot (Join-Path $savesRoot 'names-state') -KnownProcessIds @() | Out-Null }
+    try { Complete-KbpProtectedSaveComparison -BaselinePath $namesBaseline -RunId 'names-run' -EvidenceDirectory (Join-Path $savesRoot 'none') -StateRoot (Join-Path $savesRoot 'names-state') -KnownProcessIds @() | Out-Null }
     catch { $refusal = $_.Exception.Message }
     if ($refusal -notlike '*does not say whether it was compared*') { throw "A baseline that only says so counted as compared: $refusal" }
     [IO.File]::WriteAllText($namesBaseline, $intact)
@@ -1949,7 +1983,7 @@ try {
     [IO.File]::WriteAllText((Join-Path $namesFolder 'Keys'), 'new')
     foreach ($name in @('Manual_2_WORKING.zks', $lookalike)) { [IO.File]::WriteAllText((Join-Path $namesFolder $name), 'after') }
     $namesState = Join-Path $savesRoot 'names-state'
-    $namesComparison = Complete-KbpProtectedSaveComparison -BaselinePath $namesBaseline -EvidenceDirectory (Join-Path $savesRoot 'none') `
+    $namesComparison = Complete-KbpProtectedSaveComparison -BaselinePath $namesBaseline -RunId 'names-run' -EvidenceDirectory (Join-Path $savesRoot 'none') `
         -StateRoot $namesState -KnownProcessIds @()
     $expectedNames = @("changed:$lookalike", 'new:Keys', 'removed:Strasse.zks')
     if (-not (Test-KbpSameText ((Get-KbpOrdinalSorted @($namesComparison.violations)) -join '|') ((Get-KbpOrdinalSorted $expectedNames) -join '|'))) {
@@ -1994,7 +2028,7 @@ try {
     $lateBaseline = Save-KbpProtectedSaveBaseline -TransactionDirectory $lateTransaction -RunId 'late-run' `
         -Scenario 'live-cast-qual' -FixtureFamily 'Automation' -WorkingFileName 'Manual_2_WORKING.zks' `
         -SaveRoot $saveFolder -Snapshot (Get-KbpSaveFolderSnapshot -SaveRoot $saveFolder)
-    $late = Close-KbpUnverifiableProtectedSaveComparison -BaselinePath $lateBaseline -Reason 'lock-released-before-comparison' `
+    $late = Close-KbpUnverifiableProtectedSaveComparison -BaselinePath $lateBaseline -RunId 'late-run' -Reason 'lock-released-before-comparison' `
         -EvidenceDirectory $saveEvidence -StateRoot $lateState
     $lateBlocks = $false
     try { Assert-KbpNoUnacknowledgedSaveViolation -StateRoot $lateState }
@@ -2099,49 +2133,55 @@ try {
     $rlRoot = Join-Path $savesRoot 'restore-local'
     $rlState = Join-Path $rlRoot 'state'
     $rlEvidence = Join-Path $rlRoot 'evidence'
+    $rlRoots = @{ EvidenceRoot = $rlEvidence; StagingRoot = Join-Path $rlRoot 'staging'; BackupRoot = Join-Path $rlRoot 'backups'
+        KingmakerInstallDir = Join-Path $rlRoot 'game' }
     function New-RlTransaction([string]$Run, [string]$Status, [string]$RecordedSaveRoot, [switch]$HoldLock,
         [string]$Root = $rlState) {
         $directory = Join-Path $Root ('transactions\' + $Run)
         New-Item -ItemType Directory -Path $directory -Force | Out-Null
         New-Item -ItemType Directory -Path (Join-Path $rlEvidence $Run) -Force | Out-Null
-        # A stand-in: schema 0 is never restorable, so a restoration fails at
-        # once, before any lease wait or Mods path; its lock is a test file.
-        $lock = Join-Path $rlRoot ($Run + '.lock')
-        if ($HoldLock) { New-KbpOwnedLock $lock $Run 't' }
+        # A stand-in: a sound record whose original Mods are gone, so a
+        # restoration fails at once.
+        $own = Get-KbpTransactionPaths $Run $Root $rlRoots.StagingRoot $rlRoots.BackupRoot $rlRoots.KingmakerInstallDir
+        if (Test-Path -LiteralPath $own.lockPath) { Remove-Item -LiteralPath $own.lockPath -Force }
+        if ($HoldLock) { New-KbpOwnedLock $own.lockPath $Run ('a' * 32) }
         Write-KbpJsonAtomic (Join-Path $directory 'transaction.json') ([ordered]@{
-            schemaVersion = 0; runId = $Run; status = $Status; lockPath = $lock; token = 't' })
+            schemaVersion = 1; runId = $Run; status = $Status; lockPath = $own.lockPath; token = 'a' * 32
+            gameRoot = $own.gameRoot; modsPath = $own.modsPath; originalBackup = $own.originalBackup; stagedQuarantine = $own.stagedQuarantine
+            stagingRunRoot = $own.stagingRunRoot; originalExisted = $true; originalManifest = @([ordered]@{ path = '.'; kind = 'directory' }); stagedManifest = @(); observedStagedManifest = @()
+            stagedMutationObserved = $false; restorationVerified = $Status -ceq 'Restored'; restoredAtUtc = $null })
         return (Save-KbpProtectedSaveBaseline -TransactionDirectory $directory -RunId $Run -Scenario 'live-cast-qual' `
             -FixtureFamily 'Automation' -WorkingFileName 'Manual_2_WORKING.zks' -SaveRoot $RecordedSaveRoot `
             -Snapshot (Get-KbpSaveFolderSnapshot -SaveRoot $saveFolder))
     }
-    $skipBaseline = New-RlTransaction 'rl-skip' 'Deployed' $saveFolder
+    $skipBaseline = New-RlTransaction 'rl-skip' 'Active' $saveFolder
     $skipRefused = $false
-    try { & $restoreScript -RunId 'rl-skip' -SkipProtectedSaveComparison -StateRoot $rlState -EvidenceRoot $rlEvidence -Confirm:$false }
+    try { & $restoreScript -RunId 'rl-skip' -SkipProtectedSaveComparison -StateRoot $rlState @rlRoots -Confirm:$false }
     catch { $skipRefused = $_.Exception.Message -like 'Refusing -SkipProtectedSaveComparison*' }
     if (-not $skipRefused -or [bool](Read-KbpJson $skipBaseline).compared) {
         throw 'Restore-Local skipped a pending protected-save comparison.'
     }
     # A status that only reads like one, over a held lock and a pending comparison.
-    $listBaseline = New-RlTransaction 'rl-list' 'Deployed' $saveFolder -HoldLock
+    $listBaseline = New-RlTransaction 'rl-list' 'Active' $saveFolder -HoldLock
     $listState = Join-Path $rlState 'transactions\rl-list\transaction.json'
     $damaged = Read-KbpJson $listState; $damaged.status = @('Restored'); Write-KbpJsonAtomic $listState $damaged
     $kept = Get-KbpSha256 $listBaseline
     $refusal = ''
-    try { & $restoreScript -RunId 'rl-list' -StateRoot $rlState -EvidenceRoot $rlEvidence -Confirm:$false } catch { $refusal = $_.Exception.Message }
+    try { & $restoreScript -RunId 'rl-list' -StateRoot $rlState @rlRoots -Confirm:$false } catch { $refusal = $_.Exception.Message }
     if ($refusal -notlike '*has no status*' -or (Get-KbpSha256 $listBaseline) -cne $kept -or
         (Test-Path -LiteralPath (Join-Path $rlState 'protected-save-violations\rl-list.json'))) { throw "Restore-Local used a transaction without a status: $refusal" }
-    $failBaseline = New-RlTransaction 'rl-fail' 'Deployed' (Join-Path $rlRoot 'missing-saves') -HoldLock
+    $failBaseline = New-RlTransaction 'rl-fail' 'Active' (Join-Path $rlRoot 'missing-saves') -HoldLock
     $failKept = $false
-    try { & $restoreScript -RunId 'rl-fail' -StateRoot $rlState -EvidenceRoot $rlEvidence -Confirm:$false }
+    try { & $restoreScript -RunId 'rl-fail' -StateRoot $rlState @rlRoots -Confirm:$false }
     catch { $failKept = $_.Exception.Message -like '*the Mods folder was not restored and the run''s lock is kept*' }
     if (-not $failKept -or [bool](Read-KbpJson $failBaseline).compared -or
-        [string](Read-KbpJson (Join-Path $rlState 'transactions\rl-fail\transaction.json')).status -cne 'Deployed') {
+        [string](Read-KbpJson (Join-Path $rlState 'transactions\rl-fail\transaction.json')).status -cne 'Active') {
         throw 'Restore-Local went on after a protected-save comparison that could not be made.'
     }
     # Focused re-review: the way out of a comparison that can never be made -
     # recorded as unverifiable for the owner's review, then restored.
     $closedMessage = ''
-    try { & $restoreScript -RunId 'rl-fail' -CloseUnverifiableComparison -StateRoot $rlState -EvidenceRoot $rlEvidence -Confirm:$false }
+    try { & $restoreScript -RunId 'rl-fail' -CloseUnverifiableComparison -StateRoot $rlState @rlRoots -Confirm:$false }
     catch { $closedMessage = $_.Exception.Message }
     $closedRecord = Join-Path $rlState 'protected-save-violations\rl-fail.json'
     if ($closedMessage -notlike 'The protected saves of run rl-fail could not be compared (*); recorded as unverifiable:comparison-failed*| Restoration: *' -or
@@ -2151,23 +2191,23 @@ try {
         throw ('A comparison that can never be made was not closed for the owner: ' + $closedMessage)
     }
     $closeRefused = $false
-    try { & $restoreScript -RunId 'rl-fail' -CloseUnverifiableComparison -StateRoot $rlState -EvidenceRoot $rlEvidence -Confirm:$false }
+    try { & $restoreScript -RunId 'rl-fail' -CloseUnverifiableComparison -StateRoot $rlState @rlRoots -Confirm:$false }
     catch { $closeRefused = $_.Exception.Message -like 'Refusing -CloseUnverifiableComparison*' }
     if (-not $closeRefused) { throw 'A comparison that is not pending was closed again.' }
     # Targeted review: closing tries the comparison first - one that can
     # be made is made (here clean, so nothing is recorded).
-    $null = New-RlTransaction 'rl-closeok' 'Deployed' $saveFolder -HoldLock
+    $null = New-RlTransaction 'rl-closeok' 'Active' $saveFolder -HoldLock
     $closeOkMessage = ''
-    try { & $restoreScript -RunId 'rl-closeok' -CloseUnverifiableComparison -StateRoot $rlState -EvidenceRoot $rlEvidence -Confirm:$false }
+    try { & $restoreScript -RunId 'rl-closeok' -CloseUnverifiableComparison -StateRoot $rlState @rlRoots -Confirm:$false }
     catch { $closeOkMessage = $_.Exception.Message }
     if ((Test-Path -LiteralPath (Join-Path $rlState 'protected-save-violations\rl-closeok.json')) -or
-        $closeOkMessage -notlike '*identity is invalid*' -or $closeOkMessage -like '*unverifiable*') {
+        $closeOkMessage -notlike '*Original Mods backup is missing*' -or $closeOkMessage -like '*unverifiable*') {
         throw ('A comparison that could be made was closed as unverifiable: ' + $closeOkMessage)
     }
     # A pending comparison whose lock is no longer the run's is never made.
-    $noLockBaseline = New-RlTransaction 'rl-nolock' 'Deployed' $saveFolder
+    $noLockBaseline = New-RlTransaction 'rl-nolock' 'Active' $saveFolder
     $noLockMessage = ''
-    try { & $restoreScript -RunId 'rl-nolock' -StateRoot $rlState -EvidenceRoot $rlEvidence -Confirm:$false }
+    try { & $restoreScript -RunId 'rl-nolock' -StateRoot $rlState @rlRoots -Confirm:$false }
     catch { $noLockMessage = $_.Exception.Message }
     if ($noLockMessage -notlike '*can no longer be compared under its lock; recorded as unverifiable:lock-not-held*no script can restore the Mods folder either*' -or
         -not [bool](Read-KbpJson $noLockBaseline).compared) {
@@ -2176,12 +2216,12 @@ try {
     # An unreadable baseline blocks every entry with the way out named, and
     # is closed as unverifiable (kept aside) by that way out.
     $corruptState = Join-Path $rlRoot 'corrupt-state'
-    $corruptBaseline = New-RlTransaction 'rl-corrupt' 'Deployed' $saveFolder -HoldLock -Root $corruptState
+    $corruptBaseline = New-RlTransaction 'rl-corrupt' 'Active' $saveFolder -HoldLock -Root $corruptState
     [IO.File]::WriteAllText($corruptBaseline, '{ not json')
     $corruptBlocks = ''
     try { Assert-KbpNoPendingProtectedSaveComparison $corruptState } catch { $corruptBlocks = $_.Exception.Message }
     $corruptMessage = ''
-    try { & $restoreScript -RunId 'rl-corrupt' -CloseUnverifiableComparison -StateRoot $corruptState -EvidenceRoot $rlEvidence -Confirm:$false }
+    try { & $restoreScript -RunId 'rl-corrupt' -CloseUnverifiableComparison -StateRoot $corruptState @rlRoots -Confirm:$false }
     catch { $corruptMessage = $_.Exception.Message }
     $keptAside = @(Get-ChildItem -LiteralPath (Split-Path -Parent $corruptBaseline) -Filter 'protected-saves-before.unreadable-*.json' -File)
     Assert-KbpNoPendingProtectedSaveComparison $corruptState
@@ -2192,16 +2232,16 @@ try {
     }
     $releasedBaseline = New-RlTransaction 'rl-late' 'Restored' $saveFolder
     $releasedClosed = $false
-    try { & $restoreScript -RunId 'rl-late' -StateRoot $rlState -EvidenceRoot $rlEvidence -Confirm:$false }
+    try { & $restoreScript -RunId 'rl-late' -StateRoot $rlState @rlRoots -Confirm:$false }
     catch { $releasedClosed = $_.Exception.Message -like '*can no longer be compared*' }
     if (-not $releasedClosed -or -not [bool](Read-KbpJson $releasedBaseline).compared -or
         -not (Test-Path -LiteralPath (Join-Path $rlState 'protected-save-violations\rl-late.json') -PathType Leaf)) {
         throw 'Restore-Local compared, or ignored, a pending comparison whose lock was already released.'
     }
-    $null = New-RlTransaction 'rl-both' 'Deployed' $saveFolder -HoldLock
+    $null = New-RlTransaction 'rl-both' 'Active' $saveFolder -HoldLock
     [IO.File]::WriteAllText((Join-Path $saveFolder 'Manual_1_Ordinary.zks'), 'changed again')
     $bothMessage = ''
-    try { & $restoreScript -RunId 'rl-both' -StateRoot $rlState -EvidenceRoot $rlEvidence -Confirm:$false }
+    try { & $restoreScript -RunId 'rl-both' -StateRoot $rlState @rlRoots -Confirm:$false }
     catch { $bothMessage = $_.Exception.Message }
     if ($bothMessage -notlike 'Protected saves changed during run rl-both: changed:Manual_1_Ordinary.zks | Restoration: *') {
         throw ('Restore-Local lost a save violation to a restoration failure: ' + $bothMessage)

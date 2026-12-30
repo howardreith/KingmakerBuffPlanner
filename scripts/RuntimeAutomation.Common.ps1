@@ -386,16 +386,90 @@ function Invoke-KbpProtectedSaveComparison {
     return [pscustomobject]@{ violations = @($violations); blocking = @($blocking) }
 }
 
+# The game's registry first, then the physical display, as the launcher's own
+# cleanup and Restore-Local.ps1 both do it. Nothing is changed unless every
+# record of the run passes.
+function Restore-KbpRunSettings {
+    param([Parameter(Mandatory = $true)][string]$RunId,
+        [string]$StateRoot = $script:KbpRuntimeStateRoot, [string]$StagingRoot = $script:KbpRuntimeStagingRoot,
+        [string]$BackupRoot = $script:KbpRuntimeBackupRoot, [string]$KingmakerInstallDir = (Get-KbpGamePath),
+        [string]$RegistryKeyPath = $script:KbpGameRegistryKey, [string]$EvidenceRoot = $script:KbpRuntimeEvidenceRoot)
+    $records = Assert-KbpRecoveryRecords @PSBoundParameters
+    # Without a lock they can still be this run's to put back (its Mods may be
+    # back already); while another holds it, the settings may be that one's.
+    if ($records.registryPath -and -not (Read-KbpRegistrySnapshotFile $records.registryPath).restored -and
+        (Test-Path -LiteralPath $records.paths.lockPath) -and -not (Test-KbpRunLockHeld -State $records.state -RunId $RunId)) {
+        throw "The deployment lock is not that of run $RunId; the game settings are not put back while it stands."
+    }
+    $values = if ($records.registryPath) {
+        @(Restore-KbpRegistrySnapshotFile -Path $records.registryPath -RunId $RunId -KeyPath $RegistryKeyPath)
+    } else { @() }
+    $physical = if ($records.physicalPath) {
+        Confirm-KbpPhysicalDisplaySnapshotFile -Path $records.physicalPath -CurrentSnapshot (Get-KbpSessionDisplaySnapshot) `
+            -Reverify:($records.state.status -cne 'Restored')
+    } else { $null }
+    return [pscustomobject]@{ registry = $null -ne $records.registryPath; restoredValues = @($values); physicalDisplay = $physical }
+}
+
+function Get-KbpBaselineSaves($Baseline) {
+    $saves = New-KbpNameMap
+    foreach ($file in @($Baseline.files)) {
+        $saves.Add([string]$file.name, [pscustomobject]@{ length = [long]$file.length; sha256 = [string]$file.sha256 })
+    }
+    return $saves
+}
+
+# A fixture preparation the launcher left unfinished: its working save goes
+# back before the saves are compared, which would let that change pass. What
+# is replaced is kept beside the evidence. A finished one stays.
+function Restore-KbpPendingFixturePreparation([string]$BaselinePath, [string]$RunId, [string]$EvidenceDirectory, [string]$StateRoot) {
+    $recordPath = Join-Path $EvidenceDirectory 'heroism-preparation-transaction.json'
+    if (-not (Test-Path -LiteralPath $recordPath -PathType Leaf)) { return }
+    $baseline = Get-KbpProtectedSaveBaseline $BaselinePath $RunId
+    if ($null -eq $baseline) { throw "The protected-save baseline of run $RunId cannot be read: $BaselinePath" }
+    # Whoever asks next refuses a flag that is no yes or no; until then nothing is put back.
+    if ($baseline.compared -isnot [bool]) { throw "The protected-save baseline does not say whether it was compared: $BaselinePath" }
+    if ($baseline.compared -or [string]$baseline.scenario -cne 'live-heroism-fixture-prepare') { return }
+    $record = Read-KbpJson $recordPath
+    foreach ($name in @('schemaVersion', 'runId', 'status')) {
+        if ($record -isnot [Management.Automation.PSCustomObject] -or $null -eq $record.PSObject.Properties[$name]) { throw "The fixture preparation record is invalid: $recordPath" }
+    }
+    if ($record.schemaVersion -isnot [int] -or $record.schemaVersion -ne 1 -or $record.runId -isnot [string] -or $record.status -isnot [string] -or
+        -not (Test-KbpSameText $record.runId $RunId)) { throw "The fixture preparation record does not belong to run ${RunId}: $recordPath" }
+    if ((Test-KbpSameText $record.status 'RolledBack') -or (Test-KbpSameText $record.status 'Prepared')) { return }
+    # The hash of the finished save is written together with that status.
+    if (-not (Test-KbpSameText $record.status 'BackedUp') -or $null -ne $record.PSObject.Properties['preparedSha256']) { throw "The fixture preparation has an unknown state: $recordPath" }
+    # Only the game's own save folder, or that of a harness test, and nothing beyond a link.
+    $name = $baseline.workingFileName; $folder = $baseline.saveRoot
+    if ($name -isnot [string] -or $name -cnotmatch '\AManual_[0-9]+_KBP_AUTOMATION_WORKING\.zks\z' -or $folder -isnot [string]) {
+        throw "The protected-save baseline of run $RunId does not name its working save."
+    }
+    $allowed = if (Test-KbpSamePath $StateRoot $script:KbpRuntimeStateRoot) {
+        [string]::Equals($folder.TrimEnd('\'), (Join-Path $env:USERPROFILE 'AppData\LocalLow\Owlcat Games\Pathfinder Kingmaker\Saved Games'), [StringComparison]::OrdinalIgnoreCase)
+    } else { [IO.Path]::IsPathRooted($folder) -and (Test-KbpHarnessTestPath $folder) }
+    if (-not $allowed -or (Find-KbpLinkedPath @(Join-Path $folder $name))) { throw "The working save of run $RunId is not in the save folder: $folder" }
+    # What the comparison needs next, so that a save is not put back for one that cannot be made.
+    if ($null -eq $baseline.PSObject.Properties['fixtureFamily'] -or $baseline.fixtureFamily -isnot [string] -or $baseline.fixtureFamily -cne 'Automation') {
+        throw "The protected-save baseline of run $RunId is not that of a fixture preparation."
+    }
+    $before = Get-KbpBaselineSaves $baseline
+    if (-not $before.Contains($name)) { throw "The protected-save baseline of run $RunId does not list its working save." }
+    Restore-KbpHeroismWorkingBackup -WorkingPath (Join-Path $folder $name) -EvidenceDirectory $EvidenceDirectory `
+        -ExpectedSha256 $before[$name].sha256 -RunId $RunId -BeforeSnapshot $before
+}
+
 # Finishes a run's pending comparison from its kept baseline (once: an
 # already compared baseline returns its recorded result). Kingmaker must
 # not run.
 function Complete-KbpProtectedSaveComparison {
     param(
         [Parameter(Mandatory = $true)][string]$BaselinePath,
+        [Parameter(Mandatory = $true)][string]$RunId,
         [Parameter(Mandatory = $true)][string]$EvidenceDirectory,
         [string]$StateRoot = $script:KbpRuntimeStateRoot,
         [int[]]$KnownProcessIds)
-    $baseline = Read-KbpJson $BaselinePath
+    $baseline = Get-KbpProtectedSaveBaseline $BaselinePath $RunId
+    if ($null -eq $baseline) { throw "The protected-save baseline of run $RunId cannot be read: $BaselinePath" }
     if ($baseline.compared -isnot [bool]) {
         throw "The protected-save baseline does not say whether it was compared: $BaselinePath (Restore-Local.ps1 -CloseUnverifiableComparison records it for the owner's review)."
     }
@@ -405,11 +479,7 @@ function Complete-KbpProtectedSaveComparison {
     if ($PSBoundParameters.ContainsKey('KnownProcessIds')) {
         Assert-KbpNotRunning -KnownProcessIds $KnownProcessIds
     } else { Assert-KbpNotRunning }
-    $before = New-KbpNameMap
-    foreach ($file in @($baseline.files)) {
-        $before.Add([string]$file.name, [pscustomobject]@{ length = [long]$file.length; sha256 = [string]$file.sha256 })
-    }
-    $comparison = Invoke-KbpProtectedSaveComparison -Before $before -RunId ([string]$baseline.runId) `
+    $comparison = Invoke-KbpProtectedSaveComparison -Before (Get-KbpBaselineSaves $baseline) -RunId $RunId `
         -Scenario ([string]$baseline.scenario) -FixtureFamily ([string]$baseline.fixtureFamily) `
         -WorkingFileName ([string]$baseline.workingFileName) -SaveRoot ([string]$baseline.saveRoot) `
         -EvidenceDirectory $EvidenceDirectory -StateRoot $StateRoot
@@ -453,13 +523,11 @@ function Close-KbpUnverifiableProtectedSaveComparison {
         [Parameter(Mandatory = $true)][string]$Reason,
         [Parameter(Mandatory = $true)][string]$EvidenceDirectory,
         [string]$StateRoot = $script:KbpRuntimeStateRoot,
-        # Focused re-review: the run, for a baseline that cannot be read,
-        # and why the comparison could not be made.
-        [string]$RunId,
+        # Whose baseline it is, and why the comparison could not be made.
+        [Parameter(Mandatory = $true)][string]$RunId,
         [string]$Detail)
-    try { $baseline = Read-KbpJson $BaselinePath }
-    catch {
-        if ([string]::IsNullOrWhiteSpace($RunId)) { throw }
+    $baseline = Get-KbpProtectedSaveBaseline $BaselinePath $RunId
+    if ($null -eq $baseline) {
         # The unreadable baseline is copied aside first and replaced by the
         # closed one last, so an interruption leaves it pending (targeted
         # review).
@@ -476,10 +544,10 @@ function Close-KbpUnverifiableProtectedSaveComparison {
     $blocking = @('unverifiable:' + $Reason)
     $folder = Join-Path $StateRoot 'protected-save-violations'
     New-Item -ItemType Directory -Path $folder -Force | Out-Null
-    $record = Join-Path $folder ([string]$baseline.runId + '.json')
+    $record = Join-Path $folder ($RunId + '.json')
     if (-not (Test-Path -LiteralPath $record)) {
         Write-KbpJsonAtomic $record ([ordered]@{
-            schemaVersion = 1; runId = [string]$baseline.runId; scenario = [string]$baseline.scenario
+            schemaVersion = 1; runId = $RunId; scenario = [string]$baseline.scenario
             fixtureFamily = [string]$baseline.fixtureFamily; blocking = $blocking
             detail = if ([string]::IsNullOrWhiteSpace($Detail)) { $null } else { $Detail }
             evidenceDirectory = $EvidenceDirectory; recordedAtUtc = [DateTime]::UtcNow.ToString('o')

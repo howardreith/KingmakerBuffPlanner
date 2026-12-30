@@ -1,5 +1,11 @@
 Set-StrictMode -Version Latest
 
+# Before anything is deployed: a recovery puts no save back through a link.
+function Assert-KbpHeroismWorkingPath([string]$WorkingPath) {
+    $link = Find-KbpLinkedPath $WorkingPath
+    if ($link) { throw "Heroism preparation needs the save folder itself, not a link: $link" }
+}
+
 function Save-KbpHeroismWorkingBackup {
     param([string]$WorkingPath, [string]$EvidenceDirectory, [string]$ExpectedSha256, [string]$RunId)
     if ((Split-Path -Leaf $WorkingPath) -cnotmatch '^Manual_[0-9]+_KBP_AUTOMATION_WORKING\.zks$') {
@@ -30,6 +36,23 @@ function Restore-KbpHeroismWorkingBackup {
         [string]$record.originalSha256 -cne $ExpectedSha256 -or
         (Split-Path -Leaf $WorkingPath) -cnotmatch '^Manual_[0-9]+_KBP_AUTOMATION_WORKING\.zks$' -or
         (Get-KbpSha256 $backupPath) -cne $ExpectedSha256) { throw 'Heroism rollback ownership or backup hash mismatch.' }
+    # Every record is checked before the first save is touched.
+    $nativeTemporary = $null
+    $intentPath = Join-Path $EvidenceDirectory 'heroism-fixture-preparation.json'
+    if (Test-Path -LiteralPath $intentPath) {
+        $intent = Read-KbpJson $intentPath
+        if ($intent.PSObject.Properties.Name -contains 'nativeTemporaryFileName') {
+            # As text: a list would be joined into the same one.
+            $temporaryName = $intent.nativeTemporaryFileName
+            if ($intent.schemaVersion -isnot [int] -or $intent.schemaVersion -ne 1 -or $temporaryName -isnot [string] -or
+                $intent.runId -isnot [string] -or -not (Test-KbpSameText $intent.runId $RunId) -or
+                $intent.workingSha256Before -isnot [string] -or -not (Test-KbpSameText $intent.workingSha256Before $ExpectedSha256) -or
+                $temporaryName -cnotmatch '^Manual_[0-9]+_KBP_AUTOMATION_WORKING\.zks$' -or
+                $temporaryName -ceq (Split-Path -Leaf $WorkingPath) -or $null -eq $BeforeSnapshot -or
+                $BeforeSnapshot.Contains($temporaryName)) { throw 'Native temporary save ownership is unproven; refusing cleanup.' }
+            $nativeTemporary = Join-Path (Split-Path -Parent $WorkingPath) $temporaryName
+        }
+    }
     if (-not (Test-Path -LiteralPath $WorkingPath -PathType Leaf) -or (Get-KbpSha256 $WorkingPath) -cne $ExpectedSha256) {
         $staged = $WorkingPath + '.kbp-restore-' + [Guid]::NewGuid().ToString('N')
         $replaced = $WorkingPath + '.kbp-replaced-' + [Guid]::NewGuid().ToString('N')
@@ -44,22 +67,9 @@ function Restore-KbpHeroismWorkingBackup {
         } finally { if (Test-Path -LiteralPath $staged) { Remove-Item -LiteralPath $staged } }
     }
     if ((Get-KbpSha256 $WorkingPath) -cne $ExpectedSha256) { throw 'Heroism working-save rollback verification failed.' }
-    $intentPath = Join-Path $EvidenceDirectory 'heroism-fixture-preparation.json'
-    if (Test-Path -LiteralPath $intentPath) {
-        $intent = Read-KbpJson $intentPath
-        if ($intent.PSObject.Properties.Name -contains 'nativeTemporaryFileName') {
-            $temporaryName = [string]$intent.nativeTemporaryFileName
-            if ([int]$intent.schemaVersion -ne 1 -or [string]$intent.runId -cne $RunId -or
-                [string]$intent.workingSha256Before -cne $ExpectedSha256 -or
-                $temporaryName -cnotmatch '^Manual_[0-9]+_KBP_AUTOMATION_WORKING\.zks$' -or
-                $temporaryName -ceq (Split-Path -Leaf $WorkingPath) -or $null -eq $BeforeSnapshot -or
-                $BeforeSnapshot.Contains($temporaryName)) { throw 'Native temporary save ownership is unproven; refusing cleanup.' }
-            $nativeTemporary = Join-Path (Split-Path -Parent $WorkingPath) $temporaryName
-            if (Test-Path -LiteralPath $nativeTemporary -PathType Leaf) {
-                [IO.File]::Copy($nativeTemporary, (Join-Path $EvidenceDirectory ('heroism-failed-native-temporary-' + [Guid]::NewGuid().ToString('N') + '.zks')), $false)
-                Remove-Item -LiteralPath $nativeTemporary
-            }
-        }
+    if ($null -ne $nativeTemporary -and (Test-Path -LiteralPath $nativeTemporary -PathType Leaf)) {
+        [IO.File]::Copy($nativeTemporary, (Join-Path $EvidenceDirectory ('heroism-failed-native-temporary-' + [Guid]::NewGuid().ToString('N') + '.zks')), $false)
+        Remove-Item -LiteralPath $nativeTemporary
     }
     $record.status = 'RolledBack'
     Write-KbpJsonAtomic $recordPath $record

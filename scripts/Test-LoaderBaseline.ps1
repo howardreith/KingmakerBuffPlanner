@@ -470,7 +470,7 @@ try {
     $ok = $entered.ExitCode -eq 0 -and $entered.Output -match 'ENTERED' -and $st -and $st.packageSha256 -eq $admitted -and (Get-KbpSha256 $st.ownedPackagePath) -eq $admitted -and
         (Get-KbpSha256 (Join-Path $fixtureGame 'Mods\KingmakerBuffPlanner\KingmakerBuffPlanner.dll')) -eq $ma.dllSha256
     Add-Case 'transaction-stages-its-own-admitted-copy' $ok ("state packageSha256 $($st.packageSha256); owned copy $(if ($st) { Split-Path -Leaf $st.ownedPackagePath }); staged DLL $(Get-KbpSha256 (Join-Path $fixtureGame 'Mods\KingmakerBuffPlanner\KingmakerBuffPlanner.dll'))")
-    Invoke-Script (". $(Quote $harness); Restore-KbpRuntimeTransaction -RunId admitted -StateRoot $(Quote $txRoots[0]) -FixtureMode -KnownKingmakerProcessIds @() | Out-Null") | Out-Null
+    Invoke-Script (". $(Quote $harness); Restore-KbpRuntimeTransaction -RunId admitted -StateRoot $(Quote $txRoots[0]) -StagingRoot $(Quote $txRoots[1]) -BackupRoot $(Quote $txRoots[2]) -KingmakerInstallDir $(Quote $fixtureGame) -FixtureMode -KnownKingmakerProcessIds @() | Out-Null") | Out-Null
     # A state-write failure after the package copy (injected by wrapping Write-KbpJsonAtomic for the state record only):
     # Mods unchanged, no owned ZIP and no lock left, and the same run ID then enters normally.
     $modsBefore = @(Get-ChildItem -LiteralPath (Join-Path $fixtureGame 'Mods') -Recurse -Force | ForEach-Object { $_.FullName }) -join ';'
@@ -481,7 +481,7 @@ try {
     Add-Case 'transaction-state-write-failure-leaves-no-copy-or-lock' ($failState.ExitCode -ne 0 -and $failState.Output -match 'injected state-write failure' -and $modsBefore -ceq $modsAfter -and $copiesLeft -eq 0 -and -not $lockLeft) "exit $($failState.ExitCode); Mods unchanged: $($modsBefore -ceq $modsAfter); owned copies left: $copiesLeft; lock left: $lockLeft"
     $retryState = & $tx $zipA 'statefail'
     Add-Case 'transaction-same-run-id-retry-after-state-write-failure' ($retryState.ExitCode -eq 0 -and $retryState.Output -match 'ENTERED' -and (Get-KbpSha256 (Join-Path $fixtureGame 'Mods\KingmakerBuffPlanner\KingmakerBuffPlanner.dll')) -eq $ma.dllSha256) "exit $($retryState.ExitCode)"
-    Invoke-Script (". $(Quote $harness); Restore-KbpRuntimeTransaction -RunId statefail -StateRoot $(Quote $txRoots[0]) -FixtureMode -KnownKingmakerProcessIds @() | Out-Null") | Out-Null
+    Invoke-Script (". $(Quote $harness); Restore-KbpRuntimeTransaction -RunId statefail -StateRoot $(Quote $txRoots[0]) -StagingRoot $(Quote $txRoots[1]) -BackupRoot $(Quote $txRoots[2]) -KingmakerInstallDir $(Quote $fixtureGame) -FixtureMode -KnownKingmakerProcessIds @() | Out-Null") | Out-Null
     # The same state-write failure while the owned ZIP denies deletion (held open by the failing process): Mods unchanged,
     # the token-checked lock is still released, and the error names the owned copy that still needs cleanup.
     $modsBefore = @(Get-ChildItem -LiteralPath (Join-Path $fixtureGame 'Mods') -Recurse -Force | ForEach-Object { $_.FullName }) -join ';'
