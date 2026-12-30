@@ -267,6 +267,7 @@ staying caster, they stay too.
 
 ## Next action
 
-PR #36 is accepted for guarded runtime validation and stays a draft. Next is the
-owner's separate decision on closing `zhcn19-zh-auto-01`, then the game checks
-above.
+Released in 0.6.26 on the owner's authorization, before any game check
+([record](RELEASE-0.6.26-RECORD.md)). Next is the owner's own closure of
+`zhcn19-zh-auto-01`, then the skipped launcher and loader checks and the game
+checks above.
