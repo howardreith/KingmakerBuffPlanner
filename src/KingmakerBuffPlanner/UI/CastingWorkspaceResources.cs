@@ -189,6 +189,8 @@ namespace KingmakerBuffPlanner.UI
                 summary = blocked == 0 ? PlannerText.Get("resources.forecast.global", policy)
                     : PlannerText.Get(blocked == 1 ? "resources.forecast.blocked.one" : "resources.forecast.blocked.many", policy, blocked);
             }
+            else if (saved == 0 && HiddenInScope(routine, inputs) != 0)
+                summary = PlannerText.Get("party.none.hint", HiddenInScope(routine, inputs));
             else if (run == 0)
                 summary = PlannerText.Get(omitted == 1 ? "resources.forecast.empty.one" : "resources.forecast.empty.many", policy, omitted);
             else
@@ -202,6 +204,11 @@ namespace KingmakerBuffPlanner.UI
                 routine == null ? PlannerText.Get("resources.all")
                     : PlannerText.Get("resources.scope", RoutineDisplayName(routine)),
                 policy, summary, saved, run, omitted, decision, groups);
+        }
+
+        private int HiddenInScope(string routine, CastingWorkspaceInputs inputs)
+        {
+            return routine == null ? PartyView(inputs).HiddenCount : PartyView(inputs).HiddenIn(routine);
         }
 
         private static string WithPreparedRestrictions(string label,

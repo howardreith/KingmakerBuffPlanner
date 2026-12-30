@@ -1103,6 +1103,7 @@ namespace KingmakerBuffPlanner.UI
         // review items (undoable; discloses the legacy constraints).
         public AuthoringEditResult ResolveFocusedImportReview()
         {
+            DropHiddenFocus();
             if (EditingFocusCastingId == null)
                 return AuthoringEditResult.Refuse("no-editing-focus");
             return _authoring.ResolveImportReview(EditingFocusCastingId);
@@ -1116,6 +1117,8 @@ namespace KingmakerBuffPlanner.UI
                     value => value.CastingId != castingId))
                 throw new ArgumentException("Unknown casting.", "castingId");
             EditingFocusCastingId = castingId;
+            // Known, but not one of the current party's: nothing to edit.
+            DropHiddenFocus();
         }
 
         // ------------------------------------------------------------------
@@ -1135,6 +1138,7 @@ namespace KingmakerBuffPlanner.UI
             // routine only; the explicitly labeled one-pass forecast is a
             // separate whole-document construction with effect projection
             // (review R3).
+            SettleSelectionForParty(inputs);
             ExplicitCastingPlan plan = Compile(inputs, SelectedRoutineId, false);
             RefreshPoolLabels(inputs);
             // The buff shown selected is the one the draft and Add use (review
@@ -1425,6 +1429,7 @@ namespace KingmakerBuffPlanner.UI
                         baseTexts[descriptor.SourceId], baseDurations[descriptor.SourceId],
                         string.Join("\n", descriptor.ItemNames)));
                 }
+                sources.AddRange(RepairSourceOptions(inputs, sourceIds, selectedSource));
             }
             return WorkspaceSourceLabels.GridOrder(sources);
         }
@@ -1765,6 +1770,11 @@ namespace KingmakerBuffPlanner.UI
             return accepted;
         }
 
+        // What the last attempt's own gate decided, for runtime evidence: a
+        // plan compiled afterwards is not what was admitted. Null when the
+        // attempt was refused before its gate.
+        internal CastingApplyDecision LastAdmissionForRuntime { get; private set; }
+
         public WorkspaceApplyResult Apply(
             CastingApplyMode mode,
             string scopeRoutineId,
@@ -1789,6 +1799,7 @@ namespace KingmakerBuffPlanner.UI
                     "persistence-failed:" + (_autosaveStatus ?? "unknown"), null, null)
                 : ApplyCore(mode, scopeRoutineId, inputs);
             result.SpellbookReconciliation = reconciliation;
+            LastAdmissionForRuntime = result.GateDecision;
             if (!result.Allowed && result.BlockingCastings.Count != 0 &&
                 mode == CastingApplyMode.Ordinary)
             {
@@ -1836,6 +1847,16 @@ namespace KingmakerBuffPlanner.UI
             // selected-routine to another.
             string scope = string.IsNullOrEmpty(scopeRoutineId)
                 ? SelectedRoutineId : scopeRoutineId;
+            // Who is here must be known before anything is cast for them.
+            CurrentPartyPlanView party = PartyView(inputs);
+            if (!party.Known)
+                return new WorkspaceApplyResult(false,
+                    CurrentPartyPlanView.MembershipUnavailable, null, null);
+            // Every casting of this routine belongs to someone who is away:
+            // there is nothing to attempt and nothing to report as skipped.
+            if (party.CountIn(scope) == 0 && party.HiddenIn(scope) != 0)
+                return new WorkspaceApplyResult(false,
+                    CurrentPartyPlanView.NothingForParty + ":" + party.HiddenIn(scope), null, null);
             // The decision is computed from the selected-run plan as it
             // exists right now — the same scope that was presented — not
             // from any earlier preview or a whole-document compile whose
@@ -2015,7 +2036,7 @@ namespace KingmakerBuffPlanner.UI
             _runOrder = new List<string>();
             _runReasons = new Dictionary<string, string>(StringComparer.Ordinal);
             _runProviders.Clear();
-            foreach (PlannedCasting casting in Document.Castings.Where(c => c.RoutineId == scope).OrderBy(c => c.Order))
+            foreach (PlannedCasting casting in PartyCastings.Where(c => c.RoutineId == scope).OrderBy(c => c.Order))
             {
                 _runOrder.Add(casting.CastingId);
                 _runLabels[casting.CastingId] = casting.TargetMode == CastingTargetMode.DirectTarget || casting.Origin == null
@@ -2396,6 +2417,7 @@ namespace KingmakerBuffPlanner.UI
             string originAnchorUnitId,
             IEnumerable<string> requiredCoverageUnitIds)
         {
+            DropHiddenFocus();
             if (EditingFocusCastingId == null)
                 return AuthoringEditResult.Refuse("no-editing-focus");
             PlannedCasting focused = _authoring.Document.Castings
@@ -2513,7 +2535,7 @@ namespace KingmakerBuffPlanner.UI
 
         private PlannedCasting FocusedCasting()
         {
-            return EditingFocusCastingId == null ? null : _authoring.Document.Castings
+            return EditingFocusCastingId == null ? null : PartyCastings
                 .FirstOrDefault(value => value != null && string.Equals(
                     value.CastingId, EditingFocusCastingId, StringComparison.Ordinal));
         }
@@ -2634,6 +2656,8 @@ namespace KingmakerBuffPlanner.UI
             return MoveFocusedCasting(routineId, count);
         }
 
+        // One step past the next casting of the current party. Hidden
+        // castings in between keep their order among themselves.
         public AuthoringEditResult MoveFocusedCastingWithinRoutine(int delta)
         {
             PlannedCasting focused = FocusedCasting();
@@ -2642,8 +2666,11 @@ namespace KingmakerBuffPlanner.UI
             List<PlannedCasting> routine = _authoring.Document.Castings.Where(value =>
                 value != null && string.Equals(value.RoutineId, focused.RoutineId,
                     StringComparison.Ordinal)).ToList();
+            CurrentPartyPlanView party = PartyView(_lastInputs);
             int position = routine.FindIndex(value => string.Equals(value.CastingId,
                 focused.CastingId, StringComparison.Ordinal)) + delta;
+            while (position >= 0 && position < routine.Count && party.Hides(routine[position].CastingId))
+                position += delta < 0 ? -1 : 1;
             if (position < 0) return AuthoringEditResult.Refuse("already-first");
             if (position >= routine.Count) return AuthoringEditResult.Refuse("already-last");
             return MoveFocusedCasting(focused.RoutineId, position);
@@ -2651,6 +2678,7 @@ namespace KingmakerBuffPlanner.UI
 
         public AuthoringEditResult UpdateFocusedCasting(PlannedCasting replacement)
         {
+            DropHiddenFocus();
             if (EditingFocusCastingId == null)
                 return AuthoringEditResult.Refuse("no-editing-focus");
             if (!string.Equals(replacement.CastingId, EditingFocusCastingId,
@@ -2662,6 +2690,7 @@ namespace KingmakerBuffPlanner.UI
 
         public AuthoringEditResult RemoveFocusedCasting()
         {
+            DropHiddenFocus();
             if (EditingFocusCastingId == null)
                 return AuthoringEditResult.Refuse("no-editing-focus");
             AuthoringEditResult result = _authoring.RemoveCasting(
@@ -2676,6 +2705,7 @@ namespace KingmakerBuffPlanner.UI
         public AuthoringEditResult MoveFocusedCasting(
             string targetRoutineId, int targetPosition)
         {
+            DropHiddenFocus();
             if (EditingFocusCastingId == null)
                 return AuthoringEditResult.Refuse("no-editing-focus");
             return _authoring.MoveCasting(
@@ -2688,6 +2718,7 @@ namespace KingmakerBuffPlanner.UI
         // omission and can be removed. Marking a genuine Draft Ready stays.
         public AuthoringEditResult SetFocusedCastingState(CastingAuthoringState state)
         {
+            DropHiddenFocus();
             if (EditingFocusCastingId == null)
                 return AuthoringEditResult.Refuse("no-editing-focus");
             if (state == CastingAuthoringState.Disabled)
@@ -2906,11 +2937,14 @@ namespace KingmakerBuffPlanner.UI
                 (projectEffects ? "\u0001project" : "\u0001plain");
             ExplicitCastingPlan cached;
             if (_compiledPlans.TryGetValue(key, out cached)) return cached;
-            ExplicitCastingPlan plan = _compiler.Compile(
-                _authoring.Document, inputs.Snapshot, inputs.ProviderOptions,
+            // Only the current party's castings take part: a hidden one
+            // reserves nothing, projects nothing and blocks nothing.
+            CurrentPartyPlanView party = PartyView(inputs);
+            ExplicitCastingPlan plan = WithForgottenSpells(party.WithSavedPositions(_compiler.Compile(
+                party.Document, inputs.Snapshot, inputs.ProviderOptions,
                 inputs.EffectsBySource, inputs.Enhancements,
                 routineScope, inputs.TargetingModifiers, projectEffects,
-                inputs.LiveEffects, StrictInstant);
+                inputs.LiveEffects, StrictInstant)), inputs, party);
             _compiledPlans[key] = plan;
             CompilationCountForRuntime++;
             LogItemSourceResolutions(plan, inputs);
@@ -2951,10 +2985,13 @@ namespace KingmakerBuffPlanner.UI
             _lastInputs = inputs;
             EnsureCalculationCache(inputs);
             if (_cachedOnePassForecast != null) return _cachedOnePassForecast;
-            _cachedOnePassForecast = _forecast.ForecastOnePass(
-                _authoring.Document, inputs.Snapshot, inputs.ProviderOptions,
+            CurrentPartyPlanView party = PartyView(inputs);
+            CastingForecast forecast = _forecast.ForecastOnePass(
+                party.Document, inputs.Snapshot, inputs.ProviderOptions,
                 inputs.EffectsBySource, inputs.Enhancements,
                 inputs.TargetingModifiers, StrictInstant);
+            _cachedOnePassForecast = new CastingForecast(forecast.ScopeRoutineId, forecast.RoutineSequence,
+                WithForgottenSpells(party.WithSavedPositions(forecast.Plan), inputs, party), forecast.Assumptions);
             ForecastCountForRuntime++;
             return _cachedOnePassForecast;
         }
@@ -3000,7 +3037,7 @@ namespace KingmakerBuffPlanner.UI
 
         private string FirstSourceId(CastingWorkspaceInputs inputs)
         {
-            PlannedCasting first = _authoring.Document.Castings.FirstOrDefault();
+            PlannedCasting first = PartyView(inputs).Castings.FirstOrDefault();
             if (first != null) return first.SourceId;
             // With nothing authored, the initial selection is the first
             // buff of the grid (alphabetical), not a blank buff list (review

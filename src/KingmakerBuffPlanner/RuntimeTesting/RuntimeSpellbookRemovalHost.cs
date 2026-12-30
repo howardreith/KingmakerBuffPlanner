@@ -37,9 +37,10 @@ namespace KingmakerBuffPlanner.RuntimeTesting
     // - every slot of book B's lowest slotted level is spent through the
     //   game's own AbilityData.SpendFromSpellbook (a real resource spend on
     //   the book whose castings must stay).
-    // The cold HUD moon press then reconciles before its gate: exactly book
-    // A's two S castings go (one archived, saved, undoable edit with its
-    // notice); book B's castings, the Draft and every seed stay. Nothing is
+    // The cold HUD moon press then reconciles before its gate: nothing is
+    // removed, archived or announced. Book A's two S castings stay as saved,
+    // blocked because their caster no longer knows S; book B's castings, the
+    // Draft and every seed stay. Nothing is
     // saved to the game; the in-memory book changes end with the session.
     internal sealed partial class RuntimeTestHost
     {
@@ -72,7 +73,7 @@ namespace KingmakerBuffPlanner.RuntimeTesting
         private string PrepareRemoval(string campaign, CastingWorkspaceInputs inputs)
         {
             // The cold seeds (Long, Important and the Short overflow) keep
-            // their spells: the removal must take exactly its own castings.
+            // their spells: the removal must concern only its own castings.
             var seeds = new HashSet<string>(StringComparer.Ordinal);
             foreach (PlannedCasting seed in new[] { _physicalSeedLong, _physicalSeedImportant })
                 if (seed != null) seeds.Add(seed.CasterUnitId + "|" + seed.Ability.BaseAbilityGuid);
@@ -174,7 +175,7 @@ namespace KingmakerBuffPlanner.RuntimeTesting
         }
 
         // S: a spell two spontaneous books know; A: the first of them where S
-        // is not a seed spell (its S castings are removed); B: another book
+        // is not a seed spell (its S castings stay, blocked); B: another book
         // knowing S (its S casting stays, its slots are spent); T: another
         // spell book B knows that is not a seed spell there (its casting stays).
         private static bool ChooseRemovalOptions(CastingWorkspaceInputs inputs, ISet<string> seeds,
@@ -309,7 +310,7 @@ namespace KingmakerBuffPlanner.RuntimeTesting
             return false;
         }
 
-        // The planner is open: its footer must name the removal; then the
+        // The planner is open: its notice must announce no removal; then the
         // production close releases the input lease.
         private bool UpdateRemovalScenarioOpened()
         {
@@ -395,6 +396,9 @@ namespace KingmakerBuffPlanner.RuntimeTesting
             target["removalStored"] = new JArray(record.RemovalStored.Cast<object>().ToArray());
             target["removalFooter"] = record.RemovalFooter;
             target["removalNoticeShown"] = record.RemovalNoticeShown;
+            target["removalForgottenAdmission"] = record.RemovalForgottenAdmission;
+            target["removalForgottenReadiness"] = record.RemovalForgottenReadiness;
+            target["removalForgottenImportantReadiness"] = record.RemovalForgottenImportantReadiness;
             target["removalLongPlan"] = new JArray(record.RemovalLongPlan.Cast<object>().ToArray());
             target["removalBlockerReadiness"] = record.RemovalBlockerReadiness;
             target["removalIntentKept"] = record.RemovalIntentKept;
@@ -431,6 +435,11 @@ namespace KingmakerBuffPlanner.RuntimeTesting
             _physicalRecord.RemovalArchived = session != null &&
                 !string.IsNullOrEmpty(session.SpellbookReconciliationArchivePath) &&
                 File.Exists(session.SpellbookReconciliationArchivePath);
+            // What the press itself admitted, before anything is compiled again.
+            CastingOmission omitted = session == null || session.LastAdmissionForRuntime == null ? null
+                : session.LastAdmissionForRuntime.Omissions.FirstOrDefault(value => value.CastingId == RemovalKnownLong);
+            _physicalRecord.RemovalForgottenAdmission = omitted == null ? "not-omitted"
+                : PhysicalWorkspaceRecord.StateOf(omitted.Readiness, omitted.Reasons);
             string campaign = Kingmaker.Game.Instance.Player.GameId;
             var stored = new CastingWorkspaceSession(_modEntry.Path, campaign, new DisabledCastingDispatchBoundary());
             foreach (PlannedCasting casting in stored.Document.Castings)
@@ -445,7 +454,8 @@ namespace KingmakerBuffPlanner.RuntimeTesting
                     new HashSet<string>(_physicalRecord.RemovalRemoved, StringComparer.Ordinal));
             _physicalRecord.RemovalIntentKept = _physicalRecord.RemovalIntentDiff.Length == 0;
             // The ordinary run evaluates the reconciled plan: Long holds
-            // exactly what is left (the lock refused it after its gate), and
+            // the seed and the forgotten casting (the lock refused it after its
+            // gate), and
             // the unrelated Draft still blocks in its own routine.
             CastingWorkspaceInputs after = BuffPlannerUiRoot.CastingWorkspaceFreshInputsForRuntime();
             if (after == null || session == null)
@@ -458,10 +468,22 @@ namespace KingmakerBuffPlanner.RuntimeTesting
                     .Where(value => value.RoutineId == "long")
                     .OrderBy(value => value.CastingId, StringComparer.Ordinal))
                 _physicalRecord.RemovalLongPlan.Add(casting.CastingId);
+            _physicalRecord.RemovalForgottenReadiness = CompiledState(session, after, "long", RemovalKnownLong);
+            _physicalRecord.RemovalForgottenImportantReadiness =
+                CompiledState(session, after, "important", RemovalKnownImportant);
             ResolvedCasting blocker = session.CompileForRuntime(after, "important").Castings
                 .FirstOrDefault(value => value.CastingId == RemovalUnrelatedDraft);
             _physicalRecord.RemovalBlockerReadiness = blocker == null ? "absent"
                 : blocker.Readiness + ":" + string.Join(",", blocker.ReadinessReasons.ToArray());
+        }
+
+        private static string CompiledState(CastingWorkspaceSession session, CastingWorkspaceInputs inputs,
+            string routine, string castingId)
+        {
+            ResolvedCasting casting = session.CompileForRuntime(inputs, routine).Castings
+                .FirstOrDefault(value => value.CastingId == castingId);
+            return casting == null ? "absent"
+                : PhysicalWorkspaceRecord.StateOf(casting.Readiness, casting.ReadinessReasons);
         }
 
         // Every pool's remaining uses, in a stable order.
@@ -532,15 +554,13 @@ namespace KingmakerBuffPlanner.RuntimeTesting
             return string.Empty;
         }
 
-        // The planner opened after the press: its footer names the removal
-        // with its Undo, read from the view the player sees.
+        // The planner opened after the press: whether its notice announces a
+        // removal, read from the view the player sees.
         private void RecordRemovalNotice(CastingWorkspaceScreenView view)
         {
-            string footer = view == null ? null : view.FooterResultTextForRuntime;
-            _physicalRecord.RemovalFooter = footer;
-            _physicalRecord.RemovalNoticeShown = footer != null && _physicalRecord.RemovalNotice != null &&
-                _physicalRecord.RemovalNotice.Length != 0 &&
-                footer.IndexOf(_physicalRecord.RemovalNotice, StringComparison.Ordinal) >= 0;
+            string shown = view == null ? null : view.FooterResultTextForRuntime;
+            _physicalRecord.RemovalFooter = shown;
+            _physicalRecord.RemovalNoticeShown = PhysicalWorkspaceRecord.AnnouncesRemoval(shown);
             CaptureScreenshot(Path.Combine(_request.EvidenceDirectory, "physical-removal-notice.png"));
         }
     }

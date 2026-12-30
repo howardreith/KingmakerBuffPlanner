@@ -190,7 +190,7 @@ function New-KbpRuntimeRequest {
         [ValidateSet('native-only', 'call-of-the-wild', 'human-reproduction', 'full-user', 'advanced-gunslinger-0136')][string]$ProfileId = 'native-only',
         [object[]]$ExpectedOptionalMods = @(), [string[]]$ExpectedBlueprintGuids = @(),
         [hashtable]$Parameters = @{}, $ExpectedLoader,
-        [ValidateSet('mod-load-smoke', 'native-buff-catalog', 'ui-root-smoke', 'live-ui-bootstrap', 'ui-native-contract-probe', 'final-no-save-core', 'performance-probe', 'launch-render-diagnostic', 'menu-input-diagnostic', 'live-workspace-qual', 'live-workspace-reload', 'live-workspace-import', 'live-workspace-manual', 'live-cast-probe-select', 'live-cast-probe', 'live-advanced-inspect', 'live-cast-qual-select', 'live-cast-qual', 'live-classic-select', 'live-classic-cast', 'live-workspace-physical', 'live-workspace-removal', 'live-workspace-native-ui', 'live-heroism-fixture-prepare')][string]$Scenario = 'mod-load-smoke')
+        [ValidateSet('mod-load-smoke', 'native-buff-catalog', 'ui-root-smoke', 'live-ui-bootstrap', 'ui-native-contract-probe', 'final-no-save-core', 'performance-probe', 'launch-render-diagnostic', 'menu-input-diagnostic', 'live-workspace-qual', 'live-workspace-reload', 'live-workspace-import', 'live-workspace-manual', 'live-cast-probe-select', 'live-cast-probe', 'live-advanced-inspect', 'live-cast-qual-select', 'live-cast-qual', 'live-classic-select', 'live-classic-cast', 'live-workspace-physical', 'live-workspace-removal', 'live-workspace-party', 'live-workspace-native-ui', 'live-heroism-fixture-prepare')][string]$Scenario = 'mod-load-smoke')
     # This ValidateSet must equal the launcher's -Scenario set exactly
     # (Test-RuntimeHarness builds a request for every launcher scenario).
     return [ordered]@{
@@ -1494,9 +1494,9 @@ function Assert-KbpSpellbookEntryOutcome {
 
 # 0.4.2 (B), re-read from a raw removal record (the physical "removal"
 # expectation and live-workspace-removal alike): spell S removed from
-# book A through the game's own RemoveSpell (known before, not after) took
-# exactly its own two castings in one archived, saved edit whose notice the
-# opened planner shows; book B (another caster) was spent to zero through
+# book A through the game's own RemoveSpell (known before, not after) edits
+# no plan: its two castings stay, blocked because the caster no longer knows
+# S, with nothing removed, archived or announced; book B (another caster) was spent to zero through
 # the game's own spend and kept S and T and their castings; the unrelated
 # Draft and every seed stayed; the ordinary run evaluated the reconciled
 # plan; every other intent, blocker and resource pool was unchanged.
@@ -1505,9 +1505,10 @@ function Assert-KbpRemovalEvidence {
         [Parameter(Mandatory = $true)][string]$Label)
     $removalKeys = @('removalAuthored', 'removalKnownBefore', 'removalKnownAfter', 'removalSpentSlotsBefore',
         'removalSpentSlotsAfter', 'removalSpentKnownAfter', 'removalStatus', 'removalDurable', 'removalRemoved',
-        'removalArchived', 'removalStored', 'removalNotice', 'removalNoticeShown', 'removalLongPlan',
+        'removalArchived', 'removalStored', 'removalNotice', 'removalFooter', 'removalNoticeShown', 'removalLongPlan',
         'removalBlockerReadiness', 'removalIntentKept', 'removalIntentDiff', 'removalPoolsBefore',
-        'removalPoolsAfter')
+        'removalPoolsAfter', 'removalForgottenAdmission', 'removalForgottenReadiness',
+        'removalForgottenImportantReadiness')
     $names = @($record.PSObject.Properties | ForEach-Object Name)
     $missingRemoval = @($removalKeys | Where-Object { $names -cnotcontains $_ })
     if ($missingRemoval.Count -ne 0) {
@@ -1517,6 +1518,9 @@ function Assert-KbpRemovalEvidence {
     $stored = @($record.removalStored | ForEach-Object { [string]$_ })
     $seeds = @(@($record.seedLongCastings) + @($record.seedImportantCastings) + @($record.seedShortCastings) |
         ForEach-Object { [string]$_ })
+    # The whole state of the intended caster's casting: at the press's own gate
+    # (Long), and compiled afterwards for Long and Important.
+    $forgotten = 'Blocked:spell-no-longer-known:' + [string]$record.removalKnownCaster
     if (@($record.removalAuthored).Count -ne 5 -or
         [string]::IsNullOrEmpty([string]$record.removalKnownCaster) -or
         [string]$record.removalKnownCaster -ceq [string]$record.removalSpentCaster -or
@@ -1525,30 +1529,138 @@ function Assert-KbpRemovalEvidence {
         $null -eq $record.removalSpentSlotsBefore -or [int]$record.removalSpentSlotsBefore -le 0 -or
         $null -eq $record.removalSpentSlotsAfter -or [int]$record.removalSpentSlotsAfter -ne 0 -or
         $null -eq $record.removalSpentKnownAfter -or -not [bool]$record.removalSpentKnownAfter -or
-        [string]$record.removalStatus -cne 'Applied' -or -not [bool]$record.removalDurable -or
-        ($removed -join ',') -cne 'rm-known-important,rm-known-long' -or
-        $stored -ccontains 'rm-known-long' -or $stored -ccontains 'rm-known-important' -or
+        [string]$record.removalStatus -cne 'Unchanged' -or -not [bool]$record.removalDurable -or
+        $removed.Count -ne 0 -or
+        $stored -cnotcontains 'rm-known-long' -or $stored -cnotcontains 'rm-known-important' -or
         $stored -cnotcontains 'rm-spent-important' -or $stored -cnotcontains 'rm-other-book' -or
         $stored -cnotcontains 'rm-unrelated-draft' -or
         @($seeds | Where-Object { $stored -cnotcontains $_ }).Count -ne 0 -or
-        -not [bool]$record.removalArchived -or
-        ([string]$record.removalNotice).IndexOf('no longer known', [StringComparison]::Ordinal) -lt 0 -or
-        -not [bool]$record.removalNoticeShown) {
-        throw "The $Label did not retire exactly the removed spell's castings, durably, with its notice shown: $path"
+        [bool]$record.removalArchived -or
+        $record.removalFooter -isnot [string] -or
+        -not [string]::IsNullOrEmpty([string]$record.removalNotice) -or [bool]$record.removalNoticeShown -or
+        -not (Test-KbpEvidenceText $record.removalForgottenAdmission $forgotten) -or
+        -not (Test-KbpEvidenceText $record.removalForgottenReadiness $forgotten) -or
+        -not (Test-KbpEvidenceText $record.removalForgottenImportantReadiness $forgotten)) {
+        throw "The $Label did not keep every saved casting with the forgotten spell's own blocked for that reason: $path"
     }
-    # The ordinary run evaluated the reconciled plan (Long holds
-    # exactly the seed), the unrelated Draft still blocks, every other
+    # The ordinary run evaluated the whole plan (Long holds the seed
+    # and the forgotten casting), the unrelated Draft still blocks, every other
     # casting kept its saved intent and order, and the press changed
     # no resource pool.
     $longPlan = @($record.removalLongPlan | ForEach-Object { [string]$_ } | Sort-Object)
-    $seedLong = @($record.seedLongCastings | ForEach-Object { [string]$_ } | Sort-Object)
+    $seedLong = @(@($record.seedLongCastings) + @('rm-known-long') | ForEach-Object { [string]$_ } | Sort-Object)
     if (($longPlan -join ',') -cne ($seedLong -join ',') -or
         -not ([string]$record.removalBlockerReadiness).StartsWith('Draft:', [StringComparison]::Ordinal) -or
         -not [bool]$record.removalIntentKept -or
         [string]::IsNullOrEmpty([string]$record.removalPoolsBefore) -or
         [string]$record.removalPoolsAfter -cne [string]$record.removalPoolsBefore) {
-        throw "The $Label's press did not evaluate the reconciled plan with every other intent, blocker and resource unchanged: $path"
+        throw "The $Label's press did not evaluate the whole plan with every other intent, blocker and resource unchanged: $path"
     }
+}
+
+# A field of the party record, of exactly the JSON type asked for: the text
+# "false" is not a boolean and "0" is not a count. Throws the field's name.
+# By its characters: the operators of Windows PowerShell overlook some.
+function Test-KbpEvidenceText([string]$Left, [string]$Right) { return [string]::Equals($Left, $Right, [StringComparison]::Ordinal) }
+
+function Read-KbpPartyField($Owner, [string]$Name, [string]$Type, [string]$At = '') {
+    $property = if ($Owner -is [Management.Automation.PSCustomObject]) { $Owner.PSObject.Properties[$Name] }
+    if ($null -eq $property -or -not (Test-KbpEvidenceText $property.Name $Name)) { throw "$At$Name`: missing" }
+    $value = $property.Value
+    $valid = switch ($Type) {
+        'bool' { $value -is [bool] }
+        'count' { $value -is [int] -or $value -is [long] }
+        'text' { $value -is [string] }
+        'object' { $value -is [Management.Automation.PSCustomObject] }
+        'list' { $value -is [array] }
+        'ids' { $value -is [array] -and
+            @($value | Where-Object { $_ -isnot [string] -or [string]::IsNullOrWhiteSpace($_) }).Count -eq 0 -and
+            [Collections.Generic.HashSet[string]]::new([string[]]$value, [StringComparer]::Ordinal).Count -eq $value.Count }
+    }
+    if (-not $valid) { throw "$At$Name`: not $Type" }
+    return ,$value
+}
+
+# Why the party record does not stand for a PASS; nothing when it does. The
+# rules are PartyChangeRecord.Violations, applied again to the raw fields and
+# to the files themselves; party-change-cases.json holds both to the same.
+function Get-KbpPartyRecordProblem {
+    param($Record, [string]$RunId, [string]$Directory)
+    # The same texts, in any order; one text never stands for several.
+    $same = { param($Left, $Right)
+        $a = [string[]]@($Left); $b = [string[]]@($Right)
+        if ($a.Length -ne $b.Length) { return $false }
+        [Array]::Sort($a, [StringComparer]::Ordinal); [Array]::Sort($b, [StringComparer]::Ordinal)
+        for ($at = 0; $at -lt $a.Length; $at++) { if (-not [string]::Equals($a[$at], $b[$at], [StringComparison]::Ordinal)) { return $false } }
+        return $true
+    }
+    # Left without Right.
+    $less = { param($Left, $Right)
+        $rest = [Collections.Generic.HashSet[string]]::new([string[]]@($Left), [StringComparer]::Ordinal)
+        $rest.ExceptWith([string[]]@($Right))
+        return @($rest)
+    }
+    try {
+        if ((Read-KbpPartyField $Record 'schemaVersion' 'count') -ne 2) { return 'schemaVersion' }
+        if (-not (Test-KbpEvidenceText (Read-KbpPartyField $Record 'runId' 'text') $RunId)) { return 'runId' }
+        if (-not (Test-KbpEvidenceText (Read-KbpPartyField $Record 'standIn' 'text') ('stand-in:Player.DetachPartyMember+AttachPartyMember+' +
+                'InvalidateCharacterLists;not-a-capital-visit;never-saved'))) { return 'standIn' }
+        foreach ($name in @('failures', 'cleanupFailures', 'unresolved', 'violations')) {
+            if ((Read-KbpPartyField $Record $name 'list').Count -ne 0) { return $name }
+        }
+        if ((Read-KbpPartyField $Record 'runsStarted' 'count') -ne 0) { return 'runsStarted' }
+        foreach ($name in @('awayQuestionShown', 'awayQuestionCancelled', 'backQuestionShown', 'backQuestionCancelled',
+                'savedPlanClosed', 'workspaceClosed', 'partyRestored')) {
+            if (-not (Read-KbpPartyField $Record $name 'bool')) { return $name }
+        }
+
+        $stages = @{}; $party = @{}
+        foreach ($name in @('full', 'away', 'back')) {
+            $stages[$name] = Read-KbpPartyField $Record $name 'object'
+            $party[$name] = Read-KbpPartyField $stages[$name] 'party' 'ids' "$name."
+        }
+        if ($party.away.Count -eq 0 -or @(& $less $party.away $party.full).Count -ne 0) { return 'away.party' }
+        # Exactly those who left, and nobody else, neither more nor fewer.
+        $detached = Read-KbpPartyField $Record 'detached' 'ids'
+        if ($detached.Count -eq 0 -or
+            -not (& $same $detached @(& $less $party.full $party.away))) { return 'detached' }
+        if (-not (& $same $party.back $party.full)) { return 'back.party' }
+        if ((Read-KbpPartyField $Record 'literalSolo' 'bool') -ne ($party.away.Count -eq 1)) { return 'literalSolo' }
+
+        $long = @('party-stays', 'party-caster-away', 'party-target-away')
+        foreach ($expected in @(@('full', $long, 0), @('away', @('party-stays'), 2), @('back', $long, 0))) {
+            $name = $expected[0]; $stage = $stages[$name]
+            if (-not (& $same (Read-KbpPartyField $stage 'graphTargets' 'ids' "$name.") $party[$name])) { return "$name.graphTargets" }
+            foreach ($list in @('graphCastings', 'longPlan')) {
+                if (-not (& $same (Read-KbpPartyField $stage $list 'ids' "$name.") $expected[1])) { return "$name.$list" }
+            }
+            if ((Read-KbpPartyField $stage 'graphHidden' 'count' "$name.") -ne $expected[2]) { return "$name.graphHidden" }
+            if ((Read-KbpPartyField $stage 'storedDiff' 'text' "$name.").Length -ne 0) { return "$name.storedDiff" }
+        }
+        foreach ($pair in @(@('graphBeforeAwayQuestion', 'full'), @('graphBeforeBackQuestion', 'away'))) {
+            if (-not (& $same (Read-KbpPartyField $Record $pair[0] 'ids') $party[$pair[1]])) { return $pair[0] }
+        }
+        if (-not (& $same (Read-KbpPartyField $Record 'savedPlanRows' 'ids') @($long + 'party-both-away'))) { return 'savedPlanRows' }
+
+        # One finished picture of each state, still on disk as recorded.
+        $captures = Read-KbpPartyField $Record 'captures' 'list'
+        $order = @('full', 'away', 'saved-plan', 'back')
+        if ($captures.Count -ne $order.Count) { return 'captures' }
+        $before = ''
+        for ($index = 0; $index -lt $order.Count; $index++) {
+            $capture = $captures[$index]; $name = $order[$index]; $at = "captures.$name."
+            if (-not (Test-KbpEvidenceText (Read-KbpPartyField $capture 'stage' 'text' $at) $name)) { return 'captures' }
+            if (-not (Test-KbpEvidenceText (Read-KbpPartyField $capture 'file' 'text' $at) "party-$name.png")) { return "captures.$name.file" }
+            if (-not (Read-KbpPartyField $capture 'nonBlack' 'bool' $at)) { return "captures.$name.nonBlack" }
+            $sha = Read-KbpPartyField $capture 'sha256' 'text' $at
+            $file = Join-Path $Directory "party-$name.png"
+            if ($sha -ceq $before -or -not (Test-Path -LiteralPath $file -PathType Leaf) -or -not (Test-KbpEvidenceText (Get-KbpSha256 $file) $sha)) { return "captures.$name.sha256" }
+            $bytes = [IO.File]::ReadAllBytes($file)
+            if ($bytes.Length -lt 8 -or [BitConverter]::ToString($bytes, 0, 8) -cne '89-50-4E-47-0D-0A-1A-0A') { return "captures.$name.png" }
+            $before = $sha
+        }
+    }
+    catch { return $_.Exception.Message }
 }
 
 function Assert-KbpScenarioOutcome {
@@ -1839,6 +1951,13 @@ function Assert-KbpScenarioOutcome {
             throw "The removal scenario run is inconsistent with a PASS: $path"
         }
         Assert-KbpRemovalEvidence -Record $record -Path $path -Label 'removal scenario run'
+        return
+    }
+    if ($scenario -ceq 'live-workspace-party') {
+        $path = Join-Path $directory 'party-change.json'
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw 'Party scenario evidence is missing.' }
+        $problem = Get-KbpPartyRecordProblem -Record (Read-KbpJson $path) -RunId ([string]$Request.runId) -Directory $directory
+        if ($problem) { throw "The party scenario run is inconsistent with a PASS ($problem): $path" }
         return
     }
     if ($scenario -ceq 'live-workspace-physical' -and
@@ -2523,13 +2642,13 @@ function Get-KbpProtectedSavePolicy {
         @('live-cast-qual', 'live-cast-qual-select', 'live-advanced-inspect', 'live-cast-probe',
             'live-workspace-reload', 'live-workspace-import', 'live-classic-select',
             'live-classic-cast', 'live-workspace-physical', 'live-workspace-removal',
-            'live-workspace-native-ui') -ccontains $Scenario
+            'live-workspace-party', 'live-workspace-native-ui') -ccontains $Scenario
     return [pscustomobject]@{
         allowedChanged = if ($strict) { @() } else { @($WorkingFileName) }
         newFilesBlocking = $FixtureFamily -ceq 'Advanced' -or
             @('live-cast-qual', 'live-cast-probe', 'live-workspace-reload', 'live-workspace-import',
                 'live-classic-cast', 'live-workspace-physical', 'live-workspace-removal',
-                'live-workspace-native-ui', 'live-heroism-fixture-prepare') -ccontains $Scenario
+                'live-workspace-party', 'live-workspace-native-ui', 'live-heroism-fixture-prepare') -ccontains $Scenario
     }
 }
 

@@ -1,6 +1,6 @@
 # Administrative closure of `zhcn19-zh-auto-01`
 
-**Status: for review. Not applied to the lab. The owner has acknowledged
+**Status: reviewed and merged (PR #37). Not applied to the lab. The owner has acknowledged
 nothing, and no closure record exists.**
 
 ## Why
@@ -128,9 +128,10 @@ would have before closures existed.
 
 ## Order of the next steps
 
-None of this is authorized yet, and each step needs the one before it.
+Each step needs the one before it. The first three are done; the closure itself
+is not authorized.
 
-1. Independent review of this corrected pull request.
+1. Independent review of pull request 37.
 2. The owner's separate authorization to merge it.
 3. The accepted harness is taken into the branch of pull request 36.
 4. A new read-only preview that is eligible.

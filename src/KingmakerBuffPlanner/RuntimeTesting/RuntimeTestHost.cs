@@ -408,6 +408,7 @@ namespace KingmakerBuffPlanner.RuntimeTesting
                 {
                     _log.Error("[KBP-PROBE] shutdown result could not be written.", exception);
                 }
+                if (_request.ExitAfterCompletion) Application.Quit();
                 return true;
             }
             // Workspace scenario: route the planner to the casting-first
@@ -1140,20 +1141,20 @@ namespace KingmakerBuffPlanner.RuntimeTesting
                 else if (RuntimeTestProtocol.IsRemovalScenario(_request.Scenario))
                 {
                     // Removal acceptance (Unity-free rules in
-                    // PhysicalWorkspaceRecord.RemovalScenarioViolations): the
-                    // reconciliation retired exactly the removed spell's
-                    // castings, the press was refused by the lock, nothing
+                    // PhysicalWorkspaceRecord.RemovalScenarioViolations): every
+                    // casting stayed as saved, the forgotten spell's own
+                    // blocked for that reason, the press was refused by the lock, nothing
                     // ran, and the planner closed with its lease released.
                     IList<string> violations = _physicalRecord.RemovalScenarioViolations();
                     bool noSubmission = UI.NativeCastingSessionPolicy.Locked &&
                         BuffPlannerUiRoot.CastingRunsStartedForRuntime == 0;
                     result.Assertions.Add(_removalScenarioWritten && violations.Count == 0
                         ? RuntimeTestAssertion.Pass("removal-reconcile",
-                            "removed castings of the natively removed spell only; archived, saved, notice shown",
+                            "every casting kept as saved; the forgotten spell's own blocked for that reason",
                             "removed=" + string.Join(",", _physicalRecord.RemovalRemoved.ToArray()) +
                                 ";stored=" + _physicalRecord.RemovalStored.Count)
                         : RuntimeTestAssertion.Fail("removal-reconcile",
-                            "removed castings of the natively removed spell only; archived, saved, notice shown",
+                            "every casting kept as saved; the forgotten spell's own blocked for that reason",
                             (_removalScenarioWritten ? string.Empty : "record-not-written|") +
                                 string.Join("|", violations.ToArray())));
                     result.Assertions.Add(noSubmission
@@ -1166,6 +1167,30 @@ namespace KingmakerBuffPlanner.RuntimeTesting
                     {
                         result.Status = "FAIL";
                         result.Stage = "removal-validation";
+                    }
+                }
+                else if (RuntimeTestProtocol.IsPartyScenario(_request.Scenario))
+                {
+                    // PartyChangeRecord.Violations holds the rules.
+                    IList<string> violations = _partyRecord.Violations();
+                    const string claim = "the open planner follows a stand-in party change;the saved castings and their order never change";
+                    bool noSubmission = UI.NativeCastingSessionPolicy.Locked &&
+                        BuffPlannerUiRoot.CastingRunsStartedForRuntime == 0;
+                    result.Assertions.Add(_partyEnd.Written && violations.Count == 0
+                        ? RuntimeTestAssertion.Pass("party-change", claim, PartyChangeRecord.StandIn)
+                        : RuntimeTestAssertion.Fail("party-change", claim,
+                            (_partyEnd.Written ? string.Empty : "record-not-written|") +
+                                string.Join("|", violations.ToArray())));
+                    result.Assertions.Add(noSubmission
+                        ? RuntimeTestAssertion.Pass("party-no-native-submission", "session locked;0 runs",
+                            "locked=True;runs=0")
+                        : RuntimeTestAssertion.Fail("party-no-native-submission", "session locked;0 runs",
+                            "locked=" + UI.NativeCastingSessionPolicy.Locked + ";runs=" +
+                                BuffPlannerUiRoot.CastingRunsStartedForRuntime));
+                    if (!_partyEnd.Written || violations.Count != 0 || !noSubmission)
+                    {
+                        result.Status = "FAIL";
+                        result.Stage = "party-validation";
                     }
                 }
                 else if (RuntimeTestProtocol.IsInspectionScenario(_request.Scenario))
@@ -2424,6 +2449,12 @@ namespace KingmakerBuffPlanner.RuntimeTesting
                         _liveUiPhase = RemovalScenarioPrePhase;
                         return false;
                     }
+                    if (RuntimeTestProtocol.IsPartyScenario(_request.Scenario))
+                    {
+                        // The plan is stored first; phase 22 opens the planner.
+                        _liveUiPhase = PartyScenarioPrePhase;
+                        return false;
+                    }
                     if (RuntimeTestProtocol.IsNativeUiScenario(_request.Scenario))
                     {
                         // The HUD, the spellbook and the native popup come
@@ -2608,6 +2639,12 @@ namespace KingmakerBuffPlanner.RuntimeTesting
                         _liveUiPhase = RemovalScenarioOpenPhase;
                         return false;
                     }
+                    if (RuntimeTestProtocol.IsPartyScenario(_request.Scenario))
+                    {
+                        // The party changes while the planner is open.
+                        _liveUiPhase = PartyScenarioOpenPhase;
+                        return false;
+                    }
                     if (RuntimeTestProtocol.IsNativeUiScenario(_request.Scenario))
                     {
                         // Native UI: presentation, popup, switching, Escape, log.
@@ -2673,6 +2710,16 @@ namespace KingmakerBuffPlanner.RuntimeTesting
                 RuntimeTestProtocol.IsRemovalScenario(_request.Scenario))
             {
                 return UpdateRemovalScenarioOpened();
+            }
+            if (_liveUiPhase == PartyScenarioPrePhase &&
+                RuntimeTestProtocol.IsPartyScenario(_request.Scenario))
+            {
+                return UpdatePartyScenarioBeforeOpen();
+            }
+            if (_liveUiPhase == PartyScenarioOpenPhase &&
+                RuntimeTestProtocol.IsPartyScenario(_request.Scenario))
+            {
+                return UpdatePartyScenarioOpened();
             }
             if (_liveUiPhase == NativeUiPrePhase &&
                 RuntimeTestProtocol.IsNativeUiScenario(_request.Scenario))
@@ -5851,6 +5898,11 @@ namespace KingmakerBuffPlanner.RuntimeTesting
                 try { RestoreSpellbookPauseAtShutdown(); }
                 catch (Exception exception) { _log.Error("[KBP-SPELLBOOK] pause cleanup failed at shutdown.", exception); }
             }
+            if (RuntimeTestProtocol.IsPartyScenario(_request.Scenario))
+            {
+                try { EndPartyScenarioAtShutdown(reason); }
+                catch (Exception exception) { _log.Error("[KBP-PARTY] cleanup failed at shutdown.", exception); }
+            }
             if (_qualifiedUiStep > 0 && _qualifiedUiStep < 10)
             {
                 try
@@ -7816,6 +7868,11 @@ namespace KingmakerBuffPlanner.RuntimeTesting
                         RuntimeTestAssertion.Fail("scenario-precondition", "available", exception.Message)
                     }
                 };
+                // Who is still missing, also when party-change.json could not
+                // be written.
+                if (_partyEnd != null && !_partyEnd.Done)
+                    result.Assertions.Add(RuntimeTestAssertion.Fail("party-cleanup",
+                        "planner closed;members back;record written", _partyEnd.Outstanding));
                 AtomicFile.WriteUtf8(
                     Path.Combine(_request.EvidenceDirectory, "runtime-result.json"),
                     Serialize(result));

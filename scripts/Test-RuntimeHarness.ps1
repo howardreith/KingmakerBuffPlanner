@@ -1733,6 +1733,7 @@ try {
             @('live-cast-qual-select', 'Advanced', $true),
             @('live-classic-select', 'Automation', $false), @('live-classic-cast', 'Automation', $true),
             @('live-workspace-physical', 'Automation', $true), @('live-workspace-removal', 'Automation', $true),
+            @('live-workspace-party', 'Automation', $true),
             @('live-workspace-native-ui', 'Automation', $true))) {
         $policy = Get-KbpProtectedSavePolicy -Scenario $strictCase[0] -FixtureFamily $strictCase[1] -WorkingFileName 'W.zks'
         if (@($policy.allowedChanged).Count -ne 0 -or [bool]$policy.newFilesBlocking -ne $strictCase[2]) {

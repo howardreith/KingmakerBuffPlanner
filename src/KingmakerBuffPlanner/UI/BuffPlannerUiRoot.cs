@@ -113,8 +113,7 @@ namespace KingmakerBuffPlanner.UI
         private Action<QuickExecutionResult> _pendingCastingCompletion;
         // The last casting-first outcome per routine (refusal or run
         // result), shown on demand in that routine HUD tooltip.
-        private readonly Dictionary<string, string> _lastCastingPress =
-            new Dictionary<string, string>(StringComparer.Ordinal);
+        private HudRoutineTooltips _hudTooltips;
         // World-running time (milliseconds) for the casting host deadline: it
         // advances only while casting can execute.
         private readonly CastingWorldClock _castingWorldClock = new CastingWorldClock();
@@ -1459,7 +1458,7 @@ namespace KingmakerBuffPlanner.UI
                     _castingWorkspace.RefreshView();
                     _castingWorkspace.ShowNotice(refusal);
                 }
-                _lastCastingPress[PressKey(session, routineId)] = refusal;
+                _hudTooltips.RecordPress(session, routineId, refusal);
                 CompleteQuick(completed, new QuickExecutionResult(routineId, name,
                     QuickExecutionDisposition.Refused, refusal,
                     result.GateDecision == null ? 0 : result.GateDecision.ExecutableCastingIds.Count,
@@ -1663,9 +1662,13 @@ namespace KingmakerBuffPlanner.UI
                 routineId => ExecuteRoutineRequest(routineId), PlayNativeSetupOpenSound,
                 routineId => ExecuteRoutineRequest(routineId, true),
                 () => SwitchPlannerFromScreen(PlannerMode.CastingFirst));
+            _hudTooltips = new HudRoutineTooltips(() => CastingSession, LoadedCampaignId,
+                KingmakerPartySnapshotBuilder.CurrentUnitIds,
+                () => _castingHost != null && _castingHost.IsRunning, () => _castingRunHeld,
+                () => _castingHost == null ? null : _castingHost.ActiveScopeRoutineId);
             _hud = new BuffPlannerHudButtonController(_session, _diagnostics, log,
                 () => { OpenSetup(); }, routineId => ExecuteRoutineRequest(routineId),
-                CastingFirstRoutineTooltip, () => CastingFirstActive);
+                CastingFirstRoutineTooltips, () => CastingFirstActive, CurrentHudTooltipState);
             _spellbookEntry = new BuffPlannerSpellbookEntryController(
                 value => _log.Info(value),
                 // A guarded runtime scenario may arm one simulated refusal
@@ -1927,7 +1930,8 @@ namespace KingmakerBuffPlanner.UI
                     routine => root.StartCastingFirstRoutine(routine, root.PresentQuickResult, null, false),
                     () => root._castingHost.RequestStop(CastingExecutionHost.PlayerStopReason),
                     () => root._castingHost.IsRunning,
-                    () => root._castingHost.ActiveScopeRoutineId, !root.CastingFirstActive);
+                    () => root._castingHost.ActiveScopeRoutineId, !root.CastingFirstActive,
+                    KingmakerPartySnapshotBuilder.CurrentUnitIds);
                 if (_controllerConfirmRoutine != null)
                 {
                     model.FocusRoutine(_controllerConfirmRoutine);
@@ -2078,6 +2082,7 @@ namespace KingmakerBuffPlanner.UI
                 _castingWorkspace = new CastingWorkspaceScreenView(
                     workspaceHost, workspaceSession,
                     BuildCastingWorkspaceInputs, BuildFreshCastingWorkspaceInputs,
+                    KingmakerPartySnapshotBuilder.CurrentUnitIds,
                     RequestWorkspaceClose,
                     // A runtime-test session selects the workspace itself and
                     // cannot switch planners (SetPlannerMode refuses there).
@@ -2445,8 +2450,8 @@ namespace KingmakerBuffPlanner.UI
             string name = session == null ? routineId : session.RoutineDisplayName(routineId);
             if (session != null) session.RecordRunReport(report);
             LogRunReport(report, session);
-            _lastCastingPress[PressKey(session, routineId)] = CastingRunPresentation.Describe(report, name,
-                session == null ? (Func<string, string>)null : session.CastingLabel);
+            _hudTooltips.RecordPress(session, routineId, CastingRunPresentation.Describe(report, name,
+                session == null ? (Func<string, string>)null : session.CastingLabel));
             Func<string, string> label = null;
             if (session != null) label = session.CastingLabel;
             QuickExecutionResult quick = CastingRunPresentation.ToQuickResult(report, name, label);
@@ -2488,45 +2493,24 @@ namespace KingmakerBuffPlanner.UI
             }
         }
 
-        // HUD routine tooltips in casting-first mode describe the casting
-        // plan (not the classic profile): castings in the routine, the run
-        // state, the stop gesture, and the last press's result.
-        private string CastingFirstRoutineTooltip(string routineId)
+        // HUD routine tooltips in casting-first mode describe the casting plan;
+        // null leaves them to the Classic planner.
+        private IReadOnlyList<string> CastingFirstRoutineTooltips(IEnumerable<string> routineIds)
         {
-            if (!CastingFirstActive) return null;
-            string name = char.ToUpperInvariant(routineId[0]) + routineId.Substring(1);
-            if (_castingHost != null && _castingHost.IsRunning)
-                return (_castingRunHeld
-                        ? PlannerText.Get("run.root.waiting")
-                        : string.Empty) +
-                    (string.Equals(_castingHost.ActiveScopeRoutineId, routineId,
-                        StringComparison.Ordinal)
-                        ? PlannerText.Get("run.root.stop.active", name)
-                        : PlannerText.Get("run.root.stop.other"));
-            CastingWorkspaceSession session = CastingSession;
-            // Final review B7: a session, or a press result, kept from another
-            // campaign never describes the one now loaded.
-            string loadedCampaignId = Game.Instance == null || Game.Instance.Player == null
-                ? null : Game.Instance.Player.GameId;
-            if (session != null && !string.Equals(session.CampaignId, loadedCampaignId,
-                    StringComparison.Ordinal))
-                session = null;
-            // v1.2 §5: the click itself authorizes the routine; the tooltip
-            // never recomputes the plan and never describes an acceptance.
-            if (session == null)
-                return CastingRunPresentation.RoutineTooltip(name, null, null, null);
-            name = session.RoutineDisplayName(routineId);
-            int castings = session.Document.Castings.Count(value => value != null &&
-                string.Equals(value.RoutineId, routineId, StringComparison.Ordinal));
-            string last;
-            _lastCastingPress.TryGetValue(PressKey(session, routineId), out last);
-            return CastingRunPresentation.RoutineTooltip(name, castings, session.ExecutionMode, last);
+            return CastingFirstActive ? _hudTooltips.Describe(routineIds) : null;
         }
 
-        // A press result belongs to the campaign whose session produced it.
-        private static string PressKey(CastingWorkspaceSession session, string routineId)
+        private HudTooltipState CurrentHudTooltipState()
         {
-            return (session == null ? string.Empty : session.CampaignId) + "|" + routineId;
+            var state = new HudTooltipState(PlannerText.Language, CastingFirstActive, _session.Model,
+                _session.IsExecuting, _session.ClassicRunHeld);
+            _hudTooltips.Fill(ref state);
+            return state;
+        }
+
+        private static string LoadedCampaignId()
+        {
+            return Game.Instance == null || Game.Instance.Player == null ? null : Game.Instance.Player.GameId;
         }
 
         private void LogRunStarted(string routineId, CastingApplyMode mode,
@@ -2617,8 +2601,7 @@ namespace KingmakerBuffPlanner.UI
                 try { root.ReplaceWorkspaceForLanguage(() => prior.CreateLanguageView(host), prior.RestoreLanguageView); }
                 catch (Exception error) { root._log.Error("[KBP-WORKSPACE] Language refresh failed; workspace closed.", error); }
             }
-            root._lastCastingPress.Clear();
-            if (root._hud != null) root._hud.RefreshNativeTooltipText();
+            root._hudTooltips.ForgetPresses();
             if (_instance._spellbookEntry != null) _instance._spellbookEntry.Release();
         }
 

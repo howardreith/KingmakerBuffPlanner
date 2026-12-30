@@ -147,7 +147,10 @@ namespace KingmakerBuffPlanner.UI
             bool moved = ProblemNavigation.Reconcile(gate);
             if (!ProblemNavigation.Active)
             {
-                RecordAttempt(gate.Allowed ? routineName + " is ready."
+                CurrentPartyPlanView party = PartyView(_lastInputs);
+                int hidden = party.CountIn(SelectedRoutineId) == 0 ? party.HiddenIn(SelectedRoutineId) : 0;
+                RecordAttempt(hidden != 0 ? PlannerText.Get("party.none.status", routineName, hidden)
+                    : gate.Allowed ? routineName + " is ready."
                     : CastingRunPresentation.DescribeRefusal(routineName,
                         new WorkspaceApplyResult(false, string.Join(",", gate.BlockingReasons), gate, null)));
                 return;

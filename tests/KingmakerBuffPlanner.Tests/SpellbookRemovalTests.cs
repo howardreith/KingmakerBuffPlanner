@@ -16,9 +16,9 @@ using KingmakerBuffPlanner.UI;
 
 namespace KingmakerBuffPlanner.Tests
 {
-    // 0.4.2 (B): removing a spell from a caster's spellbook (or prepared
-    // loadout) retires the saved castings that depend on it - and nothing
-    // else does. Real authoring, compiler, gate, session, repository and
+    // 0.4.2 (B): removing a spell from a caster's prepared loadout retires
+    // the saved castings that depend on it - and nothing else does. A
+    // spontaneous caster who forgets a spell keeps its castings, blocked. Real authoring, compiler, gate, session, repository and
     // temporary files; only the native observations (the party snapshot
     // and the spellbook membership facts) are fixtures. The spell is the
     // vanilla Mind Blank (MindBlank df2a0ba6..., 0.4.1 catalogue export);
@@ -218,44 +218,43 @@ namespace KingmakerBuffPlanner.Tests
         // could not take the foreground): the same removal evidence plus a
         // cold press refused by the lock with nothing run or opened, and the
         // planner closed again.
+        private static PhysicalWorkspaceRecord GoodRemovalScenarioRecord()
+        {
+            var record = new PhysicalWorkspaceRecord
+            {
+                MoonExpectation = "removal", ColdSessionBeforeMoon = true, EditorNeverOpenedBeforeMoon = true,
+                MoonRunStarted = false, MoonWorkspaceStayedClosed = true, RemovalWorkspaceClosed = true,
+                MoonRefusal = "native-submission-disabled:runtime-test-session;Refused:Casting is locked."
+            };
+            record.SeedLongCastings.Add("seed-long-1");
+            record.RemovalAuthored.AddRange(new[] { "rm-known-long", "rm-known-important", "rm-other-book",
+                "rm-spent-important", "rm-unrelated-draft" });
+            record.RemovalKnownCaster = "unit-tartuccio";
+            record.RemovalSpentCaster = "unit-linzi";
+            record.RemovalKnownBefore = true;
+            record.RemovalKnownAfter = false;
+            record.RemovalSpentSlotsBefore = 2;
+            record.RemovalSpentSlotsAfter = 0;
+            record.RemovalSpentKnownAfter = true;
+            record.RemovalStatus = "Unchanged";
+            record.RemovalDurable = true;
+            record.RemovalFooter = string.Empty;
+            record.RemovalForgottenAdmission = record.RemovalForgottenReadiness =
+                record.RemovalForgottenImportantReadiness = "Blocked:spell-no-longer-known:unit-tartuccio";
+            record.RemovalStored.AddRange(new[] { "seed-long-1", "rm-known-long", "rm-known-important", "rm-other-book", "rm-spent-important",
+                "rm-unrelated-draft" });
+            record.RemovalLongPlan.AddRange(new[] { "seed-long-1", "rm-known-long" });
+            record.RemovalBlockerReadiness = "Draft:caster-not-chosen";
+            record.RemovalIntentKept = true;
+            record.RemovalIntentDiff = string.Empty;
+            record.RemovalPoolsBefore = "unit-linzi|spellbook|book-linzi|spontaneous-1=0";
+            record.RemovalPoolsAfter = record.RemovalPoolsBefore;
+            return record;
+        }
+
         private static void TestRemovalScenarioJudgement()
         {
-            Func<PhysicalWorkspaceRecord> good = () =>
-            {
-                var record = new PhysicalWorkspaceRecord
-                {
-                    MoonExpectation = "removal", ColdSessionBeforeMoon = true, EditorNeverOpenedBeforeMoon = true,
-                    MoonRunStarted = false, MoonWorkspaceStayedClosed = true, RemovalWorkspaceClosed = true,
-                    MoonRefusal = "native-submission-disabled:runtime-test-session;Refused:Casting is locked."
-                };
-                record.SeedLongCastings.Add("seed-long-1");
-                record.RemovalAuthored.AddRange(new[] { "rm-known-long", "rm-known-important", "rm-other-book",
-                    "rm-spent-important", "rm-unrelated-draft" });
-                record.RemovalKnownCaster = "unit-tartuccio";
-                record.RemovalSpentCaster = "unit-linzi";
-                record.RemovalKnownBefore = true;
-                record.RemovalKnownAfter = false;
-                record.RemovalSpentSlotsBefore = 2;
-                record.RemovalSpentSlotsAfter = 0;
-                record.RemovalSpentKnownAfter = true;
-                record.RemovalStatus = "Applied";
-                record.RemovalDurable = true;
-                record.RemovalRemoved.AddRange(new[] { "rm-known-important", "rm-known-long" });
-                record.RemovalArchived = true;
-                record.RemovalStored.AddRange(new[] { "seed-long-1", "rm-other-book", "rm-spent-important",
-                    "rm-unrelated-draft" });
-                record.RemovalNotice = "Removed 2 Resistance castings: no longer known in Tartuccio's spellbook. " +
-                    "Undo available.";
-                record.RemovalFooter = record.RemovalNotice;
-                record.RemovalNoticeShown = true;
-                record.RemovalLongPlan.Add("seed-long-1");
-                record.RemovalBlockerReadiness = "Draft:caster-not-chosen";
-                record.RemovalIntentKept = true;
-                record.RemovalIntentDiff = string.Empty;
-                record.RemovalPoolsBefore = "unit-linzi|spellbook|book-linzi|spontaneous-1=0";
-                record.RemovalPoolsAfter = record.RemovalPoolsBefore;
-                return record;
-            };
+            Func<PhysicalWorkspaceRecord> good = GoodRemovalScenarioRecord;
             if (good().RemovalScenarioViolations().Count != 0)
                 throw new InvalidOperationException("A clean removal scenario was refused: " +
                     string.Join("|", good().RemovalScenarioViolations().ToArray()));
@@ -267,9 +266,12 @@ namespace KingmakerBuffPlanner.Tests
                 { "moon:not-cold:session=True;editor=False", r => r.EditorNeverOpenedBeforeMoon = false },
                 { "moon:seed:long=0", r => { r.SeedLongCastings.Clear(); r.RemovalLongPlan.Clear(); } },
                 { "removal:workspace-not-closed", r => r.RemovalWorkspaceClosed = false },
-                { "removal:removed:rm-known-important,rm-known-long,rm-other-book",
+                { "removal:removed:rm-other-book",
                     r => r.RemovalRemoved.Add("rm-other-book") },
-                { "removal:notice-not-shown:none", r => { r.RemovalNoticeShown = false; r.RemovalFooter = null; } },
+                { "removal:forgotten-admission:not-omitted", r => r.RemovalForgottenAdmission = "not-omitted" },
+                { "removal:forgotten-important-reason:Ready:", r => r.RemovalForgottenImportantReadiness = "Ready:" },
+                { "removal:notice:", r => r.RemovalNoticeShown = true },
+                { "removal:notice-not-read", r => r.RemovalFooter = null },
                 { "removal:resources-changed-by-press",
                     r => r.RemovalPoolsAfter = "unit-linzi|spellbook|book-linzi|spontaneous-1=1" }
             };
@@ -382,7 +384,8 @@ namespace KingmakerBuffPlanner.Tests
             string native = File.ReadAllText(Path.Combine(runtime, "RuntimeNativeUiHost.cs"))
                 .Replace("\r\n", "\n");
             var phases = new Dictionary<int, string>();
-            foreach (string source in new[] { host, removal, native })
+            string party = File.ReadAllText(Path.Combine(runtime, "RuntimePartyChangeHost.cs"));
+            foreach (string source in new[] { host, removal, native, party })
             {
                 foreach (System.Text.RegularExpressions.Match match in
                     System.Text.RegularExpressions.Regex.Matches(source,
@@ -400,7 +403,8 @@ namespace KingmakerBuffPlanner.Tests
             foreach (string required in new[]
             {
                 "HoverScenarioPhase", "HoverReopenPhase", "RemovalScenarioPrePhase",
-                "RemovalScenarioOpenPhase", "NativeUiPrePhase", "NativeUiOpenPhase"
+                "RemovalScenarioOpenPhase", "PartyScenarioPrePhase", "PartyScenarioOpenPhase",
+                "NativeUiPrePhase", "NativeUiOpenPhase"
             })
                 if (!phases.Values.Contains(required))
                     throw new InvalidOperationException("Named live UI phase is missing: " + required + ".");
@@ -410,6 +414,10 @@ namespace KingmakerBuffPlanner.Tests
                 !System.Text.RegularExpressions.Regex.IsMatch(host,
                     @"_liveUiPhase == RemovalScenarioOpenPhase &&\s*RuntimeTestProtocol\.IsRemovalScenario") ||
                 !System.Text.RegularExpressions.Regex.IsMatch(host,
+                    @"_liveUiPhase == PartyScenarioPrePhase &&\s*RuntimeTestProtocol\.IsPartyScenario") ||
+                !System.Text.RegularExpressions.Regex.IsMatch(host,
+                    @"_liveUiPhase == PartyScenarioOpenPhase &&\s*RuntimeTestProtocol\.IsPartyScenario") ||
+                !System.Text.RegularExpressions.Regex.IsMatch(host,
                     @"_liveUiPhase == NativeUiPrePhase &&\s*RuntimeTestProtocol\.IsNativeUiScenario") ||
                 !System.Text.RegularExpressions.Regex.IsMatch(host,
                     @"_liveUiPhase == NativeUiOpenPhase &&\s*RuntimeTestProtocol\.IsNativeUiScenario"))
@@ -417,8 +425,8 @@ namespace KingmakerBuffPlanner.Tests
         }
 
         // The native "removal" run's Unity-free judgement: a selection press
-        // (refused by the lock) whose reconciliation took exactly the
-        // natively removed spell's castings and kept the fully spent one's.
+        // (refused by the lock) whose reconciliation took nothing: the
+        // natively forgotten spell's castings stay, blocked for that reason.
         private static void TestPhysicalRemovalJudgement()
         {
             Func<PhysicalWorkspaceRecord> good = () =>
@@ -442,17 +450,15 @@ namespace KingmakerBuffPlanner.Tests
                 record.RemovalSpentSlotsBefore = 4;
                 record.RemovalSpentSlotsAfter = 0;
                 record.RemovalSpentKnownAfter = true;
-                record.RemovalStatus = "Applied";
+                record.RemovalStatus = "Unchanged";
                 record.RemovalDurable = true;
-                record.RemovalRemoved.AddRange(new[] { "rm-known-important", "rm-known-long" });
-                record.RemovalArchived = true;
+                record.RemovalFooter = string.Empty;
+                record.RemovalForgottenAdmission = record.RemovalForgottenReadiness =
+                    record.RemovalForgottenImportantReadiness = "Blocked:spell-no-longer-known:unit-linzi";
                 record.RemovalStored.AddRange(record.SeedLongCastings.Concat(record.SeedImportantCastings)
-                    .Concat(record.SeedShortCastings).Concat(new[] { "rm-other-book", "rm-spent-important",
+                    .Concat(record.SeedShortCastings).Concat(new[] { "rm-known-long", "rm-known-important", "rm-other-book", "rm-spent-important",
                         "rm-unrelated-draft" }));
-                record.RemovalNotice = "Removed 2 Light castings: no longer known in Linzi's spellbook. Undo available.";
-                record.RemovalFooter = record.RemovalNotice;
-                record.RemovalNoticeShown = true;
-                record.RemovalLongPlan.AddRange(record.SeedLongCastings);
+                record.RemovalLongPlan.AddRange(record.SeedLongCastings.Concat(new[] { "rm-known-long" }));
                 record.RemovalBlockerReadiness = "Draft:caster-not-chosen";
                 record.RemovalIntentKept = true;
                 record.RemovalIntentDiff = string.Empty;
@@ -472,18 +478,23 @@ namespace KingmakerBuffPlanner.Tests
                 { "removal:native-remove:True>True", r => r.RemovalKnownAfter = true },
                 { "removal:native-spend:4>1;known=True", r => r.RemovalSpentSlotsAfter = 1 },
                 { "removal:native-spend:4>0;known=False", r => r.RemovalSpentKnownAfter = false },
-                { "removal:outcome:Unchanged;durable=True", r => r.RemovalStatus = "Unchanged" },
-                { "removal:outcome:Applied;durable=False", r => r.RemovalDurable = false },
+                { "removal:outcome:Applied;durable=True", r => r.RemovalStatus = "Applied" },
+                { "removal:outcome:Unchanged;durable=False", r => r.RemovalDurable = false },
                 // The other book's and the spent book's castings never go with it.
-                { "removal:removed:rm-known-important,rm-known-long,rm-other-book",
+                { "removal:removed:rm-other-book",
                     r => r.RemovalRemoved.Add("rm-other-book") },
-                { "removal:removed:rm-known-long", r => r.RemovalRemoved.RemoveAt(0) },
-                { "removal:not-archived", r => r.RemovalArchived = false },
-                { "removal:notice:none", r => r.RemovalNotice = null },
-                { "removal:notice-not-shown:none", r => { r.RemovalNoticeShown = false; r.RemovalFooter = null; } },
+                { "removal:removed:rm-known-long", r => r.RemovalRemoved.Add("rm-known-long") },
+                { "removal:archived", r => r.RemovalArchived = true },
+                { "removal:notice:Removed 2", r => r.RemovalNotice = "Removed 2" },
+                { "removal:forgotten-reason:Blocked:caster-not-capable:unit",
+                    r => r.RemovalForgottenReadiness = "Blocked:caster-not-capable:unit" },
+                { "removal:forgotten-admission:not-omitted", r => r.RemovalForgottenAdmission = "not-omitted" },
+                { "removal:forgotten-important-reason:Ready:", r => r.RemovalForgottenImportantReadiness = "Ready:" },
+                { "removal:notice:", r => r.RemovalNoticeShown = true },
+                { "removal:notice-not-read", r => r.RemovalFooter = null },
                 { "moon:not-refused-by-lock:none", r => r.MoonRefusal = null },
-                // The ordinary run must have evaluated the reconciled plan.
-                { "removal:long-plan:seed-long-1,rm-known-long", r => r.RemovalLongPlan.Add("rm-known-long") },
+                // The ordinary run must have evaluated the forgotten casting too.
+                { "removal:long-plan:seed-long-1", r => r.RemovalLongPlan.Remove("rm-known-long") },
                 // The unrelated blocker is not waived.
                 { "removal:blocker-waived:Ready:", r => r.RemovalBlockerReadiness = "Ready:" },
                 { "removal:blocker-waived:absent", r => r.RemovalBlockerReadiness = "absent" },
@@ -500,11 +511,11 @@ namespace KingmakerBuffPlanner.Tests
                     throw new InvalidOperationException("Removal judgement missed " + shape.Key + ": " +
                         string.Join("|", bad.Violations().ToArray()));
             }
-            // The stored plan after the press: a removed casting still there,
+            // The stored plan after the press: a forgotten casting,
             // the spent casting or a cold seed missing.
             foreach (Action<PhysicalWorkspaceRecord> stored in new Action<PhysicalWorkspaceRecord>[]
                 {
-                    r => r.RemovalStored.Add("rm-known-long"),
+                    r => r.RemovalStored.Remove("rm-known-long"),
                     r => r.RemovalStored.Remove("rm-spent-important"),
                     r => r.RemovalStored.Remove("rm-other-book"),
                     r => r.RemovalStored.Remove("rm-unrelated-draft"),
@@ -1063,24 +1074,78 @@ namespace KingmakerBuffPlanner.Tests
         }
 
         // A spontaneous caster's book: a known spell explicitly forgotten
-        // (retraining) is reported as "no longer known".
+        // (retraining) keeps its castings, blocked for that exact reason, until the
+        // player changes or removes them.
         private static void TestKnownSpellForgotten(string root)
         {
-            string dir = RemovalDir(root, "forgotten", RemovalDocument());
-            var session = new CastingWorkspaceSession(dir, RemovalCampaign);
             var party = new RemovalParty { FelixMindBlankSlots = 1, LeinnaMindBlankSlots = 1,
                 SayanKnowsMindBlank = false };
-            var membership = new PartySpellbookMembership(true, null, new[]
+            Func<bool, PartySpellbookMembership> books = known => new PartySpellbookMembership(true, null, new[]
             {
                 Book("unit-felix", "book-felix", SpellbookMembershipKind.Prepared, Held(HeroismAbility), Held(MindBlankAbility)),
                 Book("unit-leinna", "book-leinna", SpellbookMembershipKind.Prepared, Held(MindBlankAbility)),
-                Book("unit-sayan", "book-sayan", SpellbookMembershipKind.Known)
+                known ? Book("unit-sayan", "book-sayan", SpellbookMembershipKind.Known, Held(MindBlankAbility))
+                    : Book("unit-sayan", "book-sayan", SpellbookMembershipKind.Known)
             }, new[] { new KeyValuePair<string, string>(MindBlankGuid, "Mind Blank") });
-            SpellbookReconciliationOutcome outcome = session.ReconcileSpellbookRemovals(
-                RemovalInputs(party, membership));
-            Expect(outcome.Applied && outcome.RemovedCastingIds.SequenceEqual(new[] { "cast-mb-sayan" }) &&
-                outcome.Notice.StartsWith("Removed 1 Mind Blank casting: no longer known in Sayan's spellbook.",
-                    StringComparison.Ordinal), "a forgotten known spell was not reported as such: " + outcome.Notice);
+            CastingWorkspaceInputs forgotten = RemovalInputs(party, books(false));
+            const string why = "no longer knows this spell";
+            foreach (bool hudFirst in new[] { false, true })
+            {
+                string dir = RemovalDir(root, "forgotten-" + hudFirst, RemovalDocument());
+                var boundary = new CountingDispatchBoundary();
+                var session = new CastingWorkspaceSession(dir, RemovalCampaign, boundary);
+                session.SetAvailabilityPolicy(ExecutionProfile.RequireFullPlan);
+                string files = ProblemFiles(dir), intent = session.DocumentIntentSignature();
+                session.SelectRoutine("short");
+                if (!hudFirst)
+                {
+                    SpellbookReconciliationOutcome outcome = session.ReconcileSpellbookRemovals(forgotten);
+                    Expect(!outcome.Applied && outcome.RemovedCastingIds.Count == 0 && string.IsNullOrEmpty(outcome.Notice),
+                        "opening the planner removed a forgotten spell's casting: " + outcome.Notice);
+                }
+                WorkspaceApplyResult run = CastingRunPolicy.Apply(session, null, "short", forgotten);
+                Expect(!run.Allowed && run.BlockingCastings.Count == 1 &&
+                    run.BlockingCastings[0].CastingId == "cast-mb-sayan" && boundary.Submissions == 0,
+                    "strict run: " + run.ReviewReason);
+                Expect(run.BlockingCastings[0].Reasons.Select(WorkspaceReasonText.Describe)
+                    .Any(value => value.Contains(why)), "reason: " + string.Join("; ",
+                        run.BlockingCastings[0].Reasons.Select(WorkspaceReasonText.Describe).ToArray()));
+                CastingGraphView view = session.BuildGraph(forgotten);
+                Expect(view.RoutineCastingCount == 1 && view.RoutineHiddenCount == 0 && view.RoutineReadyCount == 0,
+                    "the casting is not shown as a problem");
+                Expect(session.DocumentIntentSignature() == intent && !session.CanUndo && ProblemFiles(dir) == files &&
+                    session.SpellbookReconciliationArchivePath == null, "the saved plan was edited");
+                // The other policy leaves it out with the same reason.
+                WorkspaceApplyResult available = session.Apply(CastingApplyMode.ReadyCastsOnly, "short", forgotten);
+                Expect(!available.Allowed && available.GateDecision.Omissions.Single().CastingId == "cast-mb-sayan" &&
+                    boundary.Submissions == 0, "cast available: " + available.ReviewReason);
+                // Reload, then the player's own repair or removal.
+                var reopened = new CastingWorkspaceSession(dir, RemovalCampaign, boundary);
+                PlannedCasting saved = reopened.Document.Castings.Single(value => value.CastingId == "cast-mb-sayan");
+                Expect(saved.CasterUnitId == "unit-sayan" && saved.SpellbookGuid == "book-sayan", "silently rebound");
+                reopened.SelectRoutine("short");
+                reopened.SelectGraphBuff(MindBlankSource(), forgotten);
+                reopened.FocusGraphCasting("cast-mb-sayan");
+                reopened.BuildGraph(forgotten);
+                if (hudFirst)
+                {
+                    Expect(reopened.RemoveFocusedCasting().Applied && reopened.Undo() &&
+                        reopened.Document.Castings.Count == 5, "explicit removal and its Undo");
+                    // Learned again: the same casting is simply ready.
+                    var again = new RemovalParty { FelixMindBlankSlots = 1, LeinnaMindBlankSlots = 1 };
+                    Expect(reopened.CompilePlan(RemovalInputs(again, books(true))).CastingById("cast-mb-sayan").Readiness ==
+                        ResolvedCastingReadiness.Ready, "learning the spell again did not restore it");
+                }
+                else
+                {
+                    string felix = forgotten.ProviderOptions.First(value => value.Provider.Key.CasterUnitId == "unit-felix" &&
+                        value.Provider.Key.Ability.Equals(MindBlankAbility)).Provider.Key.Canonical;
+                    AuthoringEditResult repaired = reopened.SetFocusedProvider(felix, forgotten);
+                    Expect(repaired.Applied && CastingRunPolicy.Apply(reopened, null, "short", forgotten).Allowed &&
+                        boundary.LastProjection.CastingIds.SequenceEqual(new[] { "cast-mb-sayan" }),
+                        "explicit repair: " + repaired.Reason);
+                }
+            }
         }
 
         private static void TestVariantMetamagicIdentity(string root)

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using KingmakerBuffPlanner.Planning;
 
@@ -9,18 +10,29 @@ namespace KingmakerBuffPlanner.UI
         internal readonly CastingAuthoringService Authoring;
         internal readonly int Revision;
 
-        internal ClearPlanConfirmation(CastingAuthoringService authoring)
+        // Who was here when the question was asked: its hidden count is only
+        // true for them.
+        internal readonly string Membership;
+
+        internal ClearPlanConfirmation(CastingAuthoringService authoring, CurrentPartyPlanView party)
         {
+            HiddenCount = party.HiddenCount;
+            Membership = party.MembershipSignature;
             Authoring = authoring;
             Revision = authoring.CurrentRevision;
             CastingCount = authoring.Document.Castings.Count;
         }
 
         public int CastingCount { get; private set; }
+        // Of those, the ones hidden because someone they need is away.
+        public int HiddenCount { get; private set; }
         public string Message
         {
             get
             {
+                if (HiddenCount != 0)
+                    return PlannerText.Get(CastingCount == 1 ? "clear.warning.hidden.one" : "clear.warning.hidden.many",
+                        CastingCount, HiddenCount);
                 return (CastingCount == 1 ? PlannerText.Get("clear.warning.one", CastingCount) : PlannerText.Get("clear.warning.many", CastingCount));
             }
         }
@@ -48,17 +60,61 @@ namespace KingmakerBuffPlanner.UI
         {
             if (inputs != null) _lastInputs = inputs;
             if (!CanClearPlan) return null;
-            return _pendingClearPlan ?? (_pendingClearPlan = new ClearPlanConfirmation(_authoring));
+            CurrentPartyPlanView party = PartyView(_lastInputs);
+            if (_pendingClearPlan == null || _pendingClearPlan.Membership != party.MembershipSignature)
+                _pendingClearPlan = new ClearPlanConfirmation(_authoring, party);
+            return _pendingClearPlan;
         }
 
         public bool IsClearPlanCurrent(ClearPlanConfirmation confirmation)
         {
             return confirmation != null && ReferenceEquals(confirmation, _pendingClearPlan) &&
                 ReferenceEquals(confirmation.Authoring, _authoring) &&
-                confirmation.Revision == _authoring.CurrentRevision;
+                confirmation.Revision == _authoring.CurrentRevision &&
+                confirmation.Membership == PartyView(_lastInputs).MembershipSignature;
         }
 
         public void CancelClearPlan() { _pendingClearPlan = null; }
+
+        // Opening the question. The open workspace renders one snapshot for as
+        // long as it stays open, so who it shows is first compared with who is
+        // here; a difference is read afresh, and the question counts that. A
+        // party that cannot be read is not asked about.
+        internal ClearPlanConfirmation AskClearPlan(WorkspaceDisplaySnapshot shown,
+            Func<IEnumerable<string>> currentUnitIds, out string refusal)
+        {
+            CancelClearPlan();
+            refusal = ClearPlanUnavailableReason;
+            if (refusal != null) return null;
+            string here = shown.MembershipNow(currentUnitIds);
+            if (here.Length == 0 || ((shown.Unread || here != PartyView(shown.Current).MembershipSignature) &&
+                !shown.TryReadAfresh()))
+            {
+                refusal = PlannerText.Get("clear.partyUnreadable");
+                return null;
+            }
+            ClearPlanConfirmation asked = BeginClearPlan(shown.Current);
+            refusal = ClearPlanUnavailableReason;
+            return asked;
+        }
+
+        // The press that clears. The displayed snapshot can only agree with
+        // itself, so the party is read again here, once: the plan is cleared
+        // only while exactly the characters the question was about are here.
+        // Otherwise the question is over, whether or not they can be read.
+        internal AuthoringEditResult ConfirmClearPlan(ClearPlanConfirmation confirmation,
+            WorkspaceDisplaySnapshot shown, Func<IEnumerable<string>> currentUnitIds)
+        {
+            if (!CanClearPlan) return ClearPlan(confirmation, shown.Current);
+            string here = shown.MembershipNow(currentUnitIds);
+            if (confirmation == null || shown.Unread || here.Length == 0 || here != confirmation.Membership)
+            {
+                CancelClearPlan();
+                bool read = here.Length != 0 && shown.TryReadAfresh();
+                return AuthoringEditResult.Refuse(PlannerText.Get(read ? "clear.partyChanged" : "clear.partyUnreadable"));
+            }
+            return ClearPlan(confirmation, shown.Current);
+        }
 
         public AuthoringEditResult ClearPlan(ClearPlanConfirmation confirmation,
             CastingWorkspaceInputs inputs = null)

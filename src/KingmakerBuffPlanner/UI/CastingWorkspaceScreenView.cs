@@ -46,6 +46,11 @@ namespace KingmakerBuffPlanner.UI
         private readonly CastingWorkspaceSession _session;
         private readonly Func<CastingWorkspaceInputs> _inputs;
         private readonly Func<CastingWorkspaceInputs> _freshInputs;
+        // The only reader of the two above.
+        private WorkspaceDisplaySnapshot _shown;
+        // Who is in the party at this moment, by ID; for the one edit that
+        // must not trust the displayed snapshot (Clear plan).
+        private readonly Func<IEnumerable<string>> _currentUnitIds;
         private readonly Action _close;
         private readonly Action _switchToClassic;
         private readonly bool _controllerAuthoring;
@@ -228,6 +233,7 @@ namespace KingmakerBuffPlanner.UI
             CastingWorkspaceSession session,
             Func<CastingWorkspaceInputs> inputsProvider,
             Func<CastingWorkspaceInputs> freshInputsProvider,
+            Func<IEnumerable<string>> currentUnitIds,
             Action close,
             Action switchToClassic = null,
             Action<string> log = null, bool controllerAuthoring = false, Action<string> controllerRunRequest = null)
@@ -241,6 +247,8 @@ namespace KingmakerBuffPlanner.UI
             _inputs = inputsProvider ?? throw new ArgumentNullException("inputsProvider");
             _freshInputs = freshInputsProvider ??
                 throw new ArgumentNullException("freshInputsProvider");
+            _shown = new WorkspaceDisplaySnapshot(_inputs, _freshInputs, _log);
+            _currentUnitIds = currentUnitIds ?? throw new ArgumentNullException("currentUnitIds");
             _close = close ?? throw new ArgumentNullException("close");
             _switchToClassic = switchToClassic;
             _theme = PlannerUiTheme.Resolve(nativeCanvas);
@@ -261,12 +269,14 @@ namespace KingmakerBuffPlanner.UI
 
         internal CastingWorkspaceScreenView CreateLanguageView(Component host)
         {
-            return new CastingWorkspaceScreenView(host, _session, _inputs, _freshInputs, _close,
+            return new CastingWorkspaceScreenView(host, _session, _inputs, _freshInputs, _currentUnitIds, _close,
                 _switchToClassic, _log, _controllerAuthoring, _controllerRunRequest);
         }
 
         internal void RestoreLanguageView(CastingWorkspaceScreenView view)
         {
+            // The same party stays on screen, also while it cannot be read.
+            view._shown = _shown;
             view._sourceCategory = _sourceCategory;
             view._buffSearch.text = _buffQuery;
             view.RefreshView();
@@ -321,7 +331,7 @@ namespace KingmakerBuffPlanner.UI
         // while nothing needs attention (the idle footer line is retired).
         internal string FooterResultTextForRuntime
         {
-            get { return _notice == null ? null : _noticeText; }
+            get { return _notice == null ? null : _notice.gameObject.activeInHierarchy ? _notice.text : string.Empty; }
         }
 
         // Runtime evidence only: the last command message, whether or not
@@ -449,15 +459,20 @@ namespace KingmakerBuffPlanner.UI
                     return new string[0];
                 Canvas.ForceUpdateCanvases();
                 Rect viewport = _resourcesScroll.viewport.rect;
-                return _resourcesContent.GetComponentsInChildren<TMP_Text>(false)
-                    .Where(text => IsAccountingCell(text) && text.isActiveAndEnabled &&
-                        text.canvasRenderer != null && !text.canvasRenderer.cull &&
-                        BoundsOverlap(RectTransformUtility.CalculateRelativeRectTransformBounds(
-                            _resourcesScroll.viewport, text.rectTransform), viewport) &&
-                        !string.IsNullOrWhiteSpace(text.text))
-                    .Select(text => text.transform.parent.name + "/" + text.name + "=" + text.text)
-                    .ToArray();
+                return VisibleDetailCells(IsAccountingCell, viewport);
             }
+        }
+
+        private string[] VisibleDetailCells(Func<TMP_Text, bool> counted, Rect viewport)
+        {
+            return _resourcesContent.GetComponentsInChildren<TMP_Text>(false)
+                .Where(text => counted(text) && text.isActiveAndEnabled &&
+                    text.canvasRenderer != null && !text.canvasRenderer.cull &&
+                    BoundsOverlap(RectTransformUtility.CalculateRelativeRectTransformBounds(
+                        _resourcesScroll.viewport, text.rectTransform), viewport) &&
+                    !string.IsNullOrWhiteSpace(text.text))
+                .Select(text => text.transform.parent.name + "/" + text.name + "=" + text.text)
+                .ToArray();
         }
 
         internal bool ResourcesAccountingUsesNativeLayerForRuntime
@@ -467,9 +482,14 @@ namespace KingmakerBuffPlanner.UI
                 if (!ResourcesOpenForRuntime || _resourcesContent == null) return false;
                 TMP_Text[] cells = _resourcesContent.GetComponentsInChildren<TMP_Text>(false)
                     .Where(IsAccountingCell).ToArray();
-                return cells.Length != 0 && cells.All(text => text.gameObject.layer == _uiLayer &&
-                    text.transform.parent != null && text.transform.parent.gameObject.layer == _uiLayer);
+                return OnNativeLayer(cells);
             }
+        }
+
+        private bool OnNativeLayer(TMP_Text[] cells)
+        {
+            return cells.Length != 0 && cells.All(text => text.gameObject.layer == _uiLayer &&
+                text.transform.parent != null && text.transform.parent.gameObject.layer == _uiLayer);
         }
 
         private static bool IsAccountingCell(TMP_Text text)
@@ -705,7 +725,7 @@ namespace KingmakerBuffPlanner.UI
             float inspectorPosition = _inspectorScroll == null ? 1f
                 : _inspectorScroll.verticalNormalizedPosition;
             long stageStarted = System.Diagnostics.Stopwatch.GetTimestamp();
-            CastingWorkspaceInputs inputs = _inputs();
+            CastingWorkspaceInputs inputs = _shown.Draw();
             double displaySnapshotMilliseconds = ElapsedMilliseconds(stageStarted);
             stageStarted = System.Diagnostics.Stopwatch.GetTimestamp();
             CastingGraphView view = _session.BuildGraph(inputs);
@@ -1466,7 +1486,7 @@ namespace KingmakerBuffPlanner.UI
             RightClickProxy captured = proxy;
             captured.OnRightClick = () =>
             {
-                bool inspectVariant = exactVariant || _inputs().InspectVariantInCatalogue(ability);
+                bool inspectVariant = exactVariant || _shown.Drawn.InspectVariantInCatalogue(ability);
                 if (_controllerAuthoring && _controllerNavigation != null)
                 {
                     _controllerNavigation.ShowText(name, NativeDescriptionPresenter.ControllerDescription(ability, inspectVariant, casterUnitId));
@@ -1530,7 +1550,7 @@ namespace KingmakerBuffPlanner.UI
             // The notice can be longer than two lines; its full text is its tooltip.
             RegisterTooltip(_notice, "notice", null, () => new WorkspaceTooltipContent(string.Empty, _noticeText));
             _noticeRecovery = _kit.Button(header, "SaveRecovery", WorkspaceFooterText.RecoveryCaption(WorkspaceFooterText.RetrySaveAction),
-                () => Command(RecoveryCommand), PlannerTextRole.Button, 15f);
+                () => Command(RecoveryCommand, "command", false), PlannerTextRole.Button, 15f);
             KingmakerUiFactory.SetAnchors(RectOf(_noticeRecovery), 0.6f, 0f, 0.6f, 1f);
             RectOf(_noticeRecovery).pivot = new Vector2(0f, 0.5f);
             RectOf(_noticeRecovery).sizeDelta = new Vector2(136f, -8f);
@@ -1767,7 +1787,8 @@ namespace KingmakerBuffPlanner.UI
                 WorkspaceFooterTooltips.Resources,
                 () => WorkspaceFooterTooltips.Policy(_session.AvailabilityPolicy),
                 () => WorkspaceFooterTooltips.Mode(_session.ExecutionMode),
-                () => WorkspaceFooterTooltips.ClearPlan(_session.ClearPlanUnavailableReason, _session.Document.Castings.Count),
+                () => WorkspaceFooterTooltips.ClearPlan(_session.ClearPlanUnavailableReason, _session.Document.Castings.Count,
+                    _session.HiddenCastingCount),
                 () => WorkspaceFooterTooltips.Undo(_session.CanUndo, _session.UndoRestoresClearedCount),
                 RunTooltip
             };
@@ -1776,8 +1797,10 @@ namespace KingmakerBuffPlanner.UI
             for (int index = names.Length - 1; index >= 0; index--)
             {
                 Action action = actions[index];
+                // Undo restores the saved plan whoever is here.
+                bool undo = names[index] == "Undo";
                 Action invoke = names[index] == "Resources" || names[index] == "ClearPlan"
-                    ? action : (Action)(() => Command(action));
+                    ? action : (Action)(() => Command(action, "command", !undo));
                 Button button = _kit.Button(footer, names[index], initial[index], invoke,
                     PlannerTextRole.Button, names[index] == "Run" ? 19f : 16f);
                 float width = FitCaptions(button, widths[index], captions[index]);
@@ -1864,6 +1887,7 @@ namespace KingmakerBuffPlanner.UI
             _kit.Frame(dialog, PlannerNativeKit.ThinFrame, Color.white);
             TextMeshProUGUI heading = _kit.Text(dialog, "Heading", PlannerText.Get("footer.resources.title"), PlannerTextRole.Heading, 22f,
                 TextAlignmentOptions.TopLeft);
+            _resourcesHeading = heading;
             KingmakerUiFactory.SetAnchors(heading.rectTransform, 0f, 1f, 1f, 1f, 24f, 160f, 0f, 0f);
             heading.rectTransform.pivot = new Vector2(0.5f, 1f);
             heading.rectTransform.sizeDelta = new Vector2(-184f, 34f);
@@ -1928,6 +1952,7 @@ namespace KingmakerBuffPlanner.UI
                 return;
             }
             long startedAt = System.Diagnostics.Stopwatch.GetTimestamp();
+            RenewPictureToLookAt();
             DismissTooltip();
             NativeDescriptionPresenter.CloseIfOpen();
             ResourceRebuildTiming timing;
@@ -1942,12 +1967,24 @@ namespace KingmakerBuffPlanner.UI
             }
             _resources.gameObject.SetActive(true);
             _resources.SetAsLastSibling();
+            if (_savedPlanShown) RevealSelectedRoutine();
             if (_controllerTextProbe != null) _controllerTextProbe.Arm(_resources, _log, "resources-open");
             if (_controllerNavigation != null) _controllerNavigation.Rebuild();
-            if (_resourcesButton != null) _kit.SetSelected(_resourcesButton, true);
+            if (_resourcesButton != null && !_savedPlanShown) _kit.SetSelected(_resourcesButton, true);
             if (EventSystem.current != null && _resourcesCloseButton != null)
                 EventSystem.current.SetSelectedGameObject(_resourcesCloseButton.gameObject);
-            ArmResourcesFrameProbe(startedAt, "resources-open", timing);
+            ArmResourcesFrameProbe(startedAt, _savedPlanShown ? "saved-plan-open" : "resources-open", timing);
+        }
+
+        // Resources and the saved plan are drawn from the picture. Looking
+        // needs no second click: after another party came they show that one,
+        // and without a readable party the last picture, which is then said.
+        private void RenewPictureToLookAt()
+        {
+            string unread;
+            if (_shown.AllowsCommand(_currentUnitIds, out unread)) return;
+            if (_shown.Unread) Feedback(unread, true);
+            RefreshView();
         }
 
         private void CloseResources()
@@ -1956,16 +1993,20 @@ namespace KingmakerBuffPlanner.UI
             if (_frameEndProbe != null)
                 _frameEndProbe.Cancel("resources-closed-before-frame-end");
             _resources.gameObject.SetActive(false);
+            Button origin = DetailOrigin();
+            _savedPlanShown = false;
+            _savedPlanReveal = null;
             if (_controllerNavigation != null) _controllerNavigation.Rebuild();
             if (_resourcesButton != null) _kit.SetSelected(_resourcesButton, false);
-            if (EventSystem.current != null && _resourcesButton != null)
-                EventSystem.current.SetSelectedGameObject(_resourcesButton.gameObject);
+            if (EventSystem.current != null && origin != null)
+                EventSystem.current.SetSelectedGameObject(origin.gameObject);
         }
 
         private void SetResourceScope(WorkspaceResourceScope scope)
         {
             if (_resourceScope == scope) return;
             long startedAt = System.Diagnostics.Stopwatch.GetTimestamp();
+            RenewPictureToLookAt();
             WorkspaceResourceScope prior = _resourceScope;
             _resourceScope = scope;
             try
@@ -1983,28 +2024,40 @@ namespace KingmakerBuffPlanner.UI
             }
         }
 
+        // Either use of this dialog can show an edit that is not on disk yet.
+        private void ShowDetailSaveStatus()
+        {
+            string status = WorkspaceFooterText.DetailSaveStatus(_session.FooterSaveState);
+            _resourcesSaveStatus.text = status;
+            _resourcesSaveStatus.color = status.Length == 0 ? PlannerNativeKit.SecondaryInk : BlockedInk;
+        }
+
         private ResourceRebuildTiming RebuildResources()
         {
             var timing = new ResourceRebuildTiming();
             if (_resourcesContent == null) return timing;
             long stageStarted = System.Diagnostics.Stopwatch.GetTimestamp();
-            CastingWorkspaceInputs inputs = _inputs();
+            CastingWorkspaceInputs inputs = _shown.Drawn;
             timing.InputMilliseconds = ElapsedMilliseconds(stageStarted);
             stageStarted = System.Diagnostics.Stopwatch.GetTimestamp();
+            _resourcesHeading.text = PlannerText.Get(_savedPlanShown ? "party.plan.title" : "footer.resources.title");
+            _resourcesSelectedScopeButton.gameObject.SetActive(!_savedPlanShown);
+            _resourcesAllScopeButton.gameObject.SetActive(!_savedPlanShown);
+            // The plan list pins its column labels where the summary was, and
+            // the summary takes the free space of the scope buttons.
+            _resourcesSummary.rectTransform.anchoredPosition = new Vector2(0f, _savedPlanShown ? -56f : -98f);
+            ShowSavedPlanColumns(_savedPlanShown);
+            if (_savedPlanShown)
+            {
+                RebuildSavedPlan(inputs);
+                timing.RegionMilliseconds = ElapsedMilliseconds(stageStarted);
+                return timing;
+            }
             WorkspaceResourceReport report = _session.BuildResourceReport(inputs, _resourceScope);
             timing.CalculationMilliseconds = ElapsedMilliseconds(stageStarted);
             stageStarted = System.Diagnostics.Stopwatch.GetTimestamp();
             _resourcesSummary.text = report.ScopeLabel + " · " + report.Summary;
-            string saveState = _session.FooterSaveState;
-            string saveProblem = WorkspaceFooterText.SaveProblem(saveState);
-            string recovery = WorkspaceFooterText.RecoveryAction(saveState);
-            // Error-only, like the workspace: no idle "Saved" line.
-            _resourcesSaveStatus.text = saveProblem == null
-                ? string.Empty
-                : saveProblem + (recovery == null ? string.Empty
-                    : PlannerText.Get("workspace.notice.resourceRecovery", WorkspaceFooterText.RecoveryCaption(recovery)));
-            _resourcesSaveStatus.color = saveProblem == null
-                ? PlannerNativeKit.SecondaryInk : BlockedInk;
+            ShowDetailSaveStatus();
             _kit.SetSelected(_resourcesSelectedScopeButton,
                 _resourceScope == WorkspaceResourceScope.SelectedRoutine);
             _kit.SetSelected(_resourcesAllScopeButton,
@@ -2052,14 +2105,16 @@ namespace KingmakerBuffPlanner.UI
                 ";themeMs=0.000;layoutMs=" + timing.LayoutMilliseconds.ToString("F3") +
                 ";handlerSynchronousMs=" + ElapsedMilliseconds(startedAt).ToString("F3"));
             WorkspaceResourceScope expectedScope = _resourceScope;
+            bool savedPlan = _savedPlanShown;
             if (_frameEndProbe != null)
                 _frameEndProbe.Arm(startedAt, sequence, cause,
-                    () => ObserveResourcesExpectedState(expectedScope), _log);
+                    savedPlan ? (Func<string>)ObserveSavedPlan : () => ObserveResourcesExpectedState(expectedScope), _log);
         }
 
         private string ObserveResourcesExpectedState(WorkspaceResourceScope expectedScope)
         {
             if (!ResourcesOpenForRuntime) return "missing:resources";
+            if (_savedPlanShown) return "superseded:saved-plan";
             if (_resourceScope != expectedScope) return "superseded:resource-scope";
             if (!ResourcesAccountingUsesNativeLayerForRuntime) return "mismatch:resource-layer";
             int cells = ResourcesVisibleAccountingCellsForRuntime.Length;
@@ -2193,7 +2248,7 @@ namespace KingmakerBuffPlanner.UI
         private void RebuildHeader(CastingGraphView view)
         {
             _headerStatus.text = WorkspaceHeaderText.Describe(view.SelectedRoutineName,
-                view.RoutineCastingCount, view.RoutineReadyCount) +
+                view.RoutineCastingCount, view.RoutineReadyCount, view.RoutineHiddenCount) +
                 (!_session.SavesRefused ? string.Empty
                     : _session.LegacyImportBlocked ? PlannerText.Get("workspace.status.importFile")
                     : PlannerText.Get("workspace.status.readFile"));
@@ -2218,6 +2273,7 @@ namespace KingmakerBuffPlanner.UI
                 rect.anchoredPosition = new Vector2(x, 0f);
                 x += 168f;
             }
+            BuildHiddenPlanButton(view.RoutineHiddenCount);
         }
 
         // Native UI finish (UI-06): each entry is a paper slip (the
@@ -2252,10 +2308,10 @@ namespace KingmakerBuffPlanner.UI
                 if (_controllerAuthoring) ControllerControlIdentity.Set(button, "buff/" + captured, "Catalogue");
                 ApplyRowHover(button, entry.Selected);
                 button.onClick.AddListener(() => Command(
-                    () => _session.SelectGraphBuff(captured, _inputs()), "buff-switch"));
+                    () => _session.SelectGraphBuff(captured, _shown.Drawn), "buff-switch"));
                 // Right-click reads the spell; it never selects, authors or
                 // mutates anything (everyday-use v1.2 E05).
-                AddSpellInspect(button, () => _session.BuildGraph(_inputs()),
+                AddSpellInspect(button, () => _session.BuildGraph(_shown.Drawn),
                     entry.Selected && view.SelectedSourceExact ? view.SelectedSourceAbility : entry.Source.IconAbility,
                     entry.Selected && view.SelectedSourceExact,
                     entry.Selected && view.SelectedSourceExact ? view.SelectedCasterUnitId : null, entry.Label);
@@ -2327,7 +2383,7 @@ namespace KingmakerBuffPlanner.UI
             // Right-click the selected-spell header: the exact variant's
             // description when a concrete row is selected, else base text.
             AddSpellInspect(_bannerIcon != null ? (Component)_bannerIcon : (Component)_bannerTitle,
-                () => _session.BuildGraph(_inputs()), view.SelectedSourceAbility,
+                () => _session.BuildGraph(_shown.Drawn), view.SelectedSourceAbility,
                 view.SelectedSourceExact, view.SelectedSourceExact ? view.SelectedCasterUnitId : null,
                 view.SelectedSourceCaption);
         }
@@ -2381,7 +2437,10 @@ namespace KingmakerBuffPlanner.UI
                 BuildCasterNode(casters, caster, layout, m);
             foreach (CastingGraphTargetNode target in view.Targets)
                 BuildTargetNode(targets, target, layout, m);
-            if (view.Castings.Count == 0 && view.SelectedSourceId.Length != 0)
+            if (view.RoutineCastingCount == 0 && view.RoutineHiddenCount != 0)
+                Hint(chips, "NoCasting", PlannerText.Get("party.none.hint", view.RoutineHiddenCount),
+                    m.ChipLaneLeft + 16f, 40f, m.ChipLaneWidth - 32f);
+            else if (view.Castings.Count == 0 && view.SelectedSourceId.Length != 0)
                 Hint(chips, "NoCasting", PlannerText.Get("workspace.graph.emptyRoutine", view.SelectedRoutineName),
                     m.ChipLaneLeft + 16f, 40f, m.ChipLaneWidth - 32f);
             foreach (GraphConnection connection in layout.Connections)
@@ -2462,7 +2521,7 @@ namespace KingmakerBuffPlanner.UI
                 button.targetGraphic = background;
                 ApplyRowHover(button, caster.Selected);
                 button.onClick.AddListener(() => Command(() =>
-                    SurfaceClick(_session.ClickGraphCaster(captured, _inputs())), "provider-switch"));
+                    SurfaceClick(_session.ClickGraphCaster(captured, _shown.Drawn)), "provider-switch"));
             }
             if (caster.Selected)
             {
@@ -2507,7 +2566,7 @@ namespace KingmakerBuffPlanner.UI
                 string key = row.ProviderKey;
                 ControllerControlIdentity.Set(button, "provider/" + caster.UnitId + "/" + key, "Casters");
                 button.onClick.AddListener(() => Command(() =>
-                    SurfaceClick(_session.ClickGraphSource(key, _inputs())), "provider-switch"));
+                    SurfaceClick(_session.ClickGraphSource(key, _shown.Drawn)), "provider-switch"));
                 TextMeshProUGUI label = _kit.Text(rect, "Label", row.Label,
                     PlannerTextRole.Strong, 15f, TextAlignmentOptions.TopLeft);
                 if (row.Selected) label.color = PlannerNativeKit.Burgundy;
@@ -2549,7 +2608,7 @@ namespace KingmakerBuffPlanner.UI
             button.targetGraphic = background;
             ApplyRowHover(button, false);
             button.onClick.AddListener(() => Command(() =>
-                SurfaceClick(_session.ClickGraphRecipient(captured, _inputs())), "recipient-toggle"));
+                SurfaceClick(_session.ClickGraphRecipient(captured, _shown.Drawn)), "recipient-toggle"));
             Image portrait = AddPortrait(rect, target.UnitId, 62f, 8f);
             if (portrait != null && illegal) portrait.color = new Color(0.55f, 0.50f, 0.48f, 0.75f);
             TextMeshProUGUI name = _kit.Text(rect, "Name", target.DisplayName, PlannerTextRole.Strong, 16f,
@@ -2587,7 +2646,7 @@ namespace KingmakerBuffPlanner.UI
             button.targetGraphic = background;
             ApplyRowHover(button, casting.Selected);
             button.onClick.AddListener(() => Command(() => _session.FocusGraphCasting(captured)));
-            AddSpellInspect(button, () => _session.BuildGraph(_inputs()),
+            AddSpellInspect(button, () => _session.BuildGraph(_shown.Drawn),
                 casting.SpellAbility, true, casting.CasterUnitId, ChipInspectTitle(casting, _lastView));
             string status = (_session.ProblemNavigation.Active && casting.Selected
                 ? PlannerText.Get("workspace.chip.problem", _session.ProblemNavigation.Position, _session.ProblemNavigation.Count) : casting.StatusLabel) +
@@ -2808,7 +2867,7 @@ namespace KingmakerBuffPlanner.UI
                 {
                     string id = modifier.ModifierId;
                     Checkbox("DraftModifier." + id, modifier.Title, modifier.Selected,
-                        () => Surface(_session.ToggleDraftTargetingModifier(id, _inputs()), "share"),
+                        () => Surface(_session.ToggleDraftTargetingModifier(id, _shown.Drawn), "share"),
                         modifier.Selected || modifier.Available);
                     ModifierDetail(modifier, "DraftModifier");
                 }
@@ -2914,7 +2973,7 @@ namespace KingmakerBuffPlanner.UI
             // only when the buff needs it.
             PlannedCasting focused = inspector.Casting;
             bool group = focused.TargetMode != CastingTargetMode.DirectTarget;
-            bool? groupAbility = _session.FocusedCastingIsGroupAbility(_inputs());
+            bool? groupAbility = _session.FocusedCastingIsGroupAbility(_shown.Drawn);
             if (!group)
             {
                 if (groupAbility == true)
@@ -2948,7 +3007,7 @@ namespace KingmakerBuffPlanner.UI
                 {
                     string id = modifier.ModifierId;
                     Checkbox("FocusedModifier." + id, modifier.Title, modifier.Selected,
-                        () => Surface(_session.ToggleFocusedTargetingModifier(id, _inputs()), "share"),
+                        () => Surface(_session.ToggleFocusedTargetingModifier(id, _shown.Drawn), "share"),
                         modifier.Selected || modifier.Available);
                     ModifierDetail(modifier, "FocusedModifier");
                 }
@@ -2963,7 +3022,7 @@ namespace KingmakerBuffPlanner.UI
                 bool usable = option.Selected || option.UnavailableReason.Length == 0;
                 Checkbox("Enhancement." + id, option.Name + (option.Selected && !option.Required
                         ? PlannerText.Get("authoring.inspector.optional") : string.Empty), option.Selected,
-                    () => Surface(_session.ToggleFocusedEnhancement(id, _inputs()), "enhancement"), usable);
+                    () => Surface(_session.ToggleFocusedEnhancement(id, _shown.Drawn), "enhancement"), usable);
                 var detail = new List<string>();
                 if (!string.IsNullOrEmpty(option.ExpectedEffect)) detail.Add(option.ExpectedEffect);
                 if (!string.IsNullOrEmpty(option.SourceName)) detail.Add(option.SourceName);
@@ -2984,9 +3043,9 @@ namespace KingmakerBuffPlanner.UI
                 Line("Cost", skipped ? PlannerText.Get("workspace.inspect.ifCast", cost) : cost, PlannerTextRole.Body, 15f, null);
             if (skipped)
                 Line("SkippedSpends", PlannerText.Get("workspace.skipSpends"), PlannerTextRole.Small, 13f, null);
-            ActionButton("OpenResources", PlannerText.Get("workspace.resourceDetail"), ToggleResources, 170f);
+            ActionButton("OpenResources", PlannerText.Get("workspace.resourceDetail"), ToggleResources, 170f, true);
             // Order within the routine (compact).
-            Line("RoutineLine", PlannerText.Get("authoring.inspector.order", inspector.Casting.Order + 1, inspector.RoutineCount, inspector.RoutineName), PlannerTextRole.Small, 14f, null);
+            Line("RoutineLine", CastingGraphText.OrderLine(inspector), PlannerTextRole.Small, 14f, null);
             RectTransform order = Row("Order", 30f);
             Button earlier = RowButton(order, "FocusedOrder.Earlier", PlannerText.Get("workspace.earlier"),
                 () => Surface(_session.MoveFocusedCastingWithinRoutine(-1), "move"), 0f, 0.5f);
@@ -3114,18 +3173,20 @@ namespace KingmakerBuffPlanner.UI
             return line;
         }
 
-        private Button ActionButton(string name, string caption, Action action, float width = 0f)
+        private Button ActionButton(string name, string caption, Action action, float width = 0f, bool looks = false)
         {
+            // What only looks renews the picture by itself.
+            Action press = looks ? action : () => Command(action);
             if (width <= 0f)
             {
-                Button wide = _kit.Button(_inspectorContent, name, caption, () => Command(action),
+                Button wide = _kit.Button(_inspectorContent, name, caption, press,
                     PlannerTextRole.Button, 15f);
                 KingmakerUiFactory.AddLayout(RectOf(wide), 32f);
                 return wide;
             }
             // A compact control keeps its own width at the column's left.
             RectTransform slot = Row(name + ".Slot", 32f);
-            Button button = _kit.Button(slot, name, caption, () => Command(action), PlannerTextRole.Button, 15f);
+            Button button = _kit.Button(slot, name, caption, press, PlannerTextRole.Button, 15f);
             RectTransform rect = RectOf(button);
             rect.anchorMin = new Vector2(0f, 0f);
             rect.anchorMax = new Vector2(0f, 1f);
@@ -3161,7 +3222,7 @@ namespace KingmakerBuffPlanner.UI
         // Commands (all go through the session; the view refreshes after)
         // ------------------------------------------------------------------
 
-        private void Command(Action action, string refreshCause = "command")
+        private void Command(Action action, string refreshCause = "command", bool readsParty = true)
         {
             if (_disposed || ClearPlanOpen || _clearInput.BlocksBackground || NativeDescriptionBlocksWorkspace) return;
             long commandStarted = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -3171,9 +3232,11 @@ namespace KingmakerBuffPlanner.UI
             _feedbackShown = false;
             _commandProblem = null;
             _loadNote = null;
+            string unread = null;
             try
             {
-                action();
+                if (readsParty && !_shown.AllowsCommand(_currentUnitIds, out unread)) Feedback(unread, true);
+                else action();
             }
             catch (Exception exception)
             {
@@ -3371,7 +3434,7 @@ namespace KingmakerBuffPlanner.UI
                 view.RoutineCastingCount, allowed, executable, notReady, otherBlock,
                 view.OnePassShortCount,
                 _session.ApplyMode == CastingApplyMode.ReadyCastsOnly,
-                gate == null ? 0 : gate.Omissions.Count);
+                gate == null ? 0 : gate.Omissions.Count, view.RoutineHiddenCount);
         }
 
         private void RunApply()
@@ -3385,7 +3448,7 @@ namespace KingmakerBuffPlanner.UI
             CastingApplyMode mode = _session.ApplyMode;
             string name = _session.RoutineDisplayName(_session.SelectedRoutineId);
             CastingWorkspaceInputs inputs;
-            try { inputs = _freshInputs(); }
+            try { inputs = _shown.ReadAfresh(); }
             catch (Exception exception)
             {
                 // Without fresh discovery nothing is submitted.

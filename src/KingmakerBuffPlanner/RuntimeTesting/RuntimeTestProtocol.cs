@@ -234,7 +234,7 @@ namespace KingmakerBuffPlanner.RuntimeTesting
                 IsQualificationScenario(scenario) ||
                 IsClassicCastScenario(scenario) ||
                 IsPhysicalWorkspaceScenario(scenario) ||
-                IsRemovalScenario(scenario) ||
+                IsRemovalScenario(scenario) || IsPartyScenario(scenario) ||
                 IsNativeUiScenario(scenario) || IsHeroismFixtureScenario(scenario);
         }
 
@@ -386,7 +386,8 @@ namespace KingmakerBuffPlanner.RuntimeTesting
             return IsManualWorkspaceScenario(scenario) || IsProbeScenario(scenario) ||
                 IsInspectionScenario(scenario) || IsQualificationScenario(scenario) ||
                 IsImportScenario(scenario) || IsClassicCastScenario(scenario) ||
-                IsRemovalScenario(scenario) || IsNativeUiScenario(scenario) || IsHeroismFixtureScenario(scenario);
+                IsRemovalScenario(scenario) || IsPartyScenario(scenario) ||
+                IsNativeUiScenario(scenario) || IsHeroismFixtureScenario(scenario);
         }
 
         // Native UI finish (KBP_NATIVE_UI_FINISH_2026-10-10): the HUD panel,
@@ -416,6 +417,15 @@ namespace KingmakerBuffPlanner.RuntimeTesting
         internal static bool IsRemovalScenario(string scenario)
         {
             return string.Equals(scenario, "live-workspace-removal", StringComparison.Ordinal);
+        }
+
+        // The open planner while members leave the party and return, without
+        // synthetic input (PartyChangeRecord). The change is an in-memory
+        // stand-in for a capital visit; nothing is cast and nothing is saved
+        // to the game. Automation family only.
+        internal static bool IsPartyScenario(string scenario)
+        {
+            return string.Equals(scenario, "live-workspace-party", StringComparison.Ordinal);
         }
 
         internal const int ProbeRunDeadlineSeconds = 60;

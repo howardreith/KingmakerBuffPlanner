@@ -85,6 +85,13 @@ namespace KingmakerBuffPlanner.Domain.Providers
                 metamagicMask.ToString(CultureInfo.InvariantCulture);
         }
 
+        // The spell itself, with whatever metamagic.
+        public bool HoldsAnyVersion(string baseAbilityGuid)
+        {
+            return !string.IsNullOrEmpty(baseAbilityGuid) &&
+                _copies.Keys.Any(key => key.StartsWith(baseAbilityGuid + "|", StringComparison.Ordinal));
+        }
+
         public int Copies(string memberKey)
         {
             int copies;
@@ -111,6 +118,11 @@ namespace KingmakerBuffPlanner.Domain.Providers
     // absent caster, a book the caster no longer has) proves nothing either.
     public sealed class PartySpellbookMembership
     {
+        // Reads taken while the party itself is not settled: neither books
+        // nor who is present can be judged from them.
+        public const string PlayerStateUnavailable = "player-state-unavailable";
+        public const string LoadingInProcess = "loading-in-process";
+
         public PartySpellbookMembership(
             bool stable,
             string instabilityReason,

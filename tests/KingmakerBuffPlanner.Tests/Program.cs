@@ -470,6 +470,7 @@ namespace KingmakerBuffPlanner.Tests
                 RunBlockedNavigationTests(root);
                 RunAutosaveLifecycleTests(root);
                 RunClearPlanTests(root);
+                RunCurrentPartyTests(root);
                 RunClearPlanViewInputTests(root);
                 RunClearRefreshTests(root);
                 RunWorkspaceFooterRefinementTests(root);
@@ -3781,7 +3782,7 @@ namespace KingmakerBuffPlanner.Tests
             if (!hud.Contains("NativeHudButtonStyle.Capture") ||
                 !hud.Contains("TooltipTrigger") ||
                 !hud.Contains("Color ink = Color.white") ||
-                !hud.Contains("nativeTooltip.SetNameAndDescription") ||
+                !hud.Contains("trigger.SetNameAndDescription(") ||
                 hud.Contains("KBP.InnerFrame") || hud.Contains("KBP.LowerAccent") ||
                 hud.Contains("CreateHudMessage") ||
                 hud.Contains("Color(0.961f, 0.820f, 0.420f") ||
@@ -10575,8 +10576,8 @@ namespace KingmakerBuffPlanner.Tests
             string host = File.ReadAllText(Path.Combine(source, "RuntimeTesting", "RuntimeTestHost.cs"));
             int toggle = main.IndexOf("private static bool OnToggle", StringComparison.Ordinal);
             int unload = main.IndexOf("private static bool OnUnload", StringComparison.Ordinal);
-            int disabled = main.IndexOf("Shutdown(\"mod-disabled\")", StringComparison.Ordinal);
-            int unloaded = main.IndexOf("Shutdown(\"mod-unload\")", StringComparison.Ordinal);
+            int disabled = main.IndexOf("EndRuntimeTest(\"mod-disabled\")", StringComparison.Ordinal);
+            int unloaded = main.IndexOf("EndRuntimeTest(\"mod-unload\")", StringComparison.Ordinal);
             int dropped = main.IndexOf("_runtimeTest = null;", unload, StringComparison.Ordinal);
             if (disabled < toggle || disabled > main.IndexOf("}", main.IndexOf("return true;", toggle,
                     StringComparison.Ordinal), StringComparison.Ordinal) ||
@@ -17196,7 +17197,9 @@ namespace KingmakerBuffPlanner.Tests
                     "A deliberate run of changed intent was refused for a stale-acceptance reason: " +
                     changed.ReviewReason);
             // A refused gate attempt authorizes nothing by itself.
-            session.Draft.CasterUnitId = "unit-ghost";
+            // The blocked caster is here (an absent one is hidden instead:
+            // current-party-run-policy-*).
+            session.Draft.CasterUnitId = "unit-t3";
             session.Draft.DirectTargetUnitId = "unit-t3";
             Assert(session.AddCastingFromDraft(inputs).Applied);
             WorkspaceApplyResult refused = session.Apply(

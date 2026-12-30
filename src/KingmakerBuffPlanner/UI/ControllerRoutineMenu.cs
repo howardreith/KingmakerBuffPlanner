@@ -127,7 +127,7 @@ namespace KingmakerBuffPlanner.UI
                     }
                     Refresh();
                 }
-                if (_running != _model.Running || _paused != Game.Instance.IsPaused) Refresh();
+                if (_running != _model.Running || _paused != Game.Instance.IsPaused || _model.PlanChanged) Refresh();
             }
             catch (Exception exception)
             {
@@ -155,6 +155,7 @@ namespace KingmakerBuffPlanner.UI
         {
             _running = _model.Running;
             _paused = Game.Instance != null && Game.Instance.IsPaused;
+            _model.RecountChangedPlan();
             _view.Refresh(_model, _paused, _closing);
         }
 

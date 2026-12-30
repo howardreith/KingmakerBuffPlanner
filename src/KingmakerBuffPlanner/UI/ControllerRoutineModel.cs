@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using KingmakerBuffPlanner.Domain.Planning;
 using KingmakerBuffPlanner.Persistence;
+using KingmakerBuffPlanner.Planning;
 
 namespace KingmakerBuffPlanner.UI
 {
@@ -124,6 +126,10 @@ namespace KingmakerBuffPlanner.UI
     {
         internal static readonly string[] RoutineIds = { "long", "important", "short" };
         private readonly CastingWorkspaceSession _session;
+        // Null when the current party is not known: rows then show no count.
+        private CurrentPartyCounts _party;
+        private object _countedPlan;
+        private readonly Func<IEnumerable<string>> _partyUnitIds;
         private readonly Func<string, bool> _run;
         private readonly Action _stop;
         private readonly Func<bool> _running;
@@ -135,10 +141,13 @@ namespace KingmakerBuffPlanner.UI
         internal bool ConversionApproved { get { return _requiresConversion && _reviewingConversion && _configureRequested; } }
 
         internal ControllerRoutineModel(CastingWorkspaceSession session, string unavailable,
-            Func<string, bool> run, Action stop, Func<bool> running, Func<string> activeRoutine, bool requiresConversion = false)
+            Func<string, bool> run, Action stop, Func<bool> running, Func<string> activeRoutine, bool requiresConversion = false,
+            Func<IEnumerable<string>> partyUnitIds = null)
         {
             _requiresConversion = requiresConversion;
             _session = session;
+            _partyUnitIds = partyUnitIds;
+            Recount();
             _unavailable = unavailable;
             _run = run;
             _stop = stop;
@@ -194,6 +203,23 @@ namespace KingmakerBuffPlanner.UI
             return _session == null ? PlannerText.Routine(id) : _session.RoutineDisplayName(id);
         }
 
+        // Counted when the menu opens, after every run attempt (which can
+        // retire castings even when it is refused) and when the plan changed;
+        // never while drawing a row. A press checks the party afresh itself.
+        private void Recount()
+        {
+            _countedPlan = _session == null ? null : _session.Document;
+            _party = _session == null ? null : _session.PartyCountsFrom(_partyUnitIds);
+        }
+
+        // Cheap enough for every tick: one reference.
+        internal bool PlanChanged { get { return _session != null && !ReferenceEquals(_countedPlan, _session.Document); } }
+
+        internal void RecountChangedPlan()
+        {
+            if (PlanChanged) Recount();
+        }
+
         internal string Row(int index)
         {
             if (index == 4) return _requiresConversion ? (_reviewingConversion ? PlannerText.Get("pad.switch.full") : PlannerText.Get("pad.review.setup")) : PlannerText.Get("pad.configure");
@@ -201,9 +227,10 @@ namespace KingmakerBuffPlanner.UI
             if (index == 3) return Running ? PlannerText.Get("classic.stop.current", ActiveRoutine == null ? PlannerText.Get("classic.running.sequence") : PlannerText.Chinese ? PlannerText.Routine(ActiveRoutine) : ActiveRoutine) : PlannerText.Get("pad.stop.idle");
             string id = RoutineIds[index];
             string name = RoutineName(index);
-            int count = _session == null ? 0 : _session.Document.Castings.Count(c => c.RoutineId == id);
-            string caption = _session == null ? PlannerText.Get("routine.run", name)
-                : PlannerText.Get("routine.runCount", name, count);
+            string caption = _party == null ? PlannerText.Get("routine.run", name)
+                : _party.CountIn(id) == 0 && _party.HiddenIn(id) != 0
+                ? PlannerText.Get("routine.runHidden", name, _party.HiddenIn(id))
+                : PlannerText.Get("routine.runCount", name, _party.CountIn(id));
             return Running && ActiveRoutine == id ? PlannerText.Get("routine.running", caption) : caption;
         }
 
@@ -281,14 +308,16 @@ namespace KingmakerBuffPlanner.UI
                 Message = _unavailable ?? PlannerText.Get("pad.configure.first");
                 return;
             }
-            if (!_run(RoutineIds[Focus]))
-                Message = PlannerText.Get("pad.wait.load");
+            bool answered = _run(RoutineIds[Focus]);
+            Recount();
+            if (!answered) Message = PlannerText.Get("pad.wait.load");
             if (Running) Focus = 3;
         }
 
         internal void ShowResult(string message)
         {
             Message = message ?? PlannerText.Get("pad.result.none");
+            Recount();
         }
     }
 

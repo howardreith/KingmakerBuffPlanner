@@ -638,7 +638,7 @@ namespace KingmakerBuffPlanner.UI
         // are not ready and where they are marked).
         public static string RunStatus(string disposition, string routineName, int castings,
             bool allowed, int executable, int notReady, string otherBlock, int shortInOnePass,
-            bool castAvailable = false, int omissions = 0)
+            bool castAvailable = false, int omissions = 0, int hidden = 0)
         {
             string value = disposition ?? string.Empty;
             if (value == "native-casting-busy")
@@ -647,6 +647,7 @@ namespace KingmakerBuffPlanner.UI
                 return "Casting is disabled during this automated session.";
             if (value != "native-casting-enabled")
                 return PlannerText.Get("footer.session.unavailable", value);
+            if (castings == 0 && hidden != 0) return PlannerText.Get("party.none.status", routineName, hidden);
             if (castings == 0) return PlannerText.Get("footer.noCastings", routineName);
             if (notReady > 0)
                 return PlannerText.Get(notReady == 1 ? "footer.status.notReady.one" : "footer.status.notReady.many", routineName, notReady) +
@@ -734,6 +735,17 @@ namespace KingmakerBuffPlanner.UI
             if (value.StartsWith("save-refused", StringComparison.Ordinal))
                 return PlannerText.Get("footer.save.protected");
             return PlannerText.Get("footer.save.other", value);
+        }
+
+        // The save line of a dialog over the workspace: empty while the plan
+        // is on disk, else the problem and how to recover.
+        internal static string DetailSaveStatus(string saveState)
+        {
+            string problem = SaveProblem(saveState);
+            if (problem == null) return string.Empty;
+            string recovery = RecoveryAction(saveState);
+            return recovery == null ? problem : problem +
+                PlannerText.Get("workspace.notice.resourceRecovery", RecoveryCaption(recovery));
         }
 
         // The exceptional recovery action for the save state, or null.
@@ -832,6 +844,10 @@ namespace KingmakerBuffPlanner.UI
                 case "caster-unresolved": return PlannerText.Get("reason.caster-unresolved");
                 case "caster-not-in-party": return PlannerText.Get("reason.caster-not-in-party");
                 case "caster-not-capable": return PlannerText.Get("reason.caster-not-capable");
+                case CastingWorkspaceSession.SpellNoLongerKnown:
+                    return PlannerText.Get("reason.spell-no-longer-known");
+                case CastingWorkspaceSession.SpellVersionUnavailable:
+                    return PlannerText.Get("reason.spell-version-unavailable");
                 case ItemSourceResolution.Missing:
                     return PlannerText.Get("reason.item.Missing");
                 case ItemSourceResolution.Ambiguous:
@@ -966,11 +982,18 @@ namespace KingmakerBuffPlanner.UI
         // Native UI finish (UI-07/UI-08): the routine's count only; why a
         // run cannot proceed is stated beside the Run action
         // (WorkspaceFooterText.RunStatus), never as a bare "Apply blocked".
-        public static string Describe(string routineName, int castings, int ready)
+        public static string Describe(string routineName, int castings, int ready, int hidden = 0)
         {
+            if (castings == 0 && hidden != 0) return PlannerText.Get("party.none.header", routineName);
             if (castings == 0) return PlannerText.Get("workspace.header.empty", routineName);
             return (castings == 1 ? PlannerText.Get("workspace.header.ready.one", routineName, ready, castings)
                     : PlannerText.Get("workspace.header.ready.many", routineName, ready, castings));
+        }
+
+        // The control beside that count: opens the complete saved plan.
+        public static string Hidden(int hidden)
+        {
+            return PlannerText.Get("party.hidden", hidden);
         }
     }
 

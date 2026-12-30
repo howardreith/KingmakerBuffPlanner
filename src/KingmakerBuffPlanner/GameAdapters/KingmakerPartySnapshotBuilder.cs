@@ -4,6 +4,7 @@ using System.Linq;
 using Kingmaker;
 using Kingmaker.Blueprints.Classes.Spells;
 using Kingmaker.EntitySystem.Entities;
+using Kingmaker.EntitySystem.Persistence;
 using Kingmaker.UnitLogic;
 using Kingmaker.UnitLogic.Abilities;
 using KingmakerBuffPlanner.Compatibility;
@@ -66,6 +67,17 @@ namespace KingmakerBuffPlanner.GameAdapters
                 _admission.EffectsBySource.Count, providers.Count, _sourceTraces,
                 _variantTraces, _spellbookRoleTraces, _blessMaterialEvidence);
             return snapshot;
+        }
+
+        // Who is in the party now, pets included: the same units Build reads,
+        // by ID only. Null while the game is loading or has no party. Cheap
+        // enough for a hover; it discovers nothing.
+        internal static IReadOnlyList<string> CurrentUnitIds()
+        {
+            if (Game.Instance == null || Game.Instance.Player == null ||
+                (LoadingProcess.Instance != null && LoadingProcess.Instance.IsLoadingInProcess)) return null;
+            List<string> ids = CollectUnits(Game.Instance.Player.Party).Select(unit => unit.UniqueId).ToList();
+            return ids.Count == 0 ? null : ids;
         }
 
         private static List<UnitEntityData> CollectUnits(IEnumerable<UnitEntityData> party)

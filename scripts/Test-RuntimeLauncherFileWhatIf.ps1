@@ -520,13 +520,16 @@ try {
         $record.removalKnownCaster = 'unit-linzi'; $record.removalSpentCaster = 'unit-tartuccio'
         $record.removalKnownBefore = $true; $record.removalKnownAfter = $false
         $record.removalSpentSlotsBefore = 4; $record.removalSpentSlotsAfter = 0; $record.removalSpentKnownAfter = $true
-        $record.removalStatus = 'Applied'; $record.removalDurable = $true
-        $record.removalRemoved = @('rm-known-important', 'rm-known-long'); $record.removalArchived = $true
+        $record.removalStatus = 'Unchanged'; $record.removalDurable = $true
+        $record.removalRemoved = @(); $record.removalArchived = $false
         $record.removalStored = @(@($record.seedLongCastings) + @($record.seedImportantCastings) +
-            @($record.seedShortCastings) + @('rm-other-book', 'rm-spent-important', 'rm-unrelated-draft'))
-        $record.removalNotice = "Removed 2 Light castings: no longer known in Linzi's spellbook. Undo available."
-        $record.removalNoticeShown = $true
-        $record.removalLongPlan = @('seed-long-1'); $record.removalBlockerReadiness = 'Draft:caster-not-chosen'
+            @($record.seedShortCastings) + @('rm-known-long', 'rm-known-important', 'rm-other-book',
+                'rm-spent-important', 'rm-unrelated-draft'))
+        $record.removalNotice = ''; $record.removalFooter = ''; $record.removalNoticeShown = $false
+        $record.removalForgottenAdmission = 'Blocked:spell-no-longer-known:unit-linzi'
+        $record.removalForgottenReadiness = 'Blocked:spell-no-longer-known:unit-linzi'
+        $record.removalForgottenImportantReadiness = 'Blocked:spell-no-longer-known:unit-linzi'
+        $record.removalLongPlan = @('seed-long-1', 'rm-known-long'); $record.removalBlockerReadiness = 'Draft:caster-not-chosen'
         $record.removalIntentKept = $true; $record.removalIntentDiff = ''
         $record.removalPoolsBefore = 'unit-linzi|spontaneous|1=0'; $record.removalPoolsAfter = 'unit-linzi|spontaneous|1=0'
     }
@@ -643,7 +646,7 @@ try {
             $r.authoringCountAfter = 18; Write-KbpJsonAtomic (Join-Path $d 'physical-workspace.json') $r })
         # 0.4.2 (B): the native removal run.
         'removal-spent-removed' = @('removal', { param($d) $r = Read-KbpJson (Join-Path $d 'physical-workspace.json')
-            $r.removalRemoved = @('rm-known-important', 'rm-known-long', 'rm-other-book')
+            $r.removalRemoved = @('rm-other-book')
             Write-KbpJsonAtomic (Join-Path $d 'physical-workspace.json') $r })
         'removal-not-native' = @('removal', { param($d) $r = Read-KbpJson (Join-Path $d 'physical-workspace.json')
             $r.removalKnownAfter = $true; Write-KbpJsonAtomic (Join-Path $d 'physical-workspace.json') $r })
@@ -654,19 +657,38 @@ try {
         'removal-seed-lost' = @('removal', { param($d) $r = Read-KbpJson (Join-Path $d 'physical-workspace.json')
             $r.removalStored = @($r.removalStored | Where-Object { $_ -cne 'seed-short-3' })
             Write-KbpJsonAtomic (Join-Path $d 'physical-workspace.json') $r })
-        'removal-still-stored' = @('removal', { param($d) $r = Read-KbpJson (Join-Path $d 'physical-workspace.json')
-            $r.removalStored = @($r.removalStored) + @('rm-known-long')
+        'removal-forgotten-lost' = @('removal', { param($d) $r = Read-KbpJson (Join-Path $d 'physical-workspace.json')
+            $r.removalStored = @($r.removalStored | Where-Object { $_ -cne 'rm-known-long' })
             Write-KbpJsonAtomic (Join-Path $d 'physical-workspace.json') $r })
-        'removal-notice-hidden' = @('removal', { param($d) $r = Read-KbpJson (Join-Path $d 'physical-workspace.json')
-            $r.removalNoticeShown = $false; Write-KbpJsonAtomic (Join-Path $d 'physical-workspace.json') $r })
-        'removal-unarchived' = @('removal', { param($d) $r = Read-KbpJson (Join-Path $d 'physical-workspace.json')
-            $r.removalArchived = $false; Write-KbpJsonAtomic (Join-Path $d 'physical-workspace.json') $r })
+        'removal-announced' = @('removal', { param($d) $r = Read-KbpJson (Join-Path $d 'physical-workspace.json')
+            $r.removalNoticeShown = $true; Write-KbpJsonAtomic (Join-Path $d 'physical-workspace.json') $r })
+        'removal-notice-not-read' = @('removal', { param($d) $r = Read-KbpJson (Join-Path $d 'physical-workspace.json')
+            $r.removalFooter = $null; Write-KbpJsonAtomic (Join-Path $d 'physical-workspace.json') $r })
+        'removal-lookalike-caster' = @('removal', { param($d) $r = Read-KbpJson (Join-Path $d 'physical-workspace.json')
+            $r.removalForgottenReadiness += [string][char]0xAD; Write-KbpJsonAtomic (Join-Path $d 'physical-workspace.json') $r })
+        'removal-archived' = @('removal', { param($d) $r = Read-KbpJson (Join-Path $d 'physical-workspace.json')
+            $r.removalArchived = $true; Write-KbpJsonAtomic (Join-Path $d 'physical-workspace.json') $r })
         'removal-evidence-unread' = @('removal', { param($d) $r = Read-KbpJson (Join-Path $d 'physical-workspace.json')
             $r.PSObject.Properties.Remove('removalStored'); Write-KbpJsonAtomic (Join-Path $d 'physical-workspace.json') $r })
-        'removal-unreconciled-plan' = @('removal', { param($d) $r = Read-KbpJson (Join-Path $d 'physical-workspace.json')
-            $r.removalLongPlan = @('seed-long-1', 'rm-known-long'); Write-KbpJsonAtomic (Join-Path $d 'physical-workspace.json') $r })
+        'removal-forgotten-not-evaluated' = @('removal', { param($d) $r = Read-KbpJson (Join-Path $d 'physical-workspace.json')
+            $r.removalLongPlan = @('seed-long-1'); Write-KbpJsonAtomic (Join-Path $d 'physical-workspace.json') $r })
         'removal-blocker-waived' = @('removal', { param($d) $r = Read-KbpJson (Join-Path $d 'physical-workspace.json')
             $r.removalBlockerReadiness = 'Ready:'; Write-KbpJsonAtomic (Join-Path $d 'physical-workspace.json') $r })
+        'removal-forgotten-vague' = @('removal', { param($d) $r = Read-KbpJson (Join-Path $d 'physical-workspace.json')
+            $r.removalForgottenReadiness = 'Blocked:caster-not-capable:unit-linzi'
+            Write-KbpJsonAtomic (Join-Path $d 'physical-workspace.json') $r })
+        'removal-forgotten-ready' = @('removal', { param($d) $r = Read-KbpJson (Join-Path $d 'physical-workspace.json')
+            $r.removalForgottenReadiness = 'Ready:spell-no-longer-known:unit-linzi'
+            Write-KbpJsonAtomic (Join-Path $d 'physical-workspace.json') $r })
+        'removal-forgotten-wrong-caster' = @('removal', { param($d) $r = Read-KbpJson (Join-Path $d 'physical-workspace.json')
+            $r.removalForgottenReadiness = 'Blocked:spell-no-longer-known:unit-tartuccio'
+            Write-KbpJsonAtomic (Join-Path $d 'physical-workspace.json') $r })
+        'removal-forgotten-not-admitted-so' = @('removal', { param($d) $r = Read-KbpJson (Join-Path $d 'physical-workspace.json')
+            $r.removalForgottenAdmission = 'not-omitted'
+            Write-KbpJsonAtomic (Join-Path $d 'physical-workspace.json') $r })
+        'removal-forgotten-important-ready' = @('removal', { param($d) $r = Read-KbpJson (Join-Path $d 'physical-workspace.json')
+            $r.removalForgottenImportantReadiness = 'Ready:'
+            Write-KbpJsonAtomic (Join-Path $d 'physical-workspace.json') $r })
         'removal-same-caster' = @('removal', { param($d) $r = Read-KbpJson (Join-Path $d 'physical-workspace.json')
             $r.removalSpentCaster = $r.removalKnownCaster; Write-KbpJsonAtomic (Join-Path $d 'physical-workspace.json') $r })
         'removal-intent-changed' = @('removal', { param($d) $r = Read-KbpJson (Join-Path $d 'physical-workspace.json')
@@ -797,12 +819,64 @@ try {
         'removal-scenario-left-open' = { param($d) $r = Read-KbpJson (Join-Path $d 'removal-reconcile.json')
             $r.removalWorkspaceClosed = $false; Write-KbpJsonAtomic (Join-Path $d 'removal-reconcile.json') $r }
         'removal-scenario-other-book-removed' = { param($d) $r = Read-KbpJson (Join-Path $d 'removal-reconcile.json')
-            $r.removalRemoved = @('rm-known-important', 'rm-known-long', 'rm-other-book')
+            $r.removalRemoved = @('rm-other-book')
             Write-KbpJsonAtomic (Join-Path $d 'removal-reconcile.json') $r }
         'removal-scenario-resources-spent' = { param($d) $r = Read-KbpJson (Join-Path $d 'removal-reconcile.json')
             $r.removalPoolsAfter = 'unit-linzi|spontaneous|1=1'; Write-KbpJsonAtomic (Join-Path $d 'removal-reconcile.json') $r }
         'removal-scenario-violation' = { param($d) $r = Read-KbpJson (Join-Path $d 'removal-reconcile.json')
             $r.violations = @('removal:notice:none'); Write-KbpJsonAtomic (Join-Path $d 'removal-reconcile.json') $r }
+    }
+    # The party scenario's own record: the cases the C# judge is held to as
+    # well, and those only a file can get wrong.
+    $partyFile = Join-Path (Get-KbpRepositoryRoot) 'tests\KingmakerBuffPlanner.Tests\Fixtures\party-change-cases.json'
+    function New-PartyOutcomeCase([string]$Name, $Case) {
+        $directory = Join-Path $outcomeRoot $Name
+        New-Item -ItemType Directory -Path $directory | Out-Null
+        $record = (Read-KbpJson $partyFile).good
+        foreach ($stage in @('full', 'away', 'saved-plan', 'back')) {
+            [IO.File]::WriteAllBytes((Join-Path $directory "party-$stage.png"),
+                [byte[]](@(0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A) + [Text.Encoding]::ASCII.GetBytes($stage)))
+        }
+        $changes = @()
+        if ($null -ne $Case -and $Case.PSObject.Properties['set']) { $changes = @($Case.set.PSObject.Properties) }
+        $removals = @()
+        if ($null -ne $Case -and $Case.PSObject.Properties['remove']) { $removals = @($Case.remove) }
+        foreach ($path in @(@($changes | ForEach-Object Name) + $removals)) {
+            $steps = $path.Split('.'); $owner = $record
+            foreach ($step in @($steps | Select-Object -SkipLast 1)) {
+                $owner = if ($step -match '^[0-9]+$') { $owner[[int]$step] } else { $owner.$step }
+            }
+            if ($removals -ccontains $path) { $owner.PSObject.Properties.Remove($steps[-1]) }
+            else { $owner.($steps[-1]) = $Case.set.PSObject.Properties[$path].Value }
+        }
+        Write-KbpJsonAtomic (Join-Path $directory 'party-change.json') $record
+        return [ordered]@{ runId = 'party-run'; scenario = 'live-workspace-party'; evidenceDirectory = $directory
+            parameters = [ordered]@{} }
+    }
+    Assert-KbpScenarioOutcome -Request (New-PartyOutcomeCase 'party-good' $null)
+    $partyCases = @(@((Read-KbpJson $partyFile).refusedByBoth.PSObject.Properties) +
+        @((Read-KbpJson $partyFile).refusedByLauncher.PSObject.Properties))
+    foreach ($case in $partyCases) {
+        $refusal = $null
+        try { Assert-KbpScenarioOutcome -Request (New-PartyOutcomeCase ('party-' + $case.Name) $case.Value) }
+        catch { $refusal = $_.Exception.Message }
+        if ($null -eq $refusal -or
+            -not $refusal.StartsWith('The party scenario run is inconsistent with a PASS (' + $case.Value.launcher, [StringComparison]::Ordinal)) {
+            throw "Party scenario outcome case $($case.Name) was not refused for $($case.Value.launcher): $refusal"
+        }
+    }
+    foreach ($spoil in @('missing', 'not-a-png')) {
+        $request = New-PartyOutcomeCase "party-file-$spoil" $null
+        $file = Join-Path $request.evidenceDirectory 'party-away.png'
+        if ($spoil -ceq 'missing') { Remove-Item -LiteralPath $file }
+        else {
+            [IO.File]::WriteAllText($file, 'black')
+            $path = Join-Path $request.evidenceDirectory 'party-change.json'
+            $record = Read-KbpJson $path; $record.captures[1].sha256 = Get-KbpSha256 $file; Write-KbpJsonAtomic $path $record
+        }
+        $refusal = $null
+        try { Assert-KbpScenarioOutcome -Request $request } catch { $refusal = $_.Exception.Message }
+        if ($refusal -notlike 'The party scenario run*(captures.away*') { throw "A party capture that is $spoil was accepted: $refusal" }
     }
     # Native UI finish: the no-input native UI scenario's own record, in
     # both stages; the launcher refuses every tampered one.

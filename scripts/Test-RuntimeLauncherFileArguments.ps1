@@ -6,7 +6,7 @@ $ErrorActionPreference = 'Stop'
 $launcher = Join-Path $PSScriptRoot 'Invoke-KingmakerRuntimeTest.ps1'
 $cases = @(Get-KbpRuntimeLauncherAdvancedFamilyCases)
 $native = @($cases | Where-Object { $_.Name -ceq 'advanced-native-ui' })
-if ($native.Count -ne 1 -or $cases.Count -ne 7) { throw 'Missing or ambiguous Advanced family cases.' }
+if ($native.Count -ne 1 -or $cases.Count -ne 8) { throw 'Missing or ambiguous Advanced family cases.' }
 $native = $native[0]
 $passed = 0
 foreach ($case in @(Get-KbpRuntimeLauncherHeroismPreparationCases)) {

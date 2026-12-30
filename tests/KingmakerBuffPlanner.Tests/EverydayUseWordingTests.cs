@@ -280,13 +280,13 @@ namespace KingmakerBuffPlanner.Tests
                     !tooltip.Contains("now") || !tooltip.Contains("checked first"))
                     throw new InvalidOperationException("Routine tooltip: " + tooltip);
             }
-            string root = WithoutComments(MemberBody(ProductionSource("UI", "BuffPlannerUiRoot.cs"),
-                "private string CastingFirstRoutineTooltip("));
+            string root = WithoutComments(MemberBody(ProductionSource("UI", "HudTooltips.cs"),
+                "internal IReadOnlyList<string> Describe("));
             if (root.Contains("AcceptanceStandingFor") || root.IndexOf("accept", StringComparison.OrdinalIgnoreCase) >= 0 ||
                 !root.Contains("CastingRunPresentation.RoutineTooltip("))
                 throw new InvalidOperationException("The HUD routine tooltip still describes acceptance.");
             string hud = ProductionSource("UI", "BuffPlannerHudButtonController.cs");
-            if (!hud.Contains("CreatePlannerButton(\"Setup\", \"setup\", width, height, _openSetup,") ||
+            if (!hud.Contains("CreatePlannerButton(\"Setup\", \"setup\", width, height, _openSetup)") ||
                 !hud.Contains("CreatePlannerButton(\"Long\", \"long\", width, height,\n                    () => _quickExecute(\"long\")") ||
                 hud.Contains("HoldAction =") || hud.Contains("MoonClick"))
                 throw new InvalidOperationException("The HUD Setup/moon wiring is not v1.2: Setup opens, the moon (Long) runs Long.");

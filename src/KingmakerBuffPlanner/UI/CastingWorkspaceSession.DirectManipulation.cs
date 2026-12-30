@@ -360,8 +360,9 @@ namespace KingmakerBuffPlanner.UI
                     "ability-targeting-unsupported:" + (SelectedSourceId ?? string.Empty),
                     PlannerText.Get("authoring.recipient.targetUnknown"), true, null);
             bool group = selectedGroup.Value;
-            List<PlannedCasting> same = _authoring.Document.Castings.Where(casting =>
-                    casting != null &&
+            // Someone away is never a duplicate, a removal or a choice here.
+            IReadOnlyList<PlannedCasting> visible = PartyView(inputs).Castings;
+            List<PlannedCasting> same = visible.Where(casting =>
                     string.Equals(casting.SourceId, SelectedSourceId, StringComparison.Ordinal) &&
                     string.Equals(casting.RoutineId, SelectedRoutineId, StringComparison.Ordinal) &&
                     MatchesSelectedVariant(casting, Draft.Ability, Draft.CasterUnitId ?? SelectedCasterUnitId, inputs) &&
@@ -382,8 +383,7 @@ namespace KingmakerBuffPlanner.UI
             // A saved casting here may turn out to be this very source once
             // its selection resolves. Adding beside it could cast twice and
             // removing it would discard intent, so the click shows it instead.
-            PlannedCasting unresolved = _authoring.Document.Castings.FirstOrDefault(casting =>
-                casting != null &&
+            PlannedCasting unresolved = visible.FirstOrDefault(casting =>
                 string.Equals(casting.SourceId, SelectedSourceId, StringComparison.Ordinal) &&
                 string.Equals(casting.RoutineId, SelectedRoutineId, StringComparison.Ordinal) &&
                 (casting.TargetMode != CastingTargetMode.DirectTarget) == group &&
@@ -508,8 +508,8 @@ namespace KingmakerBuffPlanner.UI
             if (option == null) return "caster-unresolved";
             // Another casting of this buff in this routine already belongs
             // to that recipient: moving this one there would double it.
-            PlannedCasting other = _authoring.Document.Castings
-                .Where(value => value != null && !string.Equals(value.CastingId, focused.CastingId,
+            PlannedCasting other = PartyCastings
+                .Where(value => !string.Equals(value.CastingId, focused.CastingId,
                         StringComparison.Ordinal) &&
                     string.Equals(value.SourceId, focused.SourceId, StringComparison.Ordinal) &&
                     CompareToSelected(value, focused.Ability, focused.CasterUnitId, _lastInputs) !=

@@ -149,6 +149,22 @@ namespace KingmakerBuffPlanner.Planning
         // pool charge, enhancement usage pools, and material components.
         public IReadOnlyList<CastingCostLine> Cost { get; private set; }
 
+        // The same result at the casting's saved position (a plan compiled
+        // for part of the saved document numbers its castings temporarily),
+        // or with a reason the caller knows more exactly.
+        internal ResolvedCasting With(int order, IReadOnlyList<string> readinessReasons)
+        {
+            return new ResolvedCasting(
+                CastingId, RoutineId, order, SourceId, Ability, CasterUnitId,
+                Provider, TargetMode, DirectTargetUnitId, Origin,
+                RequiredCoverageUnitIds, PredictedBeneficiaryUnitIds, CoverageGaps,
+                TargetingModifiers, Enhancements, AppliedEnhancementIds,
+                OmittedEnhancementIds, ExistingEffectPolicy, IgnoredPresenceMarkers,
+                Readiness, readinessReasons, CapableCasterUnitIds, Provenance, Cost,
+                ExistingEffectNotes, CostShape, PreCoveredUnitIds,
+                ExecutionStrategy, ExecutionStrategyReason, RequiredItemSelector, NativeDirectTargetUnitId);
+        }
+
         internal ResolvedCasting WithBudgetResult(
             ResolvedCastingReadiness readiness,
             IReadOnlyList<string> readinessReasons,
@@ -229,6 +245,11 @@ namespace KingmakerBuffPlanner.Planning
             BudgetLines = new ReadOnlyCollection<CastingBudgetLine>(
                 (budgetLines ?? new CastingBudgetLine[0]).ToList());
             Capacity = capacity;
+        }
+
+        internal ExplicitCastingPlan WithCastings(IEnumerable<ResolvedCasting> castings)
+        {
+            return new ExplicitCastingPlan(castings, Diagnostics, BudgetLines, PendingImportNotices, Capacity);
         }
 
         // What this plan can still fund after all of its reservations, by

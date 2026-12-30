@@ -28,6 +28,7 @@ function Get-KbpRuntimeLauncherAdvancedFamilyCases {
         @{ Name = 'advanced-smoke'; Expect = $legacyRefusal; Args = @('-Scenario', 'mod-load-smoke', '-FixtureFamily', 'Advanced', '-WhatIf') },
         @{ Name = 'advanced-reload'; Expect = $legacyRefusal; Args = @('-Scenario', 'live-workspace-reload', '-FixtureFamily', 'Advanced', '-TimeoutSeconds', '600', '-WhatIf') },
         @{ Name = 'advanced-import'; Expect = $legacyRefusal; Args = @('-Scenario', 'live-workspace-import', '-FixtureFamily', 'Advanced', '-WhatIf') },
+        @{ Name = 'advanced-party'; Expect = $legacyRefusal; Args = @('-Scenario', 'live-workspace-party', '-FixtureFamily', 'Advanced', '-TimeoutSeconds', '600', '-WhatIf') },
         @{ Name = 'advanced-removal'; Expect = $legacyRefusal; Args = @('-Scenario', 'live-workspace-removal', '-FixtureFamily', 'Advanced', '-TimeoutSeconds', '600', '-WhatIf') },
         @{ Name = 'advanced-native-ui'; Expect = '*KBP_NATIVE_UI_FIXTURE*'; Args = @('-Scenario', 'live-workspace-native-ui', '-NativeUiStage', 'facts', '-FixtureFamily', 'Advanced', '-TimeoutSeconds', '600', '-WhatIf') }
     )
