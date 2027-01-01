@@ -473,6 +473,7 @@ namespace KingmakerBuffPlanner.Tests
                 RunCurrentPartyTests(root);
                 RunProfileSafetyTests(root);
                 RunProfileUpgradeTests();
+                RunProfileReviewTests();
                 RunClearPlanViewInputTests(root);
                 RunClearRefreshTests(root);
                 RunWorkspaceFooterRefinementTests(root);

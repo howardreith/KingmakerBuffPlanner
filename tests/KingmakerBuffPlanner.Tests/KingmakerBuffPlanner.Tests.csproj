@@ -47,6 +47,7 @@
     <Compile Include="ProductionExecutionTests.cs" />
     <Compile Include="ProfileSafetyTests.cs" />
     <Compile Include="ProfileUpgradeTests.cs" />
+    <Compile Include="ProfileReviewTests.cs" />
     <Compile Include="StorageTestConstructors.cs" />
     <Compile Include="NativeDurationTests.cs" />
     <Compile Include="LocalizationTests.cs" />
