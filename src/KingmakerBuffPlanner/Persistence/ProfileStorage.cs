@@ -249,6 +249,7 @@ namespace KingmakerBuffPlanner.Persistence
                     record.CopyingFrom = null;
                     record.Replacing = null;
                     record.ReplacedCopy = null;
+                    record.ReplacingFiles.Clear();
                     record.CastingHeld = false;
                     record.ClassicHeld = false;
                 });

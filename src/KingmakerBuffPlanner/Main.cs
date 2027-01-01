@@ -350,17 +350,17 @@ namespace KingmakerBuffPlanner
             {
                 GUILayout.Label(PlannerText.Get("storage.panel.folder", panel.PlansFolder), _settingsLabel);
                 GUILayout.BeginHorizontal();
-                if (StorageButton("storage.button.plans")) clicked = () => Application.OpenURL(panel.PlansFolder);
-                if (StorageButton("storage.button.import")) clicked = () => Application.OpenURL(panel.ImportFolder);
-                if (panel.OffersChoices && StorageButton("storage.button.look")) clicked = panel.Look;
-                if (panel.OffersChoices && StorageButton("storage.button.new")) clicked = panel.AskNew;
-                if (panel.OffersKeep && StorageButton("storage.button.keep")) clicked = panel.Keep;
+                if (StorageButton(PlannerText.Get("storage.button.plans"))) clicked = () => Application.OpenURL(panel.PlansFolder);
+                if (StorageButton(PlannerText.Get("storage.button.import"))) clicked = () => Application.OpenURL(panel.ImportFolder);
+                if (panel.OffersChoices && StorageButton(PlannerText.Get("storage.button.look"))) clicked = panel.Look;
+                if (panel.OffersChoices && StorageButton(PlannerText.Get("storage.button.new"))) clicked = panel.AskNew;
+                if (panel.OffersKeep && StorageButton(PlannerText.Get("storage.button.keep"))) clicked = panel.Keep;
                 GUILayout.EndHorizontal();
                 foreach (PlanCandidate candidate in panel.Candidates)
                 {
                     PlanCandidate offered = candidate;
                     GUILayout.BeginHorizontal();
-                    if (StorageButton("storage.button.use")) clicked = () => panel.Choose(offered);
+                    if (StorageButton(PlannerText.Get("storage.button.use"))) clicked = () => panel.Choose(offered);
                     GUILayout.Label(StoredPlansPanel.Describe(candidate), _settingsLabel);
                     GUILayout.EndHorizontal();
                 }
@@ -369,8 +369,8 @@ namespace KingmakerBuffPlanner
             {
                 GUILayout.Label(panel.Question, _settingsLabel);
                 GUILayout.BeginHorizontal();
-                if (StorageButton("storage.button.confirm")) clicked = () => panel.Confirm();
-                if (StorageButton("storage.button.cancel")) clicked = panel.Cancel;
+                if (StorageButton(PlannerText.Get("storage.button.confirm"))) clicked = () => panel.Confirm();
+                if (StorageButton(PlannerText.Get("storage.button.cancel"))) clicked = panel.Cancel;
                 GUILayout.EndHorizontal();
             }
             if (!string.IsNullOrEmpty(panel.Message)) GUILayout.Label(panel.Message, _settingsLabel);
@@ -379,9 +379,9 @@ namespace KingmakerBuffPlanner
             GUIUtility.ExitGUI();
         }
 
-        private static bool StorageButton(string key)
+        private static bool StorageButton(string text)
         {
-            return GUILayout.Button(PlannerText.Get(key), _languageButton, GUILayout.ExpandWidth(false));
+            return GUILayout.Button(text, _languageButton, GUILayout.ExpandWidth(false));
         }
 
         private static bool OnUnload(UnityModManager.ModEntry modEntry)

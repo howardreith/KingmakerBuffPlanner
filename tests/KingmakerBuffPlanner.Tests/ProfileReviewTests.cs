@@ -156,8 +156,21 @@ namespace KingmakerBuffPlanner.Tests
             using (new FileStream(plan, FileMode.Open, FileAccess.Read, FileShare.None)) shown = late.Load(PartyCampaign).Profile;
             late.Save(shown);
             Expect(late.LastSaveRefusal != null && Hashing.Sha256(plan) == before, "a locked classic plan was replaced");
-            late.Save(late.Load(PartyCampaign).Profile);
+            BuffPlannerProfile open = late.Load(PartyCampaign).Profile;
+            late.Save(open);
             Expect(late.LastSaveRefusal == null, "after loading again: " + late.LastSaveRefusal);
+            // The complete plan that is open may be written again.
+            foreach (string path in Directory.GetFiles(game.Stored, Path.GetFileName(plan) + "*")) File.Delete(path);
+            late.Save(open);
+            Expect(late.LastSaveRefusal == null && File.Exists(plan), "the open plan cannot be saved again: " + late.LastSaveRefusal);
+            // A default shown for a damaged plan may not.
+            File.WriteAllText(plan, "{ damaged");
+            BuffPlannerProfile shownDefault = late.Load(PartyCampaign).Profile;
+            File.Delete(plan);
+            late.Save(shownDefault);
+            Expect(late.LastSaveRefusal != null && !File.Exists(plan), "a default was saved for a plan that is gone");
+            Expect(PersistenceMessages.ForClassicSaveRefusal("classic-plan-busy:backups") == PlannerText.Get("persistence.classic.saveBusy"),
+                "a busy file must not ask to close the planner");
         }
 
         private static void TestReviewQuestion(string root)
@@ -260,7 +273,8 @@ namespace KingmakerBuffPlanner.Tests
         // The game stops while a confirmed copy replaces the stored plan.
         private static void TestReviewReplacement(string root)
         {
-            foreach (string point in new[] { "arrived", "half", "half-without-copy", "nothing-before" })
+            foreach (string point in new[] { "arrived", "half", "half-same-plan", "restored-by-hand", "half-without-copy",
+                "nothing-before" })
             {
                 Install game = new Install(root, "replacement-" + point);
                 ProfileStorage storage = game.Start();
@@ -281,12 +295,27 @@ namespace KingmakerBuffPlanner.Tests
                 string copy = Directory.GetDirectories(game.Recovery).Select(Path.GetFileName)
                     .SingleOrDefault(name => name.StartsWith("replaced-", StringComparison.Ordinal));
                 Expect((copy == null) == (point == "nothing-before"), "the earlier files were not kept");
+                record["replacingFiles"] = new JArray(Directory.GetFiles(game.Stored, "*" +
+                    CastingPlanRepository.CampaignHashFor(PartyCampaign) + "*").Select(path =>
+                    (object)(Path.GetFileName(path) + ":" + Hashing.Sha256(path))).ToArray());
                 record["replacing"] = Hashing.Sha256(plan);
                 record["replacedCopy"] = copy;
                 record["castingStored"] = point != "nothing-before";
                 File.WriteAllText(recordPath, record.ToString());
                 if (point == "nothing-before") File.Delete(plan);
                 else if (point != "arrived") File.Copy(Path.Combine(game.Recovery, copy, "UserSettings", Path.GetFileName(plan)), plan, true);
+                // The new plan alone is not the whole exchange.
+                if (point == "half-same-plan")
+                {
+                    record["replacing"] = Hashing.Sha256(plan);
+                    JArray files = (JArray)record["replacingFiles"];
+                    files.Remove(files.First(value => ((string)value).StartsWith(Path.GetFileName(plan) + ":", StringComparison.Ordinal)));
+                    files.Add(Path.GetFileName(plan) + ":" + Hashing.Sha256(plan));
+                    File.WriteAllText(recordPath, record.ToString());
+                    File.Delete(plan + ".bak1");
+                }
+                // The player puts a file of the exchange where it was not written.
+                if (point == "restored-by-hand") File.Copy(plan + ".bak1", plan, true);
                 string between = Contents(game.Stored);
                 if (point == "half-without-copy") Directory.Delete(Path.Combine(game.Recovery, copy), true);
                 storage = game.Start();
@@ -297,6 +326,9 @@ namespace KingmakerBuffPlanner.Tests
                 {
                     case "arrived":
                         Expect(session.Document.Castings.Count == 52 && !session.SavesRefused, "not completed: " + session.LoadStatus);
+                        break;
+                    case "half-same-plan":
+                        Expect(session.Document.Castings.Count == 45 && File.Exists(plan + ".bak1"), "called complete without its backups");
                         break;
                     case "half":
                         Expect(session.Document.Castings.Count == 45 && !session.SavesRefused, "not undone: " + session.LoadStatus);
@@ -480,6 +512,17 @@ namespace KingmakerBuffPlanner.Tests
                     new JObject { { "schemaVersion", 1 }, { "copyingFrom", copy }, { "settledCopies", new JArray() } }.ToString());
             }
             Expect(early.Open().Document.Castings.Count == 52 && early.Open(OtherCampaign).Document.Castings.Count == 3, "early: not resumed");
+            // Stopped right after the copy: nothing is known but the copy.
+            Install first = new Install(root, "resumed-first");
+            CopyFolder(whole.Recovery, first.Recovery);
+            Directory.CreateDirectory(Path.Combine(first.Planner, "State"));
+            File.WriteAllText(Path.Combine(first.Planner, "State", "upgrade.json"),
+                new JObject { { "schemaVersion", 1 }, { "copyingFrom", copy }, { "settledCopies", new JArray() } }.ToString());
+            first.Start();
+            Expect(Contents(first.Stored) == Contents(whole.Stored), "first: not resumed");
+            string settled = Contents(first.Planner);
+            first.Start();
+            Expect(Contents(first.Planner) == settled, "resumed twice");
         }
 
         private static void TestReviewRotation(string root)

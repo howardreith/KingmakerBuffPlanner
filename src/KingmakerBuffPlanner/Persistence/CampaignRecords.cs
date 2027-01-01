@@ -35,7 +35,7 @@ namespace KingmakerBuffPlanner.Persistence
         // it (null when there were none).
         internal string Replacing { get; set; }
         internal string ReplacedCopy { get; set; }
-        // The content of every file the replacement writes.
+        // Every file the replacement writes, as "name:content".
         internal HashSet<string> ReplacingFiles { get; private set; }
         // There is a record, but it cannot be read: something was stored.
         internal bool Unreadable { get; set; }
@@ -52,10 +52,11 @@ namespace KingmakerBuffPlanner.Persistence
         internal CampaignRecords(string directory) { _directory = directory; }
 
         // The campaigns with a record, by hash.
-        internal string[] Names()
+        internal string[] Campaigns()
         {
             return FileProbe.Directory(_directory) == PathPresence.Missing ? new string[0]
-                : Directory.GetFiles(_directory, "*.json").Select(Path.GetFileNameWithoutExtension).ToArray();
+                : Directory.GetFiles(_directory, "*.json").Select(Path.GetFileNameWithoutExtension)
+                    .Where(name => name.Length == 24 && name.All(Uri.IsHexDigit)).ToArray();
         }
 
         internal CampaignRecord Read(string name)

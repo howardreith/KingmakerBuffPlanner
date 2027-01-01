@@ -202,7 +202,7 @@ namespace KingmakerBuffPlanner.Persistence
         internal static void FinishInterrupted(ProfileStorage storage)
         {
             string[] names;
-            try { names = storage.Records.Names(); }
+            try { names = storage.Records.Campaigns(); }
             catch (Exception) { return; }
             foreach (string campaign in names)
             {
@@ -227,13 +227,16 @@ namespace KingmakerBuffPlanner.Persistence
             CampaignRecord record = storage.Records.Read(campaign);
             if (record.Replacing == null) return "already-finished";
             string directory = storage.SettingsDirectory;
-            if (ContentOf(Path.Combine(directory, "kingmaker-buff-planner-casting-" + campaign + ".json")) == record.Replacing)
+            PlanFolder now = PlanFolder.Read(directory, campaign);
+            if (now.Files.Any(file => file.Bytes == null)) throw new IOException("unreachable");
+            // Complete only with its backups, and without those before it.
+            if (now.Of(campaign, PlanFileKind.Casting).Any(file => file.Backup == 0 && file.Sha256 == record.Replacing) &&
+                record.ReplacingFiles.All(wanted => now.Files.Any(file => EntryOf(file.Name, file.Sha256) == wanted)) &&
+                now.Of(campaign, PlanFileKind.Casting).All(file => record.ReplacingFiles.Contains(EntryOf(file.Name, file.Sha256))))
             {
                 if (!storage.Settle(campaign, true)) throw new IOException("not-recorded");
                 return "completed";
             }
-            PlanFolder now = PlanFolder.Read(directory, campaign);
-            if (now.Files.Any(file => file.Bytes == null)) throw new IOException("unreachable");
             var before = new List<PlanFile>();
             if (record.ReplacedCopy != null)
             {
@@ -244,13 +247,15 @@ namespace KingmakerBuffPlanner.Persistence
             if (now.Files.Count != 0) PlanFolder.Preserve(storage, "interrupted", now.Files);
             // Content of neither side was written by somebody else since: it
             // is not undone, the player chooses.
-            if (now.Files.Any(file => !record.ReplacingFiles.Contains(file.Sha256) &&
+            if (now.Files.Any(file => !record.ReplacingFiles.Contains(EntryOf(file.Name, file.Sha256)) &&
                 before.All(value => value.Name != file.Name || value.Sha256 != file.Sha256)))
                 throw new InvalidDataException("changed-since");
             Restore(directory, campaign, before, null);
             storage.Records.Update(campaign, ClearExchange);
             return "undone";
         }
+
+        private static string EntryOf(string name, string sha256) { return name.ToLowerInvariant() + ":" + sha256; }
 
         private static void ClearExchange(CampaignRecord record)
         {
@@ -307,9 +312,12 @@ namespace KingmakerBuffPlanner.Persistence
                 record.Replacing = chosen;
                 record.ReplacedCopy = copy;
                 record.ReplacingFiles.Clear();
-                record.ReplacingFiles.UnionWith(backups.Concat(new[] { review, classic })
-                    .Where(file => file != null && file.Sha256 != null).Select(file => file.Sha256));
-                record.ReplacingFiles.Add(chosen);
+                string name = Path.GetFileName(primary);
+                record.ReplacingFiles.Add(EntryOf(name, chosen));
+                record.ReplacingFiles.UnionWith(backups.Select(file => EntryOf(name + ".bak" + file.Backup, file.Sha256)));
+                if (review != null && review.Bytes != null) record.ReplacingFiles.Add(EntryOf(review.Name, review.Sha256));
+                if (classic != null && before.Files.All(file => file.Kind != PlanFileKind.Classic || file.Backup != 0))
+                    record.ReplacingFiles.Add(EntryOf(classic.Name, classic.Sha256));
             });
             // What this replacement wrote: only that may be undone.
             var written = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);

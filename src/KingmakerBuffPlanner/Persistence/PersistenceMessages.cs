@@ -89,7 +89,9 @@ namespace KingmakerBuffPlanner.Persistence
             if (refusal != null && refusal.StartsWith(held, StringComparison.Ordinal) &&
                 Enum.TryParse(refusal.Substring(held.Length), out hold)) return ForHold(hold);
             if (string.IsNullOrEmpty(refusal)) return null;
-            if (refusal == ProfileRepository.ChangedRefusal || refusal.StartsWith("classic-plan-busy", StringComparison.Ordinal)) return PlannerText.Get("persistence.classic.saveChanged");
+            if (refusal.StartsWith("classic-plan-busy", StringComparison.Ordinal))
+                return PlannerText.Get("persistence.classic.saveBusy");
+            if (refusal == ProfileRepository.ChangedRefusal) return PlannerText.Get("persistence.classic.saveChanged");
             return PlannerText.Get("persistence.classic.saveRefused");
         }
 

@@ -96,6 +96,8 @@ namespace KingmakerBuffPlanner.Persistence
                 }
                 catch (Exception exception)
                 {
+                    // What is shown now is not that file's plan.
+                    if (i == 0) _seen[campaignId] = Unread;
                     // The warning is logged: no path and no saved text in it.
                     warning = AppendWarning(warning, Path.GetFileName(path) + ": " + ReasonOf(exception));
                 }
@@ -186,7 +188,12 @@ namespace KingmakerBuffPlanner.Persistence
                 return;
             }
             PathPresence presence = _storage.IsAvailable ? FileProbe.File(path) : PathPresence.Missing;
-            PlanHold hold = presence == PathPresence.Missing && !AnyBackup(path)
+            string seen;
+            _seen.TryGetValue(profile.CampaignId, out seen);
+            // The complete plan that is open may be written again when its
+            // file is gone; a default shown instead of a plan may not.
+            PlanHold hold = presence == PathPresence.Missing && !AnyBackup(path) &&
+                (string.IsNullOrEmpty(seen) || seen == Unread)
                 ? _storage.HoldFor(CampaignHash(profile.CampaignId), PlanFamily.Classic) : PlanHold.None;
             if (hold != PlanHold.None || presence == PathPresence.Unreachable)
             {
@@ -197,8 +204,6 @@ namespace KingmakerBuffPlanner.Persistence
             _storage.RequireWritable();
             Directory.CreateDirectory(_settingsDirectory);
             byte[] written = new UTF8Encoding(false).GetBytes(Serialize(profile));
-            string seen;
-            _seen.TryGetValue(profile.CampaignId, out seen);
             if (presence == PathPresence.Present)
             {
                 byte[] raw = File.ReadAllBytes(path);

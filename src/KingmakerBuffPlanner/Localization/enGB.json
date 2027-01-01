@@ -670,6 +670,7 @@
   "persistence.classic.loadNoBackup": "Your saved planner setup file was missing and its backups could not be read, so a new setup is shown. Saving works, but it replaces those backups in turn - move them out of UserSettings to keep them.",
   "persistence.classic.loadProtectedBackup": "Your saved planner setup could not be read, so its latest backup was loaded. The unreadable file was left unchanged; changes are not saved while it is there - move it aside to save here.",
   "persistence.classic.loadUnreadable": "Your saved planner setup could not be read or comes from a newer planner. It was left unchanged and a new setup is shown; changes are not saved while that file is there - move it aside to save here.",
+  "persistence.classic.saveBusy": "Not saved yet: a file of the saved planner setup is in use by another program. Your changes are still here. Leave the planner open and close the other program; the next change saves everything.",
   "persistence.classic.saveChanged": "Not saved: the saved planner setup was changed by something else or could not be opened when it was read. It was left unchanged. Close and reopen the planner to see it.",
   "persistence.classic.saveRefused": "Not saved: the saved planner setup for this campaign could not be read or comes from a newer planner. It was left unchanged; move it aside to save here.",
   "persistence.load.backup": "Your casting plan file was missing, so its latest backup was loaded.",

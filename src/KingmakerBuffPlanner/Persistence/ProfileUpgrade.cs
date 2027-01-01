@@ -18,7 +18,75 @@ namespace KingmakerBuffPlanner.Persistence
             if (!storage.IsDurable) return;
             ProfileRecovery.FinishInterrupted(storage);
             TakeOverOldFolder(storage, oldSettingsDirectory);
+            ResumeWhole(storage);
             ResumeFromCopies(storage);
+        }
+
+        // The one note written right after the old folder was preserved. It
+        // is gone when every campaign was taken over or has a note of its own.
+        private const string UpgradeRecord = "upgrade";
+
+        private static void ResumeWhole(ProfileStorage storage)
+        {
+            string copy = storage.Records.Read(UpgradeRecord).CopyingFrom;
+            if (copy == null) return;
+            string result = "done";
+            try
+            {
+                string settings = Path.Combine(storage.RecoveryDirectory, copy, ProfileStorage.SettingsFolderName);
+                if (FileProbe.Directory(settings) != PathPresence.Missing)
+                {
+                    int copied;
+                    string failure = TakeOverAll(storage, PlanFolder.Read(settings), settings, out copied);
+                    if (failure != null) result = "failed:" + failure;
+                }
+                else
+                {
+                    storage.Records.Update(UpgradeRecord, record => record.CopyingFrom = null);
+                    result = "copy-missing";
+                }
+            }
+            catch (Exception exception) { result = "failed:" + exception.GetType().Name; }
+            storage.Log("[KBP-STORAGE] upgrade resumed from its copy;result=" + result + ".");
+        }
+
+        // From a folder and its exact recovery copy. Null, or what failed.
+        private static string TakeOverAll(ProfileStorage storage, PlanFolder old, string copy, out int copied)
+        {
+            string failure = null;
+            copied = 0;
+            string name = Path.GetFileName(Path.GetDirectoryName(copy));
+            List<Campaign> pending = old.Campaigns.ToList().Select(campaign =>
+                new Campaign(storage, old, copy, campaign)).Where(campaign => campaign.IsPending).ToList();
+            if (pending.Count != 0) storage.Records.Update(UpgradeRecord, record => record.CopyingFrom = name);
+            bool noted = true;
+            foreach (Campaign campaign in pending)
+            {
+                try { campaign.NoteCopy(name); }
+                catch (Exception exception)
+                {
+                    failure = exception.GetType().Name;
+                    noted = false;
+                }
+            }
+            foreach (string campaign in old.Campaigns.ToList())
+            {
+                try
+                {
+                    using (storage.Exclusive(campaign, Patience))
+                        if (new Campaign(storage, old, copy, campaign).TakeOver()) copied++;
+                }
+                catch (Exception exception)
+                {
+                    failure = exception.GetType().Name;
+                    HoldUnlessStored(storage, old, campaign);
+                }
+            }
+            try { TakeOverMode(storage, old, copy); }
+            catch (Exception exception) { failure = exception.GetType().Name; }
+            if (noted && storage.Records.Read(UpgradeRecord).CopyingFrom != null)
+                storage.Records.Update(UpgradeRecord, record => record.CopyingFrom = null);
+            return failure;
         }
 
         // An upgrade that was stopped and cannot go on from the old folder
@@ -26,7 +94,7 @@ namespace KingmakerBuffPlanner.Persistence
         private static void ResumeFromCopies(ProfileStorage storage)
         {
             string[] names;
-            try { names = storage.Records.Names(); }
+            try { names = storage.Records.Campaigns(); }
             catch (Exception) { return; }
             foreach (string campaign in names)
             {
@@ -83,30 +151,16 @@ namespace KingmakerBuffPlanner.Persistence
             int copied = 0;
             List<string> campaigns = old.Campaigns.ToList();
             if (copy != null)
-                foreach (string campaign in campaigns)
-                {
-                    try { new Campaign(storage, old, copy, campaign).NoteCopy(); }
-                    catch (Exception exception) { failure = exception.GetType().Name; }
-                }
-            foreach (string campaign in campaigns)
             {
-                try
-                {
-                    if (copy == null) HoldUnlessStored(storage, old, campaign);
-                    else using (storage.Exclusive(campaign, Patience))
-                        if (new Campaign(storage, old, copy, campaign).TakeOver()) copied++;
-                }
+                try { failure = TakeOverAll(storage, old, copy, out copied); }
                 catch (Exception exception)
                 {
                     failure = exception.GetType().Name;
-                    HoldUnlessStored(storage, old, campaign);
+                    copy = null;
                 }
             }
-            if (copy != null)
-            {
-                try { TakeOverMode(storage, old, copy); }
-                catch (Exception exception) { failure = exception.GetType().Name; }
-            }
+            if (copy == null)
+                foreach (string campaign in campaigns) HoldUnlessStored(storage, old, campaign);
             storage.Log("[KBP-STORAGE] start;source=user-data;oldFolder=read;files=" + old.Files.Count +
                 ";campaigns=" + campaigns.Count + ";copied=" + copied + ";held=" + storage.HeldCount +
                 ";differing=" + storage.DifferingCount + ";failure=" + (failure ?? "none") + ".");
@@ -186,13 +240,19 @@ namespace KingmakerBuffPlanner.Persistence
             }
 
             // Written for every campaign before the first one is taken over.
-            internal void NoteCopy()
+            internal void NoteCopy(string name)
             {
-                if (_record.Unreadable || (IsSettled(_record.CastingStored, _casting) &&
-                    IsSettled(_record.ClassicStored, _classic))) return;
-                string name = Path.GetFileName(Path.GetDirectoryName(_copy.SettingsDirectory));
                 if (_record.CopyingFrom != name)
                     _storage.Records.Update(_hash, record => record.CopyingFrom = name);
+            }
+
+            internal bool IsPending
+            {
+                get
+                {
+                    return !_record.Unreadable && !(IsSettled(_record.CastingStored, _casting) &&
+                        IsSettled(_record.ClassicStored, _classic));
+                }
             }
 
             private bool IsSettled(bool stored, List<PlanFile> files)

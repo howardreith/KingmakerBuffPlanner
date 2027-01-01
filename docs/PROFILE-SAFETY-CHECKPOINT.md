@@ -69,6 +69,11 @@ a second running game during a replacement, an upgrade stopped before the mod
 folder was replaced, and backups that stay locked. Seven more tests failed on
 that code and pass now.
 
+A third review, of `0682a71..b4991b5`, found no blocker. It named four important
+and two minor defects, all in narrower windows of the same operations or in
+Classic saving. They are fixed, and the tests were extended to cover them. The
+last corrections were tested but not reviewed again.
+
 An interrupted replacement is now finished or undone at the next start. Two
 minor points stay as they are: the test launcher compares names, sizes and times
 of the player's plan folder (never contents) to prove that a run left it alone,
@@ -83,6 +88,8 @@ and two guarded lab scenarios log the ID of their disposable campaign.
   source. The manager application was not run.
 - The capital round trip uses a **simulated roster**. It was not a visit to the
   capital in the game.
+- The review tests build the state a crash would leave. The game process itself
+  was not killed in the middle of a write.
 - No native run: every guarded launch is refused until the owner closes the
   transaction `zhcn19-zh-auto-01`. **This is the remaining release check.**
 
