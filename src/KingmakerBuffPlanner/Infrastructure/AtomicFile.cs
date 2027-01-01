@@ -13,7 +13,13 @@ namespace KingmakerBuffPlanner.Infrastructure
         }
 
         // Exact bytes, written atomically (temporary file + replace/move).
-        internal static void WriteBytes(string path, byte[] bytes)
+        internal static void WriteBytes(string path, byte[] bytes) { Write(path, bytes, true); }
+
+        // The same, but only into an empty place: a file that appeared in the
+        // meantime is kept and the write fails.
+        internal static void WriteNewBytes(string path, byte[] bytes) { Write(path, bytes, false); }
+
+        private static void Write(string path, byte[] bytes, bool replace)
         {
             if (bytes == null) throw new ArgumentNullException("bytes");
             if (string.IsNullOrWhiteSpace(path)) throw new ArgumentException("A path is required.", "path");
@@ -41,7 +47,7 @@ namespace KingmakerBuffPlanner.Infrastructure
                     stream.Flush(true);
                 }
 
-                if (File.Exists(path)) File.Replace(temporary, path, null);
+                if (replace && File.Exists(path)) File.Replace(temporary, path, null);
                 else File.Move(temporary, path);
             }
             finally

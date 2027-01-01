@@ -1,0 +1,122 @@
+{
+  "schemaVersion": 5,
+  "campaignId": "campaign:other-never-opened",
+  "routines": [
+    {
+      "routineId": "long",
+      "name": "Long",
+      "assignments": [
+        {
+          "sourceId": "source-bulls",
+          "ability": {
+            "baseAbilityGuid": "a0000000000000000000000000000001",
+            "variantGuid": "",
+            "metamagicMask": 0,
+            "sourceKind": "Spellbook",
+            "specialSourceId": ""
+          },
+          "existingEffectPolicy": "SkipAlreadyActive",
+          "ignoredPresenceMarkers": [],
+          "castingAssignments": [
+            {
+              "assignmentId": "assignment-1",
+              "order": 0,
+              "casterUnitId": "unit-cleric",
+              "spellbookGuid": null,
+              "providerKey": null,
+              "targetUnitIds": [
+                "unit-t1"
+              ],
+              "enhancements": []
+            },
+            {
+              "assignmentId": "assignment-2",
+              "order": 1,
+              "casterUnitId": "unit-cleric",
+              "spellbookGuid": null,
+              "providerKey": null,
+              "targetUnitIds": [
+                "unit-t2"
+              ],
+              "enhancements": []
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "routineId": "important",
+      "name": "Important",
+      "assignments": [
+        {
+          "sourceId": "source-bulls",
+          "ability": {
+            "baseAbilityGuid": "a0000000000000000000000000000001",
+            "variantGuid": "",
+            "metamagicMask": 0,
+            "sourceKind": "Spellbook",
+            "specialSourceId": ""
+          },
+          "existingEffectPolicy": "SkipAlreadyActive",
+          "ignoredPresenceMarkers": [],
+          "castingAssignments": [
+            {
+              "assignmentId": "assignment-3",
+              "order": 0,
+              "casterUnitId": "unit-cleric",
+              "spellbookGuid": null,
+              "providerKey": null,
+              "targetUnitIds": [
+                "unit-bard"
+              ],
+              "enhancements": []
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "routineId": "short",
+      "name": "Short",
+      "assignments": []
+    }
+  ],
+  "providerPreferences": [
+    {
+      "providerKey": "provider-1",
+      "banned": false,
+      "priority": 1,
+      "maximumCasts": null
+    },
+    {
+      "providerKey": "provider-2",
+      "banned": false,
+      "priority": 2,
+      "maximumCasts": null
+    },
+    {
+      "providerKey": "provider-3",
+      "banned": false,
+      "priority": 3,
+      "maximumCasts": null
+    },
+    {
+      "providerKey": "provider-4",
+      "banned": false,
+      "priority": 4,
+      "maximumCasts": null
+    }
+  ],
+  "hiddenSourceIds": [],
+  "ui": {
+    "scale": 1.0,
+    "hotkey": "Ctrl+Shift+B"
+  },
+  "execution": {
+    "mode": "instant",
+    "allowAnimatedFallback": false,
+    "outOfCombatOnly": true,
+    "recastExisting": false,
+    "availabilityPolicy": "cast-available"
+  }
+}

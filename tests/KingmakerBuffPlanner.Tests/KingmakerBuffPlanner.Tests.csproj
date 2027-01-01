@@ -46,6 +46,8 @@
     <Compile Include="Program.cs" />
     <Compile Include="ProductionExecutionTests.cs" />
     <Compile Include="ProfileSafetyTests.cs" />
+    <Compile Include="ProfileUpgradeTests.cs" />
+    <Compile Include="StorageTestConstructors.cs" />
     <Compile Include="NativeDurationTests.cs" />
     <Compile Include="LocalizationTests.cs" />
     <Compile Include="LocalizationInputTests.cs" />
@@ -208,6 +210,15 @@
     <Compile Include="..\..\src\KingmakerBuffPlanner\Persistence\PlannerModeStore.cs"><Link>Persistence\PlannerModeStore.cs</Link></Compile>
     <Compile Include="..\..\src\KingmakerBuffPlanner\Persistence\CastingPlanMigrationService.cs"><Link>Persistence\CastingPlanMigrationService.cs</Link></Compile>
     <Compile Include="..\..\src\KingmakerBuffPlanner\Persistence\CastingPlanImporter.cs"><Link>Persistence\CastingPlanImporter.cs</Link></Compile>
+    <Compile Include="..\..\src\KingmakerBuffPlanner\Infrastructure\FileProbe.cs"><Link>Infrastructure\FileProbe.cs</Link></Compile>
+    <Compile Include="..\..\src\KingmakerBuffPlanner\Persistence\ProfileStorage.cs"><Link>Persistence\ProfileStorage.cs</Link></Compile>
+    <Compile Include="..\..\src\KingmakerBuffPlanner\Persistence\CampaignRecords.cs"><Link>Persistence\CampaignRecords.cs</Link></Compile>
+    <Compile Include="..\..\src\KingmakerBuffPlanner\Persistence\PlanBackups.cs"><Link>Persistence\PlanBackups.cs</Link></Compile>
+    <Compile Include="..\..\src\KingmakerBuffPlanner\Persistence\PlanFolder.cs"><Link>Persistence\PlanFolder.cs</Link></Compile>
+    <Compile Include="..\..\src\KingmakerBuffPlanner\Persistence\ProfileUpgrade.cs"><Link>Persistence\ProfileUpgrade.cs</Link></Compile>
+    <Compile Include="..\..\src\KingmakerBuffPlanner\Persistence\ProfileStorageStart.cs"><Link>Persistence\ProfileStorageStart.cs</Link></Compile>
+    <Compile Include="..\..\src\KingmakerBuffPlanner\Persistence\ProfileRecovery.cs"><Link>Persistence\ProfileRecovery.cs</Link></Compile>
+    <Compile Include="..\..\src\KingmakerBuffPlanner\UI\StoredPlansPanel.cs"><Link>UI\StoredPlansPanel.cs</Link></Compile>
     <Compile Include="..\..\src\KingmakerBuffPlanner\Infrastructure\AtomicFile.cs"><Link>Infrastructure\AtomicFile.cs</Link></Compile>
     <Compile Include="..\..\src\KingmakerBuffPlanner\Infrastructure\Hashing.cs"><Link>Infrastructure\Hashing.cs</Link></Compile>
     <Compile Include="..\..\src\KingmakerBuffPlanner\UI\PlannerSetupModel.cs"><Link>UI\PlannerSetupModel.cs</Link></Compile>

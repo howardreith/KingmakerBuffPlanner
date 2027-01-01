@@ -26,8 +26,8 @@ namespace KingmakerBuffPlanner.UI
                     return retained;
                 if (log != null)
                     log("[KBP-WORKSPACE] campaign identity changed;retained=" +
-                        retained.CampaignId + ";current=" + campaignId +
-                        ";dirty=" + retained.IsDirty +
+                        Persistence.CastingPlanRepository.CampaignMark(retained.CampaignId) + ";current=" +
+                        Persistence.CastingPlanRepository.CampaignMark(campaignId) + ";dirty=" + retained.IsDirty +
                         ";switching to the matching candidate binding; " +
                         "unsaved retained intent is NOT relabeled.");
                 return create(campaignId);

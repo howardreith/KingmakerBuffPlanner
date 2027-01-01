@@ -1,0 +1,285 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using KingmakerBuffPlanner.Domain.Authoring;
+using KingmakerBuffPlanner.Domain.Planning;
+using KingmakerBuffPlanner.Infrastructure;
+
+namespace KingmakerBuffPlanner.Persistence
+{
+    // A copy of one campaign's plan that the player can choose.
+    public sealed class PlanCandidate
+    {
+        internal PlanCandidate(string directory, bool imported, PlanFamily family, bool fromBackup,
+            string sha256, DateTime written, string counts, int castings)
+        {
+            Directory = directory;
+            Imported = imported;
+            Family = family;
+            FromBackup = fromBackup;
+            Sha256 = sha256;
+            Written = written;
+            Counts = counts;
+            Castings = castings;
+        }
+
+        internal string Directory { get; private set; }
+        internal string Sha256 { get; private set; }
+        // From the Import folder; otherwise kept by the planner itself.
+        public bool Imported { get; private set; }
+        public PlanFamily Family { get; private set; }
+        // The plan file itself was unreadable or missing there.
+        public bool FromBackup { get; private set; }
+        public DateTime Written { get; private set; }
+        // Castings per routine, in the plan's own order.
+        public string Counts { get; private set; }
+        public int Castings { get; private set; }
+    }
+
+    // The player's own choices about stored plans: use a copy, keep the
+    // current plan, or begin a new one. Nothing here runs by itself. What is
+    // replaced is preserved first, and a replacement counts as done only after
+    // it was read back.
+    internal sealed class ProfileRecovery
+    {
+        private const int ImportDepth = 4;
+        private readonly ProfileStorage _storage;
+
+        internal ProfileRecovery(ProfileStorage storage)
+        {
+            if (storage == null) throw new ArgumentNullException("storage");
+            _storage = storage;
+        }
+
+        // How many folders under Import hold files of this campaign that no
+        // reader accepts (damaged, or written by a newer planner).
+        internal int UnusableImports { get; private set; }
+        // Import holds plans, but of another campaign: they are never used here.
+        internal bool OtherCampaignImports { get; private set; }
+
+        internal IReadOnlyList<PlanCandidate> Find(string campaignId)
+        {
+            var found = new List<PlanCandidate>();
+            UnusableImports = 0;
+            OtherCampaignImports = false;
+            if (!_storage.IsDurable) return found;
+            string campaign = CastingPlanRepository.CampaignHashFor(campaignId);
+            string current = ContentOf(new CastingPlanRepository(_storage).GetProfilePath(campaignId));
+            foreach (string directory in Folders(_storage.ImportDirectory, ImportDepth))
+                Consider(directory, true, campaignId, campaign, current, found);
+            foreach (string directory in Folders(_storage.RecoveryDirectory, 2))
+                Consider(directory, false, campaignId, campaign, current, found);
+            return found.OrderByDescending(value => value.Imported).ThenByDescending(value => value.Written).ToList();
+        }
+
+        private void Consider(string directory, bool imported, string campaignId, string campaign, string current,
+            List<PlanCandidate> found)
+        {
+            PlanFolder folder;
+            try
+            {
+                folder = PlanFolder.Read(directory, campaign);
+                if (imported && Directory.GetFiles(directory).Select(path => PlanFile.Describe(Path.GetFileName(path),
+                        null, DateTime.MinValue)).Any(file => file != null && file.CampaignHash != null &&
+                        file.CampaignHash != campaign)) OtherCampaignImports = true;
+            }
+            catch (Exception) { return; }
+            if (folder.Files.All(file => file.Kind == PlanFileKind.Review)) return;
+            PlanCandidate candidate = Evaluate(folder, directory, imported, campaignId, campaign);
+            if (candidate == null)
+            {
+                if (imported) UnusableImports++;
+                return;
+            }
+            if (candidate.Sha256 != current && found.All(value => value.Sha256 != candidate.Sha256)) found.Add(candidate);
+        }
+
+        private static PlanCandidate Evaluate(PlanFolder folder, string directory, bool imported, string campaignId,
+            string campaign)
+        {
+            List<PlanFile> casting = folder.Of(campaign, PlanFileKind.Casting);
+            if (casting.Count != 0)
+            {
+                CastingPlanLoadResult loaded = new CastingPlanRepository(ProfileStorage.CopyAt(directory)).Load(campaignId);
+                if (loaded.Profile == null) return null;
+                PlanFile file = casting.FirstOrDefault(value => string.Equals(value.Name,
+                    Path.GetFileName(loaded.SourcePath), StringComparison.OrdinalIgnoreCase));
+                return file == null || file.Bytes == null ? null : new PlanCandidate(directory, imported, PlanFamily.Casting,
+                    file.Backup != 0, file.Sha256, file.Written, CastingPlanRepository.RoutineCounts(loaded.Profile),
+                    loaded.Profile.Castings.Count);
+            }
+            List<PlanFile> classic = folder.Of(campaign, PlanFileKind.Classic);
+            // A newer classic plan is never passed over for an older backup.
+            if (classic.Any(file => file.Bytes == null || (file.Backup == 0 && ProfileRepository.IsNewer(file.Bytes))))
+                return null;
+            PlanFile plan = classic.FirstOrDefault(file => ProfileRepository.IsReadable(file.Bytes, campaignId));
+            if (plan == null) return null;
+            BuffPlannerProfile profile = ProfileRepository.ReadForImport(
+                ProfileRepository.DecodeFileText(plan.Bytes), campaignId);
+            int[] counts = profile.Routines.Select(routine => routine.Assignments.Sum(value =>
+                value.CastingAssignments.Count)).ToArray();
+            return new PlanCandidate(directory, imported, PlanFamily.Classic, plan.Backup != 0, plan.Sha256,
+                plan.Written, string.Join("/", counts.Select(value => value.ToString()).ToArray()), counts.Sum());
+        }
+
+        // Replaces the campaign's plan with the chosen copy. unsaved is work of
+        // the open planner that could not be saved; it is kept as a file too.
+        // Returns null on success, otherwise a reason; then the earlier files
+        // are back in place.
+        internal string Use(string campaignId, PlanCandidate candidate,
+            IDictionary<string, CastGroupingKind> groupings = null, CastingPlanProfile unsaved = null)
+        {
+            if (candidate == null) return "no-copy";
+            string campaign = CastingPlanRepository.CampaignHashFor(campaignId);
+            return Guarded("use-copy", () =>
+            {
+                // From here on the player's folder may change without effect.
+                PlanFolder offered = PlanFolder.Read(candidate.Directory, campaign);
+                if (offered.Files.All(file => file.Sha256 != candidate.Sha256)) return "copy-changed";
+                string kept = PlanFolder.Preserve(_storage, candidate.Imported ? "import" : "chosen", offered.Files);
+                byte[] plan;
+                if (candidate.Family == PlanFamily.Casting)
+                    plan = offered.Files.First(file => file.Sha256 == candidate.Sha256).Bytes;
+                else
+                    plan = Convert(campaignId, offered.Files.First(file => file.Sha256 == candidate.Sha256).Bytes, groupings);
+                if (plan == null) return "classic-conversion-failed";
+                List<PlanFile> backups = candidate.Family != PlanFamily.Casting ? new List<PlanFile>()
+                    : offered.Of(campaign, PlanFileKind.Casting).Where(file => file.Backup != 0 &&
+                        file.Sha256 != candidate.Sha256 && CastingPlanRepository.IsReadable(file.Bytes, campaignId)).ToList();
+                PlanFile review = new CastingReviewStore(ProfileStorage.CopyAt(kept)).Load(campaignId).Warning.Length == 0
+                    ? offered.Of(campaign, PlanFileKind.Review).FirstOrDefault() : null;
+                PlanFile classic = offered.Of(campaign, PlanFileKind.Classic).FirstOrDefault(file => file.Backup == 0 &&
+                    file.Bytes != null && ProfileRepository.IsReadable(file.Bytes, campaignId));
+                return Replace(campaignId, campaign, plan, backups, review, classic, unsaved);
+            });
+        }
+
+        // An intentionally empty plan, stored like any other: what was there
+        // before is preserved and no old plan is brought back by itself.
+        internal string StartNew(string campaignId, CastingPlanProfile unsaved = null)
+        {
+            return Guarded("start-new", () => Replace(campaignId, CastingPlanRepository.CampaignHashFor(campaignId),
+                new System.Text.UTF8Encoding(false).GetBytes(CastingPlanRepository.TextOf(
+                    CastingPlanProfile.CreateDefault(campaignId))), new List<PlanFile>(), null, null, unsaved));
+        }
+
+        // The stored plan stays; the differing old copy is not news any more.
+        internal void KeepCurrent(string campaignId)
+        {
+            _storage.Settle(CastingPlanRepository.CampaignHashFor(campaignId), false);
+        }
+
+        private string Guarded(string action, Func<string> run)
+        {
+            string result;
+            if (!_storage.IsDurable) result = "storage-unavailable";
+            else
+            {
+                try { result = run(); }
+                catch (Exception exception) { result = exception.GetType().Name; }
+            }
+            _storage.Log("[KBP-STORAGE] " + action + ";result=" + (result ?? "done") + ".");
+            return result;
+        }
+
+        private string Replace(string campaignId, string campaign, byte[] plan, List<PlanFile> backups,
+            PlanFile review, PlanFile classic, CastingPlanProfile unsaved)
+        {
+            if (!CastingPlanRepository.IsReadable(plan, campaignId)) return "copy-unreadable";
+            string directory = _storage.SettingsDirectory;
+            Directory.CreateDirectory(directory);
+            PlanFolder before = PlanFolder.Read(directory, campaign);
+            if (before.Files.Any(file => file.Bytes == null)) return "current-plan-unreachable";
+            if (unsaved != null)
+                PlanFolder.Preserve(_storage, "unsaved", new[] { PlanFile.Describe(
+                    "kingmaker-buff-planner-casting-" + campaign + ".json",
+                    new System.Text.UTF8Encoding(false).GetBytes(CastingPlanRepository.TextOf(unsaved)), DateTime.UtcNow) });
+            if (before.Files.Count != 0) PlanFolder.Preserve(_storage, "replaced", before.Files);
+            // Another writer since the copy was made: nothing is replaced.
+            PlanFolder now = PlanFolder.Read(directory, campaign);
+            if (!Same(before, now)) return "current-plan-changed";
+            string primary = Path.Combine(directory, "kingmaker-buff-planner-casting-" + campaign + ".json");
+            try
+            {
+                for (int index = 1; index <= 3; index++)
+                {
+                    PlanFile backup = backups.FirstOrDefault(file => file.Backup == index);
+                    string path = primary + ".bak" + index;
+                    if (backup != null) AtomicFile.WriteBytes(path, backup.Bytes);
+                    else if (File.Exists(path)) File.Delete(path);
+                }
+                if (review != null && review.Bytes != null)
+                    AtomicFile.WriteBytes(_storage.PathOf("kingmaker-buff-planner-review-" + campaign + ".json"), review.Bytes);
+                string classicPath = _storage.PathOf("kingmaker-buff-planner-" + campaign + ".json");
+                if (classic != null && FileProbe.File(classicPath) == PathPresence.Missing)
+                    AtomicFile.WriteNewBytes(classicPath, classic.Bytes);
+                // The plan itself comes last: until then the earlier one is used.
+                AtomicFile.WriteBytes(primary, plan);
+                CastingPlanLoadResult stored = new CastingPlanRepository(_storage).Load(campaignId);
+                if (stored.Status != CastingPlanLoadStatus.Loaded || ContentOf(primary) != Hashing.Sha256Bytes(plan))
+                    throw new InvalidDataException("stored-plan-differs");
+            }
+            catch (Exception exception)
+            {
+                Restore(directory, campaign, before);
+                return "not-stored:" + exception.GetType().Name;
+            }
+            _storage.Settle(campaign, true);
+            return null;
+        }
+
+        private static void Restore(string directory, string campaign, PlanFolder before)
+        {
+            foreach (PlanFile file in PlanFolder.Read(directory, campaign).Files)
+                if (before.Files.All(value => value.Name != file.Name)) File.Delete(Path.Combine(directory, file.Name));
+            foreach (PlanFile file in before.Files)
+                if (!PlanFolder.Holds(Path.Combine(directory, file.Name), file))
+                    AtomicFile.WriteBytes(Path.Combine(directory, file.Name), file.Bytes);
+        }
+
+        private static bool Same(PlanFolder left, PlanFolder right)
+        {
+            return left.Files.Select(file => file.Name + file.Sha256).SequenceEqual(
+                right.Files.Select(file => file.Name + file.Sha256));
+        }
+
+        // The ordinary validated classic import, in a folder of its own.
+        private byte[] Convert(string campaignId, byte[] classic, IDictionary<string, CastGroupingKind> groupings)
+        {
+            string work = Path.Combine(_storage.Root, "Work-" + Guid.NewGuid().ToString("N").Substring(0, 12));
+            try
+            {
+                ProfileStorage scratch = ProfileStorage.Sandbox(work);
+                Directory.CreateDirectory(scratch.SettingsDirectory);
+                AtomicFile.WriteNewBytes(new ProfileRepository(scratch).GetProfilePath(campaignId), classic);
+                CastingMigrationResult result = new CastingPlanMigrationService(scratch).Migrate(campaignId, groupings);
+                return result.Status == CastingMigrationStatus.Migrated
+                    ? File.ReadAllBytes(new CastingPlanRepository(scratch).GetProfilePath(campaignId)) : null;
+            }
+            finally
+            {
+                if (Directory.Exists(work)) Directory.Delete(work, true);
+            }
+        }
+
+        private static string ContentOf(string path)
+        {
+            try { return Hashing.Sha256Bytes(File.ReadAllBytes(path)); }
+            catch (Exception) { return null; }
+        }
+
+        // The folder and those below it; links are not followed.
+        private static IEnumerable<string> Folders(string root, int depth)
+        {
+            if (FileProbe.Directory(root) != PathPresence.Present || FileProbe.IsLink(root)) yield break;
+            yield return root;
+            if (depth == 0) yield break;
+            string[] below;
+            try { below = Directory.GetDirectories(root); }
+            catch (Exception) { yield break; }
+            foreach (string directory in below.OrderBy(value => value, StringComparer.OrdinalIgnoreCase))
+                foreach (string inner in Folders(directory, depth - 1)) yield return inner;
+        }
+    }
+}

@@ -15,34 +15,37 @@ namespace KingmakerBuffPlanner.Persistence
     }
 
     // The deliberate, player-chosen planner mode (UMM settings panel). It is
-    // stored beside the profiles in UserSettings, which installation and
-    // rollback preserve. Everyday-use v1.2: the casting-first graph is the
+    // stored beside the plans (ProfileStorage). Everyday-use v1.2: the casting-first graph is the
     // default and the only normal authoring route, so an absent store means
     // CastingFirst. An explicit "classic" value is honored during the
     // bounded Classic retirement (recovery/migration), never as the
     // ordinary new-install experience.
-    public sealed class PlannerModeStore
+    public sealed partial class PlannerModeStore
     {
         internal const int SchemaVersion = 1;
         internal const string FileName = "planner-mode.json";
-        private readonly string _settingsDirectory;
+        private readonly ProfileStorage _storage;
 
-        public PlannerModeStore(string modPath)
+        public PlannerModeStore(ProfileStorage storage)
         {
-            if (string.IsNullOrWhiteSpace(modPath) || !Path.IsPathRooted(modPath))
-                throw new ArgumentException("Absolute mod path is required.", "modPath");
-            _settingsDirectory = Path.Combine(Path.GetFullPath(modPath), "UserSettings");
+            if (storage == null) throw new ArgumentNullException("storage");
+            _storage = storage;
         }
 
         public string FilePath
         {
-            get { return Path.Combine(_settingsDirectory, FileName); }
+            get { return _storage.PathOf(FileName); }
         }
 
         public PlannerMode Load(out string warning)
         {
             warning = string.Empty;
-            if (!File.Exists(FilePath)) return PlannerMode.CastingFirst;
+            if (!_storage.IsAvailable)
+            {
+                warning = "planner-mode-ignored:storage-unavailable";
+                return PlannerMode.CastingFirst;
+            }
+            if (FileProbe.File(FilePath) == PathPresence.Missing) return PlannerMode.CastingFirst;
             try
             {
                 JObject root = JObject.Parse(File.ReadAllText(FilePath));
@@ -74,7 +77,8 @@ namespace KingmakerBuffPlanner.Persistence
             // unknown mode, unreadable) is never replaced: the toggle
             // reports why and the file keeps its bytes. An explicit classic
             // value is a successful read and may be deliberately changed.
-            if (File.Exists(FilePath))
+            _storage.RequireWritable();
+            if (FileProbe.File(FilePath) != PathPresence.Missing)
             {
                 string refused;
                 Load(out refused);
@@ -87,7 +91,7 @@ namespace KingmakerBuffPlanner.Persistence
                 { "schemaVersion", SchemaVersion },
                 { "mode", mode == PlannerMode.CastingFirst ? "casting-first" : "classic" }
             };
-            Directory.CreateDirectory(_settingsDirectory);
+            Directory.CreateDirectory(_storage.SettingsDirectory);
             AtomicFile.WriteUtf8(FilePath, root.ToString(Formatting.Indented));
         }
     }

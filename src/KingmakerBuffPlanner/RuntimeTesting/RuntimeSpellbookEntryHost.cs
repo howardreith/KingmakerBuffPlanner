@@ -160,9 +160,9 @@ namespace KingmakerBuffPlanner.RuntimeTesting
                 _spellbookRecord.OpenSpellsVirtualKey = 0x41 + (binding.Key - KeyCode.A);
                 CastingWorkspaceInputs inputs = BuffPlannerUiRoot.CastingWorkspaceFreshInputsForRuntime();
                 string campaign = Kingmaker.Game.Instance.Player.GameId;
-                _spellbookRecord.DocumentBefore = new CastingWorkspaceSession(_modEntry.Path, campaign,
+                _spellbookRecord.DocumentBefore = new CastingWorkspaceSession(_storage, campaign,
                     new DisabledCastingDispatchBoundary()).DocumentIntentSignature();
-                _spellbookProfilePath = new CastingPlanRepository(_modEntry.Path).GetProfilePath(campaign);
+                _spellbookProfilePath = new CastingPlanRepository(_storage).GetProfilePath(campaign);
                 _spellbookRecord.ProfileBeforeSha256 = SpellbookFileHash(_spellbookProfilePath);
                 _spellbookRecord.ResourcesBefore = ProblemResources(inputs);
                 _spellbookRecord.EffectsBefore = ProblemEffects(inputs);
@@ -443,10 +443,10 @@ namespace KingmakerBuffPlanner.RuntimeTesting
             try
             {
                 string campaign = Kingmaker.Game.Instance.Player.GameId;
-                _spellbookRecord.DocumentAfter = new CastingWorkspaceSession(_modEntry.Path, campaign,
+                _spellbookRecord.DocumentAfter = new CastingWorkspaceSession(_storage, campaign,
                     new DisabledCastingDispatchBoundary()).DocumentIntentSignature();
                 _spellbookRecord.ProfileAfterSha256 = SpellbookFileHash(_spellbookProfilePath ??
-                    new CastingPlanRepository(_modEntry.Path).GetProfilePath(campaign));
+                    new CastingPlanRepository(_storage).GetProfilePath(campaign));
                 CastingWorkspaceInputs after = BuffPlannerUiRoot.CastingWorkspaceFreshInputsForRuntime();
                 _spellbookRecord.ResourcesAfter = ProblemResources(after);
                 _spellbookRecord.EffectsAfter = ProblemEffects(after);

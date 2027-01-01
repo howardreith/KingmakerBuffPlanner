@@ -14,7 +14,9 @@ namespace KingmakerBuffPlanner.Persistence
         LegacyAbsent,
         LegacyUnreadable,
         CandidateUnusable,
-        NewerCandidateRefused
+        NewerCandidateRefused,
+        // The classic plan itself is gone and only backups of it are left.
+        LegacyBackupsOnly
     }
 
     public sealed class CastingMigrationResult
@@ -71,19 +73,21 @@ namespace KingmakerBuffPlanner.Persistence
         public IDictionary<string, CastGroupingKind> Groupings { get; private set; }
     }
 
-    public sealed class CastingPlanMigrationService
+    public sealed partial class CastingPlanMigrationService
     {
         private readonly CastingPlanImporter _importer = new CastingPlanImporter();
         private readonly CastingPlanRepository _candidateRepository;
         private readonly ProfileRepository _legacyRepository;
 
-        public CastingPlanMigrationService(string modPath)
+        public CastingPlanMigrationService(ProfileStorage storage)
         {
-            if (string.IsNullOrWhiteSpace(modPath) || !Path.IsPathRooted(modPath))
-                throw new ArgumentException("Absolute mod path is required.", "modPath");
-            _candidateRepository = new CastingPlanRepository(modPath);
-            _legacyRepository = new ProfileRepository(modPath);
+            if (storage == null) throw new ArgumentNullException("storage");
+            _storage = storage;
+            _candidateRepository = new CastingPlanRepository(storage);
+            _legacyRepository = new ProfileRepository(storage);
         }
+
+        private readonly ProfileStorage _storage;
 
         public CastingMigrationResult Migrate(
             string campaignId,
@@ -97,10 +101,18 @@ namespace KingmakerBuffPlanner.Persistence
             if (string.IsNullOrWhiteSpace(campaignId))
                 throw new ArgumentException("Exact campaign ID is required.", "campaignId");
             string legacyPath = _legacyRepository.GetProfilePath(campaignId);
-            if (!File.Exists(legacyPath))
+            if (!_storage.IsAvailable || FileProbe.File(legacyPath) == PathPresence.Missing)
+            {
+                PlanHold hold = _storage.HoldFor(
+                    CastingPlanRepository.CampaignHashFor(campaignId), PlanFamily.Classic);
+                bool backups = _legacyRepository.AnyBackup(legacyPath);
                 return new CastingMigrationResult(
-                    CastingMigrationStatus.LegacyAbsent, null, string.Empty,
-                    string.Empty, string.Empty, string.Empty);
+                    backups ? CastingMigrationStatus.LegacyBackupsOnly
+                        : hold == PlanHold.None ? CastingMigrationStatus.LegacyAbsent
+                        : CastingMigrationStatus.LegacyUnreadable, null, string.Empty,
+                    string.Empty, string.Empty, backups ? "classic-plan-missing" : hold == PlanHold.None
+                        ? string.Empty : "held:" + hold);
+            }
             string legacyBytes;
             string legacyHash;
             byte[] legacyRaw;
@@ -116,7 +128,7 @@ namespace KingmakerBuffPlanner.Persistence
             {
                 return new CastingMigrationResult(
                     CastingMigrationStatus.LegacyUnreadable, null, string.Empty,
-                    string.Empty, string.Empty, "unreadable:" + exception.Message);
+                    string.Empty, string.Empty, "unreadable:" + exception.GetType().Name);
             }
             BuffPlannerProfile legacy;
             try

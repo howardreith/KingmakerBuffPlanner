@@ -89,7 +89,7 @@ namespace KingmakerBuffPlanner.RuntimeTesting
             if (removalBook == null || spentBook == null || removedSpell == null || keptSpell == null)
                 return "removal:native-book-or-spell-unresolved";
             // Author the dependent castings through the production boundary.
-            var earlier = new CastingWorkspaceSession(_modEntry.Path, campaign,
+            var earlier = new CastingWorkspaceSession(_storage, campaign,
                 new DisabledCastingDispatchBoundary());
             PlannedCasting keptCasting = RemovalCasting(inputs, RemovalSpentImportant, "important", kept);
             var authored = new List<PlannedCasting>
@@ -269,7 +269,7 @@ namespace KingmakerBuffPlanner.RuntimeTesting
                     ? null : Kingmaker.Game.Instance.Player.GameId;
                 CastingWorkspaceInputs inputs = BuffPlannerUiRoot.CastingWorkspaceFreshInputsForRuntime();
                 if (campaign == null || inputs == null) return FinishRemovalScenario("removal:no-campaign-or-inputs");
-                var earlier = new CastingWorkspaceSession(_modEntry.Path, campaign, new DisabledCastingDispatchBoundary());
+                var earlier = new CastingWorkspaceSession(_storage, campaign, new DisabledCastingDispatchBoundary());
                 if (earlier.Document.Castings.Count != 0)
                     return FinishRemovalScenario("cold-seed:plan-already-held:" + earlier.Document.Castings.Count);
                 PlannedCasting seed = ColdSeedCasting(inputs, "long", new HashSet<string>(StringComparer.Ordinal));
@@ -441,7 +441,7 @@ namespace KingmakerBuffPlanner.RuntimeTesting
             _physicalRecord.RemovalForgottenAdmission = omitted == null ? "not-omitted"
                 : PhysicalWorkspaceRecord.StateOf(omitted.Readiness, omitted.Reasons);
             string campaign = Kingmaker.Game.Instance.Player.GameId;
-            var stored = new CastingWorkspaceSession(_modEntry.Path, campaign, new DisabledCastingDispatchBoundary());
+            var stored = new CastingWorkspaceSession(_storage, campaign, new DisabledCastingDispatchBoundary());
             foreach (PlannedCasting casting in stored.Document.Castings)
                 _physicalRecord.RemovalStored.Add(casting.CastingId);
             // Every casting the press did not remove keeps its saved intent
@@ -503,7 +503,7 @@ namespace KingmakerBuffPlanner.RuntimeTesting
             order = new Dictionary<string, List<string>>(StringComparer.Ordinal);
             try
             {
-                string path = new CastingPlanRepository(_modEntry.Path).GetProfilePath(campaign);
+                string path = new CastingPlanRepository(_storage).GetProfilePath(campaign);
                 JArray castings = JObject.Parse(File.ReadAllText(path))["castings"] as JArray;
                 if (castings == null) return false;
                 var placed = new List<KeyValuePair<string, JObject>>();

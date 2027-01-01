@@ -1,6 +1,7 @@
 using System;
 using KingmakerBuffPlanner.GameAdapters;
 using KingmakerBuffPlanner.Infrastructure;
+using KingmakerBuffPlanner.Persistence;
 using KingmakerBuffPlanner.RuntimeTesting;
 using UnityModManagerNet;
 using KingmakerBuffPlanner.UI;
@@ -14,6 +15,7 @@ namespace KingmakerBuffPlanner
         private static ModLog _log;
         private static RuntimeTestHost _runtimeTest;
         private static string _modPath;
+        private static ProfileStorage _storage;
         private static bool _enabled;
         // The mod manager's own toggle; the runtime qualification never
         // enables a planner the manager has disabled.
@@ -63,6 +65,11 @@ namespace KingmakerBuffPlanner
             _log.Info("[KBP-BOOT] Main.Load entered; assembly=" +
                 typeof(Main).Assembly.FullName + ";modEntry.Enabled=" + modEntry.Enabled + ".");
             _modPath = modEntry.Path;
+            // Before anything can read a plan: a test run never touches the
+            // player's own plans (ProfileStorageStart).
+            string[] arguments = Environment.GetCommandLineArgs();
+            _storage = ProfileStorageStart.Open(arguments, RuntimeTestProtocol.ActivationFlag, _modPath,
+                () => Application.persistentDataPath, message => _log.Info(message));
             modEntry.OnToggle = OnToggle;
             modEntry.OnUnload = OnUnload;
             modEntry.OnUpdate = OnUpdate;
@@ -98,8 +105,9 @@ namespace KingmakerBuffPlanner
                     "planner opening remains available from the HUD.", exception);
             }
             _runtimeTest = RuntimeTestHost.TryCreate(
-                Environment.GetCommandLineArgs(),
+                arguments,
                 modEntry,
+                _storage,
                 _log);
             _log.Info("[KBP-BOOT] Main.Load exited;version=" + BuildInfo.Version +
                 ";commit=" + BuildInfo.Commit + ";result=true.");
@@ -232,7 +240,7 @@ namespace KingmakerBuffPlanner
             {
                 try
                 {
-                    BuffPlannerUiRoot.Ensure(_modPath, _log);
+                    BuffPlannerUiRoot.Ensure(_modPath, _storage, _log);
                     if (hotkeyDown)
                     {
                         _hotkeyKeydownCount++;
@@ -281,6 +289,11 @@ namespace KingmakerBuffPlanner
             {
                 _log.Error("[KBP-MODE] planner mode panel failed.", exception);
             }
+            try { DrawStoredPlans(); }
+            catch (Exception exception)
+            {
+                _log.Error("[KBP-STORAGE] saved plans panel failed.", exception);
+            }
             try
             {
                 _lastSnapshot = BuffPlannerUiRoot.GetSnapshot();
@@ -321,6 +334,54 @@ namespace KingmakerBuffPlanner
                     KingmakerBuffPlanner.Persistence.PlannerMode.CastingFirst) ??
                     PlannerSettingsText.Switched(PlannerHotkey.Binding);
             if (!string.IsNullOrEmpty(_modeMessage)) GUILayout.Label(_modeMessage, _settingsLabel);
+        }
+
+        // StoredPlansPanel decides; this only draws it. An action runs in the
+        // event of its click, so the layout may change: the page is redrawn.
+        private static void DrawStoredPlans()
+        {
+            StoredPlansPanel panel = BuffPlannerUiRoot.StoredPlans;
+            if (panel == null) return;
+            if (Event.current.type == EventType.Layout) panel.Show();
+            GUILayout.Label(PlannerText.Get("storage.panel.heading"), _settingsLabel);
+            if (panel.Current != null) GUILayout.Label(panel.Current, _settingsLabel);
+            Action clicked = null;
+            if (panel.HasFolders)
+            {
+                GUILayout.Label(PlannerText.Get("storage.panel.folder", panel.PlansFolder), _settingsLabel);
+                GUILayout.BeginHorizontal();
+                if (StorageButton("storage.button.plans")) clicked = () => Application.OpenURL(panel.PlansFolder);
+                if (StorageButton("storage.button.import")) clicked = () => Application.OpenURL(panel.ImportFolder);
+                if (panel.OffersChoices && StorageButton("storage.button.look")) clicked = panel.Look;
+                if (panel.OffersChoices && StorageButton("storage.button.new")) clicked = panel.AskNew;
+                if (panel.OffersKeep && StorageButton("storage.button.keep")) clicked = panel.Keep;
+                GUILayout.EndHorizontal();
+                foreach (PlanCandidate candidate in panel.Candidates)
+                {
+                    PlanCandidate offered = candidate;
+                    GUILayout.BeginHorizontal();
+                    if (StorageButton("storage.button.use")) clicked = () => panel.Choose(offered);
+                    GUILayout.Label(StoredPlansPanel.Describe(candidate), _settingsLabel);
+                    GUILayout.EndHorizontal();
+                }
+            }
+            if (panel.Question != null)
+            {
+                GUILayout.Label(panel.Question, _settingsLabel);
+                GUILayout.BeginHorizontal();
+                if (StorageButton("storage.button.confirm")) clicked = () => panel.Confirm();
+                if (StorageButton("storage.button.cancel")) clicked = panel.Cancel;
+                GUILayout.EndHorizontal();
+            }
+            if (!string.IsNullOrEmpty(panel.Message)) GUILayout.Label(panel.Message, _settingsLabel);
+            if (clicked == null) return;
+            clicked();
+            GUIUtility.ExitGUI();
+        }
+
+        private static bool StorageButton(string key)
+        {
+            return GUILayout.Button(PlannerText.Get(key), _languageButton, GUILayout.ExpandWidth(false));
         }
 
         private static bool OnUnload(UnityModManager.ModEntry modEntry)

@@ -14,8 +14,9 @@ namespace KingmakerBuffPlanner.Persistence
     public sealed class ProfileLoadResult
     {
         internal ProfileLoadResult(BuffPlannerProfile profile, bool recovered, bool migrated, string sourcePath, string warning,
-            string primarySha256 = null)
+            string primarySha256 = null, PlanHold hold = PlanHold.None)
         {
+            Hold = hold;
             Profile = profile;
             RecoveredFromBackup = recovered;
             Migrated = migrated;
@@ -29,6 +30,9 @@ namespace KingmakerBuffPlanner.Persistence
         // default (the casting-first import binds the in-memory plan to it).
         public string PrimarySha256 { get; private set; }
 
+        // Why no plan is shown although this is no new campaign.
+        public PlanHold Hold { get; private set; }
+
         public BuffPlannerProfile Profile { get; private set; }
         public bool RecoveredFromBackup { get; private set; }
         public bool Migrated { get; private set; }
@@ -36,29 +40,35 @@ namespace KingmakerBuffPlanner.Persistence
         public string Warning { get; private set; }
     }
 
-    public sealed class ProfileRepository
+    public sealed partial class ProfileRepository
     {
         private const int BackupCount = 3;
+        private readonly ProfileStorage _storage;
         private readonly string _settingsDirectory;
 
-        public ProfileRepository(string modPath)
+        public ProfileRepository(ProfileStorage storage)
         {
-            if (string.IsNullOrWhiteSpace(modPath) || !Path.IsPathRooted(modPath))
-                throw new ArgumentException("Absolute mod path is required.", "modPath");
-            _settingsDirectory = Path.Combine(Path.GetFullPath(modPath), "UserSettings");
+            if (storage == null) throw new ArgumentNullException("storage");
+            _storage = storage;
+            _settingsDirectory = storage.SettingsDirectory;
         }
 
         public ProfileLoadResult Load(string campaignId)
         {
             RequireCampaign(campaignId);
+            if (!_storage.IsAvailable)
+                return new ProfileLoadResult(BuffPlannerProfile.CreateDefault(campaignId), false, false,
+                    string.Empty, string.Empty, null, PlanHold.StorageUnavailable);
             string primary = GetProfilePath(campaignId);
             var attempts = new List<string> { primary };
             for (int i = 1; i <= BackupCount; i++) attempts.Add(BackupPath(primary, i));
             string warning = string.Empty;
+            bool sawAny = false;
             for (int i = 0; i < attempts.Count; i++)
             {
                 string path = attempts[i];
-                if (!File.Exists(path)) continue;
+                if (FileProbe.File(path) == PathPresence.Missing) continue;
+                sawAny = true;
                 try
                 {
                     bool migrated;
@@ -77,7 +87,29 @@ namespace KingmakerBuffPlanner.Persistence
                 }
             }
             return new ProfileLoadResult(BuffPlannerProfile.CreateDefault(campaignId), false, false,
-                string.Empty, warning);
+                string.Empty, warning, null, sawAny ? PlanHold.None
+                    : _storage.HoldFor(CampaignHash(campaignId), PlanFamily.Classic));
+        }
+
+        internal static bool IsReadable(byte[] raw, string campaignId)
+        {
+            try
+            {
+                ReadForImport(DecodeFileText(raw), campaignId);
+                return true;
+            }
+            catch (Exception) { return false; }
+        }
+
+        internal static bool IsNewer(byte[] raw)
+        {
+            try
+            {
+                JToken schema = JObject.Parse(DecodeFileText(raw))["schemaVersion"];
+                return schema != null && schema.Type == JTokenType.Integer &&
+                    (long)schema > BuffPlannerProfile.CurrentSchemaVersion;
+            }
+            catch (Exception) { return false; }
         }
 
         // The rotating .bak chain is overwritten by ordinary saves; a schema
@@ -112,17 +144,28 @@ namespace KingmakerBuffPlanner.Persistence
         public void Save(BuffPlannerProfile profile)
         {
             Validate(profile, profile == null ? null : profile.CampaignId);
-            Directory.CreateDirectory(_settingsDirectory);
             string path = GetProfilePath(profile.CampaignId);
+            PathPresence presence = _storage.IsAvailable ? FileProbe.File(path) : PathPresence.Missing;
+            PlanHold hold = presence == PathPresence.Missing && !AnyBackup(path)
+                ? _storage.HoldFor(CampaignHash(profile.CampaignId), PlanFamily.Classic) : PlanHold.None;
+            if (hold != PlanHold.None || presence == PathPresence.Unreachable)
+            {
+                LastSaveRefusal = "classic-plan-held:" +
+                    (hold == PlanHold.None ? PlanHold.OldCopyUnreachable : hold);
+                return;
+            }
+            _storage.RequireWritable();
+            Directory.CreateDirectory(_settingsDirectory);
             string json = Serialize(profile);
-            if (File.Exists(path))
+            if (presence == PathPresence.Present)
             {
                 string previous = File.ReadAllText(path);
                 try
                 {
                     bool migrated;
                     Deserialize(previous, profile.CampaignId, out migrated);
-                    RotateBackups(path, previous);
+                    PlanBackups.Rotate(path, BackupCount, previous,
+                        text => IsReadable(new UTF8Encoding(false).GetBytes(text), profile.CampaignId));
                 }
                 catch (Exception exception)
                 {
@@ -140,6 +183,13 @@ namespace KingmakerBuffPlanner.Persistence
             }
             LastSaveRefusal = null;
             AtomicFile.WriteUtf8(path, json);
+            _storage.NoteStored(CampaignHash(profile.CampaignId), PlanFamily.Classic);
+        }
+
+        internal bool AnyBackup(string primary)
+        {
+            return _storage.IsAvailable && Enumerable.Range(1, BackupCount).Any(index =>
+                FileProbe.File(BackupPath(primary, index)) != PathPresence.Missing);
         }
 
         // Null after a successful save; the refusal reason otherwise.
@@ -174,7 +224,7 @@ namespace KingmakerBuffPlanner.Persistence
         internal string GetProfilePath(string campaignId)
         {
             RequireCampaign(campaignId);
-            return Path.Combine(_settingsDirectory,
+            return _storage.PathOf(
                 "kingmaker-buff-planner-" + CampaignHash(campaignId) + ".json");
         }
 
@@ -283,16 +333,6 @@ namespace KingmakerBuffPlanner.Persistence
             if (list.Any(string.IsNullOrWhiteSpace) ||
                 list.Distinct(StringComparer.Ordinal).Count() != list.Count)
                 throw new InvalidDataException("duplicate-or-empty-" + label);
-        }
-
-        private static void RotateBackups(string primary, string previous)
-        {
-            for (int i = BackupCount; i >= 2; i--)
-            {
-                string source = BackupPath(primary, i - 1);
-                if (File.Exists(source)) AtomicFile.WriteUtf8(BackupPath(primary, i), File.ReadAllText(source));
-            }
-            AtomicFile.WriteUtf8(BackupPath(primary, 1), previous);
         }
 
         private static string BackupPath(string primary, int index) { return primary + ".bak" + index; }

@@ -49,7 +49,9 @@ namespace KingmakerBuffPlanner.Tests
         private static object ProductSession(Assembly product, string dir)
         {
             return Activator.CreateInstance(product.GetType("KingmakerBuffPlanner.UI.CastingWorkspaceSession", true),
-                new object[] { dir, "clear-campaign", null, null, null, null, null });
+                new object[] { product.GetType("KingmakerBuffPlanner.Persistence.ProfileStorage", true)
+                    .GetMethod("Sandbox", BindingFlags.Static | BindingFlags.NonPublic).Invoke(null, new object[] { dir }),
+                    "clear-campaign", null, null, null, null, null });
         }
 
         // Execute the real application's focus-loss callback -> input lease ->

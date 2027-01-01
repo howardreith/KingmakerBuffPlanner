@@ -732,6 +732,12 @@ namespace KingmakerBuffPlanner.UI
                 return PlannerText.Get("footer.save.failed", value.Substring("save-failed:".Length));
             if (value == "save-refused:legacy-import")
                 return PlannerText.Get("footer.save.import");
+            if (value == "save-refused:changed-on-disk")
+                return PlannerText.Get("footer.save.changed");
+            if (value == "save-refused:choose-plan")
+                return PlannerText.Get("footer.save.choose");
+            if (value == "save-refused:storage-unavailable")
+                return PlannerText.Get("storage.hold.unavailable");
             if (value.StartsWith("save-refused", StringComparison.Ordinal))
                 return PlannerText.Get("footer.save.protected");
             return PlannerText.Get("footer.save.other", value);
