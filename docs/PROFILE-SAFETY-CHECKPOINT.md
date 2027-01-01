@@ -47,7 +47,7 @@ See "Saved plans" in [ARCHITECTURE.md](ARCHITECTURE.md) and the player steps in
 
 ## Independent review
 
-A read-only Codex review of `eedd0ee..6ee0e0f` found three blockers and eight
+A read-only Codex review of `eedd0ee..6ee0e0f` found three blockers and nine
 important defects. Twelve tests (`profile-review-*`) failed on that code (0
 PASS, 12 FAIL) and pass now:
 
