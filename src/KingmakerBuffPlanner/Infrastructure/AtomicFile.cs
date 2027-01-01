@@ -19,7 +19,19 @@ namespace KingmakerBuffPlanner.Infrastructure
         // meantime is kept and the write fails.
         internal static void WriteNewBytes(string path, byte[] bytes) { Write(path, bytes, false); }
 
-        private static void Write(string path, byte[] bytes, bool replace)
+        // Replaces an existing file and moves exactly what was there to
+        // captured, in one step: a failure leaves the old file in place.
+        internal static void Replace(string path, byte[] bytes, string captured)
+        {
+            try { Write(path, bytes, true, captured); }
+            catch (Exception)
+            {
+                if (!File.Exists(path) && File.Exists(captured)) File.Move(captured, path);
+                throw;
+            }
+        }
+
+        private static void Write(string path, byte[] bytes, bool replace, string captured = null)
         {
             if (bytes == null) throw new ArgumentNullException("bytes");
             if (string.IsNullOrWhiteSpace(path)) throw new ArgumentException("A path is required.", "path");
@@ -47,7 +59,7 @@ namespace KingmakerBuffPlanner.Infrastructure
                     stream.Flush(true);
                 }
 
-                if (replace && File.Exists(path)) File.Replace(temporary, path, null);
+                if (replace && File.Exists(path)) File.Replace(temporary, path, captured);
                 else File.Move(temporary, path);
             }
             finally

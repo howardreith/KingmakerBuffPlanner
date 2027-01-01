@@ -86,6 +86,7 @@ If you have no backup, press **Start a new plan**.
 | A plan was saved before, but its file is gone | Use one of the listed copies, or start a new plan. Nothing is saved until you choose. |
 | The old plan could not be read | It is kept. Use another copy, or start a new plan. |
 | The plans folder is not available | Check that the folder is not read-only and the disk is not full, then restart the game. |
+| Replacing the plan was interrupted | Restart the game. It finishes or undoes the exchange; both plans are kept. |
 | The plan file was changed by something else | Press **Reload** to open the file now on disk. |
 
 ## Go back to an older version

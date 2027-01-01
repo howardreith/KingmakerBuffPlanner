@@ -44,6 +44,11 @@ namespace KingmakerBuffPlanner.UI
         public string StorageRoot { get; private set; }
         // The plan file that session worked from (null when unknown).
         internal string SeenContent { get; private set; }
+        // Why that session was not allowed to save (an old plan that waits for
+        // the player, a classic import that failed); null when it was. The
+        // adopting session stays blocked for the same reason until Reload
+        // looks at the stored plans again.
+        internal PendingSessionBlock Block { get; set; }
         public bool AvailabilityPolicyChosen { get; private set; }
         public bool ExecutionModeChosen { get; private set; }
         public string CampaignId { get; private set; }
@@ -59,6 +64,15 @@ namespace KingmakerBuffPlanner.UI
         // removal). The adopting session restores them before its first
         // write, so recovery can never turn a failed archive into a save.
         public IReadOnlyList<string> ArchiveObligations { get; private set; }
+    }
+
+    internal sealed class PendingSessionBlock
+    {
+        internal CastingPlanLoadStatus LoadStatus { get; set; }
+        internal string LoadWarning { get; set; }
+        internal PlanHold Hold { get; set; }
+        internal bool LegacyImport { get; set; }
+        internal string LegacyImportReason { get; set; }
     }
 
     // Process-wide (or test-scoped) recovery registry keyed by the exact

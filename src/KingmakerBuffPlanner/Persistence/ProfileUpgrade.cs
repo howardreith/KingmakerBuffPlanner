@@ -16,6 +16,7 @@ namespace KingmakerBuffPlanner.Persistence
         internal static void Run(ProfileStorage storage, string oldSettingsDirectory)
         {
             if (!storage.IsDurable) return;
+            ProfileRecovery.FinishInterrupted(storage);
             PathPresence presence = FileProbe.Directory(oldSettingsDirectory);
             if (presence == PathPresence.Missing)
             {
@@ -52,13 +53,14 @@ namespace KingmakerBuffPlanner.Persistence
             {
                 try
                 {
-                    if (copy == null) HoldUnlessStored(storage, campaign, PlanHold.OldCopyNotCopied);
-                    else if (new Campaign(storage, old, copy, campaign).TakeOver()) copied++;
+                    if (copy == null) HoldUnlessStored(storage, old, campaign);
+                    else using (storage.Exclusive(campaign))
+                        if (new Campaign(storage, old, copy, campaign).TakeOver()) copied++;
                 }
                 catch (Exception exception)
                 {
                     failure = exception.GetType().Name;
-                    HoldUnlessStored(storage, campaign, PlanHold.OldCopyNotCopied);
+                    HoldUnlessStored(storage, old, campaign);
                 }
             }
             if (copy != null)
@@ -71,10 +73,29 @@ namespace KingmakerBuffPlanner.Persistence
                 ";differing=" + storage.DifferingCount + ";failure=" + (failure ?? "none") + ".");
         }
 
-        private static void HoldUnlessStored(ProfileStorage storage, string campaign, PlanHold reason)
+        private static void HoldUnlessStored(ProfileStorage storage, PlanFolder old, string campaign)
         {
-            storage.Hold(campaign, PlanFamily.Casting, reason);
-            storage.Hold(campaign, PlanFamily.Classic, reason);
+            storage.Hold(campaign, PlanFamily.Casting, PlanHold.OldCopyNotCopied);
+            storage.Hold(campaign, PlanFamily.Classic, PlanHold.OldCopyNotCopied);
+            try
+            {
+                Remember(storage, campaign, old.Of(campaign, PlanFileKind.Casting).Count != 0
+                    ? PlanFamily.Casting : PlanFamily.Classic);
+            }
+            catch (Exception) { /* Logged as the failure that led here. */ }
+        }
+
+        // A held plan is still missing after the old folder was replaced.
+        private static void Remember(ProfileStorage storage, string campaign, PlanFamily family)
+        {
+            CampaignRecord now = storage.Records.Read(campaign);
+            if (now.Unreadable || (family == PlanFamily.Casting ? now.CastingHeld || now.CastingStored
+                : now.ClassicHeld || now.ClassicStored)) return;
+            storage.Records.Update(campaign, record =>
+            {
+                if (family == PlanFamily.Casting) record.CastingHeld = true;
+                else record.ClassicHeld = true;
+            });
         }
 
         // The planner choice is taken over once; later it is the player's.
@@ -151,23 +172,27 @@ namespace KingmakerBuffPlanner.Persistence
                 string content = plan == null ? files[0].Sha256 : plan.Sha256;
                 bool stored = family == PlanFamily.Casting ? _record.CastingStored : _record.ClassicStored;
                 bool resumed = content != null && _record.Copying == Mark(family, content);
-                if (stored || _record.Unreadable ||
+                bool settled = content != null && _record.Settled.Contains(content);
+                if (stored || _record.Unreadable || settled ||
                     (AnyStored(family) && !resumed && !StoredFilesAre(family, files)))
                 {
+                    // From now on it is known that a plan is stored here (or
+                    // was, when the player decided against this old one): its
+                    // disappearance never brings the old one back.
+                    if (!stored && !_record.Unreadable && (AnyStored(family) || (settled && family == PlanFamily.Casting)))
+                        _storage.Records.Update(_hash, record => MarkStored(record, family));
                     NoteDifference(family, plan);
                     return false;
                 }
-                if (resumed && FileProbe.File(StoredPath(family, 0)) == PathPresence.Present)
+                // The plan itself arrived before the interruption and is never
+                // written again. When it is not the copy any more (edited
+                // since, or another writer), the copy is shown; otherwise what
+                // is still missing beside it follows.
+                bool arrived = resumed && FileProbe.File(StoredPath(family, 0)) == PathPresence.Present;
+                if (arrived && (plan == null || !PlanFolder.Holds(StoredPath(family, 0), plan)))
                 {
-                    // The plan itself arrived before the interruption and is
-                    // never written again. When it is not the copy any more
-                    // (edited since, or another writer), the copy is shown.
-                    if (plan != null && PlanFolder.Holds(StoredPath(family, 0), plan)) Finish(family, content);
-                    else
-                    {
-                        _storage.Records.Update(_hash, record => MarkStored(record, family));
-                        NoteDifference(family, plan);
-                    }
+                    _storage.Records.Update(_hash, record => MarkStored(record, family));
+                    NoteDifference(family, plan);
                     return false;
                 }
                 PlanHold hold;
@@ -178,10 +203,13 @@ namespace KingmakerBuffPlanner.Persistence
                     // Without its classic plan nothing may look like "no plan".
                     if (family == PlanFamily.Classic && _casting.Count == 0)
                         _storage.Hold(_hash, PlanFamily.Casting, hold);
+                    Remember(_storage, _hash, family);
                     return false;
                 }
                 _storage.Records.Update(_hash, record => record.Copying = Mark(family, content));
-                foreach (PlanFile file in accepted.OrderBy(value => value.Backup)) Publish(StoredPath(family, file.Backup), file);
+                foreach (PlanFile file in accepted.OrderBy(value => value.Backup))
+                    if (!arrived || FileProbe.File(StoredPath(family, file.Backup)) == PathPresence.Missing)
+                        Publish(StoredPath(family, file.Backup), file);
                 if (family == PlanFamily.Casting) PublishReview();
                 Verify(family);
                 Finish(family, content);
@@ -296,8 +324,16 @@ namespace KingmakerBuffPlanner.Persistence
             private static void MarkStored(CampaignRecord record, PlanFamily family)
             {
                 record.Copying = null;
-                if (family == PlanFamily.Casting) record.CastingStored = true;
-                else record.ClassicStored = true;
+                if (family == PlanFamily.Casting)
+                {
+                    record.CastingStored = true;
+                    record.CastingHeld = false;
+                }
+                else
+                {
+                    record.ClassicStored = true;
+                    record.ClassicHeld = false;
+                }
             }
 
             private static string Mark(PlanFamily family, string content) { return family + ":" + content; }

@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
+using System.Threading;
 using KingmakerBuffPlanner.Infrastructure;
 
 namespace KingmakerBuffPlanner.Persistence
@@ -35,7 +37,8 @@ namespace KingmakerBuffPlanner.Persistence
         OldCopyOtherCampaign,
         OldCopyUnreachable,
         OldCopyNotCopied,
-        OnlyBackupsLeft
+        OnlyBackupsLeft,
+        ReplacementUnfinished
     }
 
     // The one answer to "where are the plans" for every reader and writer.
@@ -49,6 +52,7 @@ namespace KingmakerBuffPlanner.Persistence
         private readonly HashSet<string> _differing = new HashSet<string>(StringComparer.Ordinal);
         private readonly HashSet<string> _recovered = new HashSet<string>(StringComparer.Ordinal);
         private readonly HashSet<string> _copied = new HashSet<string>(StringComparer.Ordinal);
+        private readonly HashSet<string> _unfinished = new HashSet<string>(StringComparer.Ordinal);
         private readonly HashSet<string> _noted = new HashSet<string>(StringComparer.Ordinal);
         private readonly Dictionary<string, HashSet<string>> _oldCopies =
             new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
@@ -135,6 +139,30 @@ namespace KingmakerBuffPlanner.Persistence
                 throw new InvalidOperationException("A preserved copy is never written.");
         }
 
+        // One writer at a time for a campaign's files, also across two running
+        // games: from reading what is there until the new files are complete.
+        // The lock ends with its process. Another writer is waited for briefly;
+        // then the save fails and can be tried again.
+        internal IDisposable Exclusive(string campaignHash)
+        {
+            if (!IsDurable) return null;
+            string path = PathOf(".kbp-" + campaignHash + ".lock");
+            Stopwatch waited = Stopwatch.StartNew();
+            while (true)
+            {
+                try
+                {
+                    return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1,
+                        FileOptions.DeleteOnClose);
+                }
+                catch (DirectoryNotFoundException) { throw; }
+                catch (IOException) { if (waited.ElapsedMilliseconds > 1000) throw; }
+                // Also seen for a moment while the other writer's lock goes.
+                catch (UnauthorizedAccessException) { if (waited.ElapsedMilliseconds > 200) throw; }
+                Thread.Sleep(10);
+            }
+        }
+
         // ------------------------------------------------------------------
         // What is known about a campaign beside its plan files
         // ------------------------------------------------------------------
@@ -150,10 +178,12 @@ namespace KingmakerBuffPlanner.Persistence
         {
             if (Kind == ProfileStorageKind.Unavailable) return PlanHold.StorageUnavailable;
             if (!IsDurable) return PlanHold.None;
+            if (_unfinished.Contains(campaignHash)) return PlanHold.ReplacementUnfinished;
             PlanHold hold;
             if (_holds.TryGetValue(HoldKey(campaignHash, family), out hold)) return hold;
             CampaignRecord record = Records.Read(campaignHash);
-            if (record.Unreadable || (family == PlanFamily.Casting ? record.CastingStored : record.ClassicStored))
+            if (record.Unreadable || record.ClassicHeld || (family == PlanFamily.Casting
+                ? record.CastingStored || record.CastingHeld : record.ClassicStored))
                 return PlanHold.EarlierPlanMissing;
             return OldFolderHold;
         }
@@ -162,6 +192,17 @@ namespace KingmakerBuffPlanner.Persistence
         {
             _holds[HoldKey(campaignHash, family)] = reason;
         }
+
+        internal bool IsHeld(string campaignHash, PlanFamily family)
+        {
+            return _holds.ContainsKey(HoldKey(campaignHash, family));
+        }
+
+        // The files of this campaign are between two plans: none of them is
+        // read or saved until the exchange is finished or undone.
+        internal void MarkUnfinished(string campaignHash) { _unfinished.Add(campaignHash); }
+        internal void MarkFinished(string campaignHash) { _unfinished.Remove(campaignHash); }
+        internal bool IsUnfinished(string campaignHash) { return _unfinished.Contains(campaignHash); }
 
         internal int HeldCount { get { return _holds.Count; } }
         internal int DifferingCount { get { return _differing.Count; } }
@@ -183,10 +224,11 @@ namespace KingmakerBuffPlanner.Persistence
         }
 
         // The player chose the plan of this campaign: every copy still in the
-        // old folder is settled, and nothing is held any more.
-        internal void Settle(string campaignHash, bool castingStored)
+        // old folder is settled, and nothing is held any more. False when the
+        // choice could not be recorded: then it does not count as made.
+        internal bool Settle(string campaignHash, bool castingStored)
         {
-            if (!IsDurable) return;
+            if (!IsDurable) return false;
             HashSet<string> known;
             _oldCopies.TryGetValue(campaignHash, out known);
             try
@@ -202,17 +244,23 @@ namespace KingmakerBuffPlanner.Persistence
                     }
                     if (known != null) record.Settled.UnionWith(known);
                     record.Copying = null;
+                    record.Replacing = null;
+                    record.ReplacedCopy = null;
+                    record.CastingHeld = false;
+                    record.ClassicHeld = false;
                 });
             }
             catch (Exception exception)
             {
-                // The chosen plan itself is stored; only this note is not.
                 Log("[KBP-STORAGE] record failed;reason=" + exception.GetType().Name + ".");
+                return false;
             }
+            _unfinished.Remove(campaignHash);
             _holds.Remove(HoldKey(campaignHash, PlanFamily.Casting));
             _holds.Remove(HoldKey(campaignHash, PlanFamily.Classic));
             _differing.Remove(campaignHash);
             _recovered.Remove(campaignHash);
+            return true;
         }
 
         // A saved plan leaves a record outside UserSettings, so that its later

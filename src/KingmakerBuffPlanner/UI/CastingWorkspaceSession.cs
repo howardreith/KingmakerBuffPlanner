@@ -349,6 +349,15 @@ namespace KingmakerBuffPlanner.UI
                 _repository.ExpectContent(campaignId, recovery.SeenContent);
                 LoadStatus = CastingPlanLoadStatus.Loaded;
                 LoadWarning = string.Empty;
+                if (recovery.Block != null)
+                {
+                    PersistenceBlocked = true;
+                    LoadStatus = recovery.Block.LoadStatus;
+                    LoadWarning = recovery.Block.LoadWarning;
+                    StorageHold = recovery.Block.Hold;
+                    LegacyImportBlocked = recovery.Block.LegacyImport;
+                    LegacyImportBlockReason = recovery.Block.LegacyImportReason;
+                }
                 LoadSourcePath = _repository.GetProfilePath(campaignId);
                 LastReloadNote = "recovered-pending:" + recovery.AutosaveStatus;
                 ReplaceAuthoring(new CastingAuthoringService(recovery.Document));
@@ -617,7 +626,15 @@ namespace KingmakerBuffPlanner.UI
             return new PendingSessionRecovery(_storage.Root, CampaignId,
                 _authoring.Document, _uiSettings, _executionSettings,
                 _autosaveStatus ?? AutosaveStatus, PendingArchiveObligations,
-                _availabilityPolicyChosen, _executionModeChosen, _repository.SeenContent(CampaignId));
+                _availabilityPolicyChosen, _executionModeChosen, _repository.SeenContent(CampaignId))
+            {
+                Block = !PersistenceBlocked || (!LegacyImportBlocked && StorageHold == PlanHold.None) ? null
+                    : new PendingSessionBlock
+                    {
+                        LoadStatus = LoadStatus, LoadWarning = LoadWarning, Hold = StorageHold,
+                        LegacyImport = LegacyImportBlocked, LegacyImportReason = LegacyImportBlockReason
+                    }
+            };
         }
 
         // The mandatory pre-write archives this session still owes, in the

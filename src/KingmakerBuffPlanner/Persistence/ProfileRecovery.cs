@@ -165,9 +165,72 @@ namespace KingmakerBuffPlanner.Persistence
         }
 
         // The stored plan stays; the differing old copy is not news any more.
-        internal void KeepCurrent(string campaignId)
+        // False when that could not be recorded.
+        internal bool KeepCurrent(string campaignId)
         {
-            _storage.Settle(CastingPlanRepository.CampaignHashFor(campaignId), false);
+            string campaign = CastingPlanRepository.CampaignHashFor(campaignId);
+            return _storage.Settle(campaign, FileProbe.File(new CastingPlanRepository(_storage)
+                .GetProfilePath(campaignId)) == PathPresence.Present);
+        }
+
+        // Identifies the stored plan a question is about.
+        internal string StoredContent(string campaignId)
+        {
+            string path = new CastingPlanRepository(_storage).GetProfilePath(campaignId);
+            return FileProbe.File(path) == PathPresence.Missing ? string.Empty : ContentOf(path) ?? "unread";
+        }
+
+        internal const string Unfinished = "unfinished";
+
+        // At start, before anything is read: a replacement that the game did
+        // not finish is completed when the new plan had arrived, and undone
+        // otherwise. What is found in between is preserved as well.
+        internal static void FinishInterrupted(ProfileStorage storage)
+        {
+            string[] names;
+            try { names = storage.Records.Names(); }
+            catch (Exception) { return; }
+            foreach (string campaign in names)
+            {
+                if (storage.Records.Read(campaign).Replacing == null) continue;
+                string result;
+                try
+                {
+                    using (storage.Exclusive(campaign)) result = Finish(storage, campaign);
+                }
+                catch (Exception exception)
+                {
+                    storage.MarkUnfinished(campaign);
+                    result = "failed:" + exception.GetType().Name;
+                }
+                storage.Log("[KBP-STORAGE] interrupted replacement;result=" + result + ".");
+            }
+        }
+
+        private static string Finish(ProfileStorage storage, string campaign)
+        {
+            // Read again under the lock: another game may just have finished.
+            CampaignRecord record = storage.Records.Read(campaign);
+            if (record.Replacing == null) return "already-finished";
+            string directory = storage.SettingsDirectory;
+            if (ContentOf(Path.Combine(directory, "kingmaker-buff-planner-casting-" + campaign + ".json")) == record.Replacing)
+            {
+                if (!storage.Settle(campaign, true)) throw new IOException("not-recorded");
+                return "completed";
+            }
+            PlanFolder now = PlanFolder.Read(directory, campaign);
+            if (now.Files.Any(file => file.Bytes == null)) throw new IOException("unreachable");
+            var before = new List<PlanFile>();
+            if (record.ReplacedCopy != null)
+            {
+                before.AddRange(PlanFolder.Read(Path.Combine(storage.RecoveryDirectory, record.ReplacedCopy,
+                    ProfileStorage.SettingsFolderName), campaign).Files);
+                if (before.Count == 0 || before.Any(file => file.Bytes == null)) throw new IOException("copy-unreachable");
+            }
+            if (now.Files.Count != 0) PlanFolder.Preserve(storage, "interrupted", now.Files);
+            Restore(directory, campaign, before, null);
+            storage.Records.Update(campaign, value => { value.Replacing = null; value.ReplacedCopy = null; });
+            return "undone";
         }
 
         private string Guarded(string action, Func<string> run)
@@ -189,53 +252,109 @@ namespace KingmakerBuffPlanner.Persistence
             if (!CastingPlanRepository.IsReadable(plan, campaignId)) return "copy-unreadable";
             string directory = _storage.SettingsDirectory;
             Directory.CreateDirectory(directory);
+            using (_storage.Exclusive(campaign))
+                return ReplaceLocked(campaignId, campaign, directory, plan, backups, review, classic, unsaved);
+        }
+
+        private string ReplaceLocked(string campaignId, string campaign, string directory, byte[] plan,
+            List<PlanFile> backups, PlanFile review, PlanFile classic, CastingPlanProfile unsaved)
+        {
+            string primary = Path.Combine(directory, "kingmaker-buff-planner-casting-" + campaign + ".json");
+            PlanBackups.Rotate(primary, 3, raw => CastingPlanRepository.IsReadable(raw, campaignId), _storage.Log);
             PlanFolder before = PlanFolder.Read(directory, campaign);
             if (before.Files.Any(file => file.Bytes == null)) return "current-plan-unreachable";
             if (unsaved != null)
                 PlanFolder.Preserve(_storage, "unsaved", new[] { PlanFile.Describe(
                     "kingmaker-buff-planner-casting-" + campaign + ".json",
                     new System.Text.UTF8Encoding(false).GetBytes(CastingPlanRepository.TextOf(unsaved)), DateTime.UtcNow) });
-            if (before.Files.Count != 0) PlanFolder.Preserve(_storage, "replaced", before.Files);
+            string copy = before.Files.Count == 0 ? null : Path.GetFileName(Path.GetDirectoryName(
+                PlanFolder.Preserve(_storage, "replaced", before.Files)));
             // Another writer since the copy was made: nothing is replaced.
             PlanFolder now = PlanFolder.Read(directory, campaign);
             if (!Same(before, now)) return "current-plan-changed";
-            string primary = Path.Combine(directory, "kingmaker-buff-planner-casting-" + campaign + ".json");
+            string chosen = Hashing.Sha256Bytes(plan);
+            _storage.Records.Replace(campaign, record =>
+            {
+                record.Replacing = chosen;
+                record.ReplacedCopy = copy;
+            });
+            // What this replacement wrote: only that may be undone.
+            var written = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             try
             {
                 for (int index = 1; index <= 3; index++)
                 {
                     PlanFile backup = backups.FirstOrDefault(file => file.Backup == index);
                     string path = primary + ".bak" + index;
+                    written[Path.GetFileName(path)] = backup == null ? null : backup.Sha256;
                     if (backup != null) AtomicFile.WriteBytes(path, backup.Bytes);
                     else if (File.Exists(path)) File.Delete(path);
                 }
                 if (review != null && review.Bytes != null)
+                {
+                    written["kingmaker-buff-planner-review-" + campaign + ".json"] = review.Sha256;
                     AtomicFile.WriteBytes(_storage.PathOf("kingmaker-buff-planner-review-" + campaign + ".json"), review.Bytes);
+                }
                 string classicPath = _storage.PathOf("kingmaker-buff-planner-" + campaign + ".json");
                 if (classic != null && FileProbe.File(classicPath) == PathPresence.Missing)
+                {
+                    written[Path.GetFileName(classicPath)] = classic.Sha256;
                     AtomicFile.WriteNewBytes(classicPath, classic.Bytes);
+                }
                 // The plan itself comes last: until then the earlier one is used.
-                AtomicFile.WriteBytes(primary, plan);
+                written[Path.GetFileName(primary)] = chosen;
+                if (before.Files.Any(file => file.Kind == PlanFileKind.Casting && file.Backup == 0))
+                    AtomicFile.WriteBytes(primary, plan);
+                else AtomicFile.WriteNewBytes(primary, plan);
+                _storage.MarkFinished(campaign);
                 CastingPlanLoadResult stored = new CastingPlanRepository(_storage).Load(campaignId);
-                if (stored.Status != CastingPlanLoadStatus.Loaded || ContentOf(primary) != Hashing.Sha256Bytes(plan))
+                if (stored.Status != CastingPlanLoadStatus.Loaded || ContentOf(primary) != chosen)
                     throw new InvalidDataException("stored-plan-differs");
             }
             catch (Exception exception)
             {
-                Restore(directory, campaign, before);
+                try
+                {
+                    Restore(directory, campaign, before.Files, written);
+                    _storage.Records.Update(campaign, record => { record.Replacing = null; record.ReplacedCopy = null; });
+                    _storage.MarkFinished(campaign);
+                }
+                catch (Exception)
+                {
+                    // The record stays: the next start finishes or undoes it.
+                    _storage.MarkUnfinished(campaign);
+                    return Unfinished;
+                }
                 return "not-stored:" + exception.GetType().Name;
             }
+            // Without this note the record above still names the new plan, and
+            // the next start completes it.
             _storage.Settle(campaign, true);
+            _storage.MarkFinished(campaign);
             return null;
         }
 
-        private static void Restore(string directory, string campaign, PlanFolder before)
+        // Puts the files of before back. With written (the content this
+        // replacement put there, null for a file it removed) a file that
+        // somebody else changed since is left alone.
+        private static void Restore(string directory, string campaign, IEnumerable<PlanFile> before,
+            Dictionary<string, string> written)
         {
+            List<PlanFile> wanted = before.ToList();
             foreach (PlanFile file in PlanFolder.Read(directory, campaign).Files)
-                if (before.Files.All(value => value.Name != file.Name)) File.Delete(Path.Combine(directory, file.Name));
-            foreach (PlanFile file in before.Files)
-                if (!PlanFolder.Holds(Path.Combine(directory, file.Name), file))
-                    AtomicFile.WriteBytes(Path.Combine(directory, file.Name), file.Bytes);
+            {
+                string ours;
+                if (written != null && (!written.TryGetValue(file.Name, out ours) || ours != file.Sha256)) continue;
+                if (wanted.All(value => value.Name != file.Name)) File.Delete(Path.Combine(directory, file.Name));
+            }
+            foreach (PlanFile file in wanted)
+            {
+                string path = Path.Combine(directory, file.Name);
+                string ours;
+                if (written != null && FileProbe.File(path) != PathPresence.Missing &&
+                    (!written.TryGetValue(file.Name, out ours) || ours != ContentOf(path))) continue;
+                if (!PlanFolder.Holds(path, file)) AtomicFile.WriteBytes(path, file.Bytes);
+            }
         }
 
         private static bool Same(PlanFolder left, PlanFolder right)

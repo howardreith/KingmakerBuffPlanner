@@ -44,6 +44,7 @@ namespace KingmakerBuffPlanner.Persistence
                 case PlanHold.OldCopyOtherCampaign: return PlannerText.Get("storage.hold.otherCampaign");
                 case PlanHold.OldCopyUnreachable: return PlannerText.Get("storage.hold.unreachable");
                 case PlanHold.OldCopyNotCopied: return PlannerText.Get("storage.hold.notCopied");
+                case PlanHold.ReplacementUnfinished: return PlannerText.Get("storage.hold.unfinished");
                 case PlanHold.OnlyBackupsLeft: return PlannerText.Get("storage.hold.backupsOnly");
                 default: return PlannerText.Get("storage.hold.unreadable");
             }
@@ -88,6 +89,7 @@ namespace KingmakerBuffPlanner.Persistence
             if (refusal != null && refusal.StartsWith(held, StringComparison.Ordinal) &&
                 Enum.TryParse(refusal.Substring(held.Length), out hold)) return ForHold(hold);
             if (string.IsNullOrEmpty(refusal)) return null;
+            if (refusal == ProfileRepository.ChangedRefusal) return PlannerText.Get("persistence.classic.saveChanged");
             return PlannerText.Get("persistence.classic.saveRefused");
         }
 

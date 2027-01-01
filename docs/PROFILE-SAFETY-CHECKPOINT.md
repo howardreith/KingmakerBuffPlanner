@@ -45,6 +45,29 @@ the folder that was deleted.
 See "Saved plans" in [ARCHITECTURE.md](ARCHITECTURE.md) and the player steps in
 [Installation and Use](INSTALLATION-AND-USE.md).
 
+## Independent review
+
+A read-only Codex review of `eedd0ee..6ee0e0f` found three blockers and eight
+important defects. Twelve tests (`profile-review-*`) failed on that code (0
+PASS, 12 FAIL) and pass now:
+
+- a locked plan could be replaced by its older backup;
+- two running games could both save over the same plan;
+- failed saves, and a damaged backup, used up the good backups;
+- Classic saves did not notice another writer;
+- a confirmed question could replace a newer plan than it named;
+- a locked old plan was forgotten once the mod folder was replaced;
+- a rejected old plan could return after the stored one was lost;
+- unsaved work could be saved over a plan that waits for the player;
+- an interrupted upgrade left out the backups;
+- a choice that could not be recorded was reported as done;
+- a log line could contain a personal path.
+
+An interrupted replacement is now finished or undone at the next start. Two
+minor points stay as they are: the test launcher compares names, sizes and times
+of the player's plan folder (never contents) to prove that a run left it alone,
+and two guarded lab scenarios log the ID of their disposable campaign.
+
 ## Evidence and its limits
 
 - Fixtures were written by the released 0.0.19, 0.6.25 and 0.6.26 DLLs. 0.6.25

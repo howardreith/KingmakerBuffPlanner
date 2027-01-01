@@ -73,8 +73,12 @@ namespace KingmakerBuffPlanner.Persistence
                 return new CastingPlanLoadResult(CastingPlanLoadStatus.Held, null, string.Empty,
                     "storage-unavailable:" + _storage.Reason, PlanHold.StorageUnavailable);
             string primary = GetProfilePath(campaignId);
-            _seen.Remove(campaignId);
-            var attempts = new List<string> { primary };
+            // Until the plan file was read, no save may replace it.
+            _seen[campaignId] = Unread;
+            if (_storage.IsUnfinished(CampaignHash(campaignId)))
+                return new CastingPlanLoadResult(CastingPlanLoadStatus.Held, null, string.Empty,
+                    "held:" + PlanHold.ReplacementUnfinished, PlanHold.ReplacementUnfinished);
+            var attempts = new List<string> { primary, PlanBackups.WaitingPath(primary) };
             for (int i = 1; i <= BackupCount; i++) attempts.Add(BackupPath(primary, i));
             string warnings = string.Empty;
             bool sawAny = false;
@@ -153,6 +157,9 @@ namespace KingmakerBuffPlanner.Persistence
                 : new CastingPlanLoadResult(CastingPlanLoadStatus.Held, null, string.Empty, "held:" + hold, hold);
         }
 
+        // The plan file was there and could not be read.
+        private const string Unread = "unread";
+
         // The plan file this repository works from, so that a session that
         // adopts unsaved work keeps refusing to write over another one.
         internal string SeenContent(string campaignId)
@@ -171,11 +178,19 @@ namespace KingmakerBuffPlanner.Persistence
             Validate(profile, profile == null ? null : profile.CampaignId);
             _storage.RequireWritable();
             Directory.CreateDirectory(_settingsDirectory);
+            using (_storage.Exclusive(CampaignHash(profile.CampaignId))) SaveLocked(profile);
+        }
+
+        private void SaveLocked(CastingPlanProfile profile)
+        {
             string path = GetProfilePath(profile.CampaignId);
             string seen = SeenContent(profile.CampaignId);
+            if (_storage.IsUnfinished(CampaignHash(profile.CampaignId)))
+                throw new InvalidDataException("refusing-to-save-held-plan:" + PlanHold.ReplacementUnfinished);
             PathPresence presence = FileProbe.File(path);
             if (presence == PathPresence.Unreachable)
                 throw new InvalidDataException("refusing-to-overwrite-unreachable-primary");
+            if (seen == Unread) throw new InvalidDataException("refusing-to-overwrite-changed-primary");
             int before = 0;
             if (presence == PathPresence.Missing)
             {
@@ -219,11 +234,9 @@ namespace KingmakerBuffPlanner.Persistence
                 // replaced by a plan that does not contain it.
                 if (seen != null && seen != Hashing.Sha256Bytes(raw))
                     throw new InvalidDataException("refusing-to-overwrite-changed-primary");
-                PlanBackups.Rotate(path, BackupCount, previous,
-                    text => IsReadable(new UTF8Encoding(false).GetBytes(text), profile.CampaignId));
             }
             byte[] written = new UTF8Encoding(false).GetBytes(Serialize(profile));
-            AtomicFile.WriteBytes(path, written);
+            PlanBackups.Store(path, written, BackupCount, raw => IsReadable(raw, profile.CampaignId), _storage.Log);
             _seen[profile.CampaignId] = Hashing.Sha256Bytes(written);
             _storage.NoteStored(CampaignHash(profile.CampaignId), PlanFamily.Casting);
             _storage.Log("[KBP-STORAGE] saved;family=casting;before=" + before + ";after=" + profile.Castings.Count +
@@ -232,8 +245,9 @@ namespace KingmakerBuffPlanner.Persistence
 
         private static bool AnyBackup(string primary)
         {
-            return Enumerable.Range(1, BackupCount).Any(index =>
-                FileProbe.File(BackupPath(primary, index)) != PathPresence.Missing);
+            return FileProbe.File(PlanBackups.WaitingPath(primary)) != PathPresence.Missing ||
+                Enumerable.Range(1, BackupCount).Any(index =>
+                    FileProbe.File(BackupPath(primary, index)) != PathPresence.Missing);
         }
 
         // Castings per routine in the plan's own order; no name is written.

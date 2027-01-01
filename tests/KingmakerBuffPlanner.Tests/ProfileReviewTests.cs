@@ -31,6 +31,9 @@ namespace KingmakerBuffPlanner.Tests
                 Run("profile-review-adopted-work-stays-blocked", () => TestReviewAdopted(root));
                 Run("profile-review-interrupted-copy-gets-its-backups", () => TestReviewSiblings(root));
                 Run("profile-review-unrecorded-decision-is-not-done", () => TestReviewUnrecorded(root));
+                Run("profile-review-interrupted-replacement-is-finished-or-undone", () => TestReviewReplacement(root));
+                Run("profile-review-undo-leaves-another-writers-file", () => TestReviewUndo(root));
+                Run("profile-review-busy-campaign-is-not-written", () => TestReviewBusy(root));
                 Run("profile-review-classic-warning-names-no-folder", () => TestReviewPrivacy(root));
             }
             finally { Directory.Delete(root, true); }
@@ -245,6 +248,121 @@ namespace KingmakerBuffPlanner.Tests
             Expect(panel.OffersKeep && panel.Message != PlannerText.Get("storage.done.keep"), "an unrecorded decision was called done");
             panel.Keep();
             Expect(!panel.OffersKeep && panel.Message == PlannerText.Get("storage.done.keep"), "retry: " + panel.Message);
+        }
+
+        // The game stops while a confirmed copy replaces the stored plan.
+        private static void TestReviewReplacement(string root)
+        {
+            foreach (string point in new[] { "arrived", "half", "half-without-copy", "nothing-before" })
+            {
+                Install game = new Install(root, "replacement-" + point);
+                ProfileStorage storage = game.Start();
+                if (point != "nothing-before")
+                {
+                    new CastingPlanRepository(storage).Save(CastingPlanProfile.FromDocument(UpgradeDocument()));
+                    new CastingPlanRepository(storage).Save(CastingPlanProfile.FromDocument(CapitalDocument()));
+                }
+                string before = Contents(game.Stored);
+                string plan = PlanFileOf(game.Stored, PartyCampaign);
+                CopyFolder(UpgradeFixture("0.6.26"), game.Import);
+                StoredPlansPanel panel = game.Panel(storage);
+                panel.Choose(panel.Candidates.Single(value => value.Imported));
+                Expect(panel.Confirm(), panel.Message);
+                // The record as it was while the files were exchanged.
+                string recordPath = Path.Combine(game.Planner, "State", CastingPlanRepository.CampaignHashFor(PartyCampaign) + ".json");
+                JObject record = JObject.Parse(File.ReadAllText(recordPath));
+                string copy = Directory.GetDirectories(game.Recovery).Select(Path.GetFileName)
+                    .SingleOrDefault(name => name.StartsWith("replaced-", StringComparison.Ordinal));
+                Expect((copy == null) == (point == "nothing-before"), "the earlier files were not kept");
+                record["replacing"] = Hashing.Sha256(plan);
+                record["replacedCopy"] = copy;
+                record["castingStored"] = point != "nothing-before";
+                File.WriteAllText(recordPath, record.ToString());
+                if (point == "nothing-before") File.Delete(plan);
+                else if (point != "arrived") File.Copy(Path.Combine(game.Recovery, copy, "UserSettings", Path.GetFileName(plan)), plan, true);
+                string between = Contents(game.Stored);
+                if (point == "half-without-copy") Directory.Delete(Path.Combine(game.Recovery, copy), true);
+                storage = game.Start();
+                var session = new CastingWorkspaceSession(storage, PartyCampaign);
+                Toggle(session);
+                Toggle(session);
+                switch (point)
+                {
+                    case "arrived":
+                        Expect(session.Document.Castings.Count == 52 && !session.SavesRefused, "not completed: " + session.LoadStatus);
+                        break;
+                    case "half":
+                        Expect(session.Document.Castings.Count == 45 && !session.SavesRefused, "not undone: " + session.LoadStatus);
+                        Expect(before.Split('\n').All(file => SomeCopyIs(game.Planner, file.Substring(file.IndexOf('=') + 1))), "an earlier file is gone");
+                        break;
+                    case "nothing-before":
+                        Expect(session.LoadStatus == CastingPlanLoadStatus.Loaded && session.Document.Castings.Count == 0,
+                            "half a copy was used: " + session.LoadStatus + session.Document.Castings.Count);
+                        break;
+                    default:
+                        Expect(session.StorageHold == PlanHold.ReplacementUnfinished && session.SavesRefused && Contents(game.Stored) == between,
+                            "a mixed state was used: " + session.LoadStatus);
+                        panel = game.Panel(storage);
+                        Expect(panel.Current == PlannerText.Get("storage.hold.unfinished"), panel.Current);
+                        panel.Choose(panel.Candidates.First(value => value.Castings == 52));
+                        Expect(panel.Confirm() && game.Open().Document.Castings.Count == 52, "no way forward: " + panel.Message);
+                        break;
+                }
+                JObject after = JObject.Parse(File.ReadAllText(recordPath));
+                Expect(after.Value<string>("replacing") == null, point + ": the record still waits");
+            }
+        }
+
+        // The replacement fails at its last step while somebody else has put
+        // a backup in place of the one it wrote.
+        private static void TestReviewUndo(string root)
+        {
+            Install game = new Install(root, "undo");
+            ProfileStorage storage = game.Start();
+            new CastingPlanRepository(storage).Save(CastingPlanProfile.FromDocument(CapitalDocument()));
+            string plan = PlanFileOf(game.Stored, PartyCampaign);
+            string stored = Hashing.Sha256(plan);
+            CopyFolder(UpgradeFixture("0.6.26"), game.Import);
+            StoredPlansPanel panel = game.Panel(storage);
+            panel.Choose(panel.Candidates.Single(value => value.Imported));
+            string theirs = Path.Combine(game.Stored, "kingmaker-buff-planner-review-" +
+                CastingPlanRepository.CampaignHashFor(PartyCampaign) + ".json");
+            using (var watcher = new FileSystemWatcher(game.Stored, Path.GetFileName(plan) + ".bak1"))
+            using (new FileStream(plan, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                var seen = new ManualResetEvent(false);
+                watcher.Renamed += (sender, change) => seen.Set();
+                watcher.EnableRaisingEvents = true;
+                Expect(!panel.Confirm(), "a failed replacement was reported as done");
+                Expect(seen.WaitOne(5000), "the replacement never began");
+            }
+            Expect(Hashing.Sha256(plan) == stored && !File.Exists(plan + ".bak1") && !File.Exists(theirs), "not undone");
+            // The same undo with a file it did not write.
+            var written = new System.Collections.Generic.Dictionary<string, string> { { Path.GetFileName(plan) + ".bak1", "content it wrote" } };
+            File.Copy(plan, plan + ".bak1");
+            typeof(ProfileRecovery).GetMethod("Restore", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)
+                .Invoke(null, new object[] { game.Stored, CastingPlanRepository.CampaignHashFor(PartyCampaign), new PlanFile[0], written });
+            Expect(File.Exists(plan) && File.Exists(plan + ".bak1"), "another writer's file was deleted");
+        }
+
+        private static void TestReviewBusy(string root)
+        {
+            Install game = new Install(root, "busy");
+            ProfileStorage storage = game.Start();
+            var session = new CastingWorkspaceSession(storage, PartyCampaign);
+            Toggle(session);
+            CopyFolder(UpgradeFixture("0.6.26"), game.Import);
+            StoredPlansPanel panel = game.Panel(storage);
+            string before = Contents(game.Stored);
+            using (game.Start().Exclusive(CastingPlanRepository.CampaignHashFor(PartyCampaign)))
+            {
+                Toggle(session);
+                Expect(session.FooterSaveState.StartsWith("save-failed", StringComparison.Ordinal), session.FooterSaveState);
+                panel.Choose(panel.Candidates.Single(value => value.Imported));
+                Expect(!panel.Confirm(), "replaced while another game writes");
+            }
+            Expect(Contents(game.Stored) == before, "a busy campaign was written");
+            Expect(session.RetryFailedSave() && Directory.GetFiles(game.Stored, "*.lock").Length == 0, "after the other writer: " + session.FooterSaveState);
         }
 
         private static void TestReviewPrivacy(string root)
