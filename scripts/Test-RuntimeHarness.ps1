@@ -2291,6 +2291,8 @@ try {
     try { $whileLocked = Get-KbpPlayerPlanSnapshot -Root $plans } finally { $held.Dispose() }
     [IO.File]::SetLastWriteTimeUtc($planFile, [DateTime]::UtcNow.AddMinutes(1))
     $rewritten = Get-KbpPlayerPlanSnapshot -Root $plans
+    [IO.File]::Delete($planFile)
+    if ((Get-KbpPlayerPlanSnapshot -Root $plans) -cne $emptyPlans) { throw 'A late folder time counts as a change of the player plans.' }
     if ($emptyPlans -ceq 'absent' -or $onePlan -ceq $emptyPlans -or $whileLocked -cne $onePlan -or $rewritten -ceq $onePlan) {
         throw 'The player plan comparison misses a change or reads the plans.'
     }

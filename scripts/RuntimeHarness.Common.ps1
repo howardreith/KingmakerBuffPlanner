@@ -520,13 +520,19 @@ function Get-KbpAbsolutePath([string]$Path) {
 # The player's own plans live outside Mods, in the user data folder that a
 # test run shares with ordinary play. Names, sizes and times only: the
 # contents are never read. The DLL keeps every staged run away from them
-# (ProfileStorageStart); this proves it for each run.
+# (ProfileStorageStart); this proves it for each run. A folder counts by name
+# only and a file is asked directly: Windows refreshes the times in a folder
+# listing late, which would look like a change.
 function Get-KbpPlayerPlanSnapshot {
     param([string]$Root = (Join-Path $env:USERPROFILE 'AppData\LocalLow\Owlcat Games\Pathfinder Kingmaker\KingmakerBuffPlanner'))
     if (-not (Test-Path -LiteralPath $Root)) { return 'absent' }
     $lines = @(Get-ChildItem -LiteralPath $Root -Recurse -Force -ErrorAction Stop | ForEach-Object {
-        $length = if ($_.PSIsContainer) { 'folder' } else { [string]$_.Length }
-        $_.FullName.Substring($Root.Length) + '|' + $length + '|' + $_.LastWriteTimeUtc.Ticks + '|' + $_.CreationTimeUtc.Ticks
+        $name = $_.FullName.Substring($Root.Length)
+        if ($_.PSIsContainer) { $name + '|folder' }
+        else {
+            $file = [IO.FileInfo]::new($_.FullName)
+            $name + '|' + $file.Length + '|' + $file.LastWriteTimeUtc.Ticks + '|' + $file.CreationTimeUtc.Ticks
+        }
     })
     return 'present' + "`n" + ((Get-KbpOrdinalSorted $lines) -join "`n")
 }
