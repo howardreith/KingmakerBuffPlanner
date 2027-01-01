@@ -19,17 +19,23 @@ namespace KingmakerBuffPlanner.Persistence
                 AtomicFile.WriteNewBytes(primary, bytes);
                 return;
             }
-            // An older plan that still waits is worth more than the one
-            // replaced now: it is not pushed out.
-            string waiting = WaitingPath(primary);
-            if (FileProbe.File(waiting) == PathPresence.Missing) AtomicFile.Replace(primary, bytes, waiting);
-            else AtomicFile.WriteBytes(primary, bytes);
+            // While an older plan still waits (a backup is locked), nothing is
+            // replaced: the replaced plan would have no place to go.
+            if (IsWaiting(primary)) throw new IOException("backups-busy");
+            AtomicFile.Replace(primary, bytes, WaitingPath(primary));
             Rotate(primary, count, readable, log);
+        }
+
+        internal static bool IsWaiting(string primary)
+        {
+            return FileProbe.File(WaitingPath(primary)) != PathPresence.Missing;
         }
 
         // Moves a waiting plan to the first backup. The others move up only
         // as far as the first free place; only a full chain drops its oldest.
-        // A damaged backup gives up its place and is archived.
+        // Every step is a move, so that a rotation stopped anywhere leaves one
+        // free place and is finished by the next one. A damaged backup gives
+        // up its place and is archived.
         internal static void Rotate(string primary, int count, Func<byte[], bool> readable, Action<string> log)
         {
             string waiting = WaitingPath(primary);
@@ -42,9 +48,8 @@ namespace KingmakerBuffPlanner.Persistence
                     Archive(primary, waiting, previous);
                     return;
                 }
-                var chain = new byte[count + 1][];
-                int free = count;
-                for (int index = 1; index <= count; index++)
+                int free = 0;
+                for (int index = 1; index <= count && free == 0; index++)
                 {
                     string path = primary + ".bak" + index;
                     byte[] raw = FileProbe.File(path) == PathPresence.Missing ? null : File.ReadAllBytes(path);
@@ -53,15 +58,12 @@ namespace KingmakerBuffPlanner.Persistence
                         Archive(primary, path, raw);
                         raw = null;
                     }
-                    chain[index] = raw;
-                    if (raw != null) continue;
-                    free = index;
-                    break;
+                    if (raw == null) free = index;
                 }
+                if (free == 0) File.Delete(primary + ".bak" + (free = count));
                 for (int index = free; index > 1; index--)
-                    AtomicFile.WriteBytes(primary + ".bak" + index, chain[index - 1]);
-                AtomicFile.WriteBytes(primary + ".bak1", previous);
-                File.Delete(waiting);
+                    File.Move(primary + ".bak" + (index - 1), primary + ".bak" + index);
+                File.Move(waiting, primary + ".bak1");
             }
             catch (Exception exception)
             {

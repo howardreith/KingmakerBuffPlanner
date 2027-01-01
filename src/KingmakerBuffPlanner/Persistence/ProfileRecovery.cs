@@ -65,7 +65,10 @@ namespace KingmakerBuffPlanner.Persistence
             OtherCampaignImports = false;
             if (!_storage.IsDurable) return found;
             string campaign = CastingPlanRepository.CampaignHashFor(campaignId);
-            string current = ContentOf(new CastingPlanRepository(_storage).GetProfilePath(campaignId));
+            // In an open exchange the file in place is not in use either: its
+            // copy is offered like the others.
+            string current = _storage.IsUnfinished(campaign) ? null
+                : ContentOf(new CastingPlanRepository(_storage).GetProfilePath(campaignId));
             foreach (string directory in Folders(_storage.ImportDirectory, ImportDepth))
                 Consider(directory, true, campaignId, campaign, current, found);
             foreach (string directory in Folders(_storage.RecoveryDirectory, 2))
@@ -128,7 +131,8 @@ namespace KingmakerBuffPlanner.Persistence
         // Returns null on success, otherwise a reason; then the earlier files
         // are back in place.
         internal string Use(string campaignId, PlanCandidate candidate,
-            IDictionary<string, CastGroupingKind> groupings = null, CastingPlanProfile unsaved = null)
+            IDictionary<string, CastGroupingKind> groupings = null, CastingPlanProfile unsaved = null,
+            string expected = null)
         {
             if (candidate == null) return "no-copy";
             string campaign = CastingPlanRepository.CampaignHashFor(campaignId);
@@ -151,17 +155,17 @@ namespace KingmakerBuffPlanner.Persistence
                     ? offered.Of(campaign, PlanFileKind.Review).FirstOrDefault() : null;
                 PlanFile classic = offered.Of(campaign, PlanFileKind.Classic).FirstOrDefault(file => file.Backup == 0 &&
                     file.Bytes != null && ProfileRepository.IsReadable(file.Bytes, campaignId));
-                return Replace(campaignId, campaign, plan, backups, review, classic, unsaved);
+                return Replace(campaignId, campaign, plan, backups, review, classic, unsaved, expected);
             });
         }
 
         // An intentionally empty plan, stored like any other: what was there
         // before is preserved and no old plan is brought back by itself.
-        internal string StartNew(string campaignId, CastingPlanProfile unsaved = null)
+        internal string StartNew(string campaignId, CastingPlanProfile unsaved = null, string expected = null)
         {
             return Guarded("start-new", () => Replace(campaignId, CastingPlanRepository.CampaignHashFor(campaignId),
                 new System.Text.UTF8Encoding(false).GetBytes(CastingPlanRepository.TextOf(
-                    CastingPlanProfile.CreateDefault(campaignId))), new List<PlanFile>(), null, null, unsaved));
+                    CastingPlanProfile.CreateDefault(campaignId))), new List<PlanFile>(), null, null, unsaved, expected));
         }
 
         // The stored plan stays; the differing old copy is not news any more.
@@ -176,11 +180,21 @@ namespace KingmakerBuffPlanner.Persistence
         // Identifies the stored plan a question is about.
         internal string StoredContent(string campaignId)
         {
-            string path = new CastingPlanRepository(_storage).GetProfilePath(campaignId);
-            return FileProbe.File(path) == PathPresence.Missing ? string.Empty : ContentOf(path) ?? "unread";
+            try
+            {
+                return ContentOf(PlanFolder.Read(_storage.SettingsDirectory,
+                    CastingPlanRepository.CampaignHashFor(campaignId)));
+            }
+            catch (Exception) { return "unread"; }
+        }
+
+        private static string ContentOf(PlanFolder folder)
+        {
+            return string.Join("|", folder.Files.Select(file => file.Name + file.Sha256).ToArray());
         }
 
         internal const string Unfinished = "unfinished";
+        internal const string Changed = "changed";
 
         // At start, before anything is read: a replacement that the game did
         // not finish is completed when the new plan had arrived, and undone
@@ -196,11 +210,11 @@ namespace KingmakerBuffPlanner.Persistence
                 string result;
                 try
                 {
-                    using (storage.Exclusive(campaign)) result = Finish(storage, campaign);
+                    using (storage.Exclusive(campaign, 2000)) result = Finish(storage, campaign);
                 }
                 catch (Exception exception)
                 {
-                    storage.MarkUnfinished(campaign);
+                    // The record stays, and with it the campaign's hold.
                     result = "failed:" + exception.GetType().Name;
                 }
                 storage.Log("[KBP-STORAGE] interrupted replacement;result=" + result + ".");
@@ -228,9 +242,21 @@ namespace KingmakerBuffPlanner.Persistence
                 if (before.Count == 0 || before.Any(file => file.Bytes == null)) throw new IOException("copy-unreachable");
             }
             if (now.Files.Count != 0) PlanFolder.Preserve(storage, "interrupted", now.Files);
+            // Content of neither side was written by somebody else since: it
+            // is not undone, the player chooses.
+            if (now.Files.Any(file => !record.ReplacingFiles.Contains(file.Sha256) &&
+                before.All(value => value.Name != file.Name || value.Sha256 != file.Sha256)))
+                throw new InvalidDataException("changed-since");
             Restore(directory, campaign, before, null);
-            storage.Records.Update(campaign, value => { value.Replacing = null; value.ReplacedCopy = null; });
+            storage.Records.Update(campaign, ClearExchange);
             return "undone";
+        }
+
+        private static void ClearExchange(CampaignRecord record)
+        {
+            record.Replacing = null;
+            record.ReplacedCopy = null;
+            record.ReplacingFiles.Clear();
         }
 
         private string Guarded(string action, Func<string> run)
@@ -247,20 +273,23 @@ namespace KingmakerBuffPlanner.Persistence
         }
 
         private string Replace(string campaignId, string campaign, byte[] plan, List<PlanFile> backups,
-            PlanFile review, PlanFile classic, CastingPlanProfile unsaved)
+            PlanFile review, PlanFile classic, CastingPlanProfile unsaved, string expected)
         {
             if (!CastingPlanRepository.IsReadable(plan, campaignId)) return "copy-unreadable";
             string directory = _storage.SettingsDirectory;
             Directory.CreateDirectory(directory);
-            using (_storage.Exclusive(campaign))
-                return ReplaceLocked(campaignId, campaign, directory, plan, backups, review, classic, unsaved);
+            using (_storage.Exclusive(campaign, 2000))
+                return ReplaceLocked(campaignId, campaign, directory, plan, backups, review, classic, unsaved, expected);
         }
 
         private string ReplaceLocked(string campaignId, string campaign, string directory, byte[] plan,
-            List<PlanFile> backups, PlanFile review, PlanFile classic, CastingPlanProfile unsaved)
+            List<PlanFile> backups, PlanFile review, PlanFile classic, CastingPlanProfile unsaved, string expected)
         {
             string primary = Path.Combine(directory, "kingmaker-buff-planner-casting-" + campaign + ".json");
+            // Only the plan the player was asked about is replaced.
+            if (expected != null && StoredContent(campaignId) != expected) return Changed;
             PlanBackups.Rotate(primary, 3, raw => CastingPlanRepository.IsReadable(raw, campaignId), _storage.Log);
+            if (PlanBackups.IsWaiting(primary)) return "backups-busy";
             PlanFolder before = PlanFolder.Read(directory, campaign);
             if (before.Files.Any(file => file.Bytes == null)) return "current-plan-unreachable";
             if (unsaved != null)
@@ -277,6 +306,10 @@ namespace KingmakerBuffPlanner.Persistence
             {
                 record.Replacing = chosen;
                 record.ReplacedCopy = copy;
+                record.ReplacingFiles.Clear();
+                record.ReplacingFiles.UnionWith(backups.Concat(new[] { review, classic })
+                    .Where(file => file != null && file.Sha256 != null).Select(file => file.Sha256));
+                record.ReplacingFiles.Add(chosen);
             });
             // What this replacement wrote: only that may be undone.
             var written = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -306,8 +339,8 @@ namespace KingmakerBuffPlanner.Persistence
                 if (before.Files.Any(file => file.Kind == PlanFileKind.Casting && file.Backup == 0))
                     AtomicFile.WriteBytes(primary, plan);
                 else AtomicFile.WriteNewBytes(primary, plan);
-                _storage.MarkFinished(campaign);
-                CastingPlanLoadResult stored = new CastingPlanRepository(_storage).Load(campaignId);
+                // Read past the campaign's own open exchange.
+                CastingPlanLoadResult stored = new CastingPlanRepository(ProfileStorage.CopyAt(directory)).Load(campaignId);
                 if (stored.Status != CastingPlanLoadStatus.Loaded || ContentOf(primary) != chosen)
                     throw new InvalidDataException("stored-plan-differs");
             }
@@ -316,22 +349,18 @@ namespace KingmakerBuffPlanner.Persistence
                 try
                 {
                     Restore(directory, campaign, before.Files, written);
-                    _storage.Records.Update(campaign, record => { record.Replacing = null; record.ReplacedCopy = null; });
-                    _storage.MarkFinished(campaign);
+                    _storage.Records.Update(campaign, ClearExchange);
                 }
                 catch (Exception)
                 {
                     // The record stays: the next start finishes or undoes it.
-                    _storage.MarkUnfinished(campaign);
                     return Unfinished;
                 }
                 return "not-stored:" + exception.GetType().Name;
             }
-            // Without this note the record above still names the new plan, and
-            // the next start completes it.
-            _storage.Settle(campaign, true);
-            _storage.MarkFinished(campaign);
-            return null;
+            // Without this note the exchange stays open, nothing is saved over
+            // the new plan, and the next start completes it.
+            return _storage.Settle(campaign, true) ? null : Unfinished;
         }
 
         // Puts the files of before back. With written (the content this

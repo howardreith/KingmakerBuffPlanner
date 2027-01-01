@@ -52,7 +52,6 @@ namespace KingmakerBuffPlanner.Persistence
         private readonly HashSet<string> _differing = new HashSet<string>(StringComparer.Ordinal);
         private readonly HashSet<string> _recovered = new HashSet<string>(StringComparer.Ordinal);
         private readonly HashSet<string> _copied = new HashSet<string>(StringComparer.Ordinal);
-        private readonly HashSet<string> _unfinished = new HashSet<string>(StringComparer.Ordinal);
         private readonly HashSet<string> _noted = new HashSet<string>(StringComparer.Ordinal);
         private readonly Dictionary<string, HashSet<string>> _oldCopies =
             new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
@@ -143,9 +142,10 @@ namespace KingmakerBuffPlanner.Persistence
         // games: from reading what is there until the new files are complete.
         // The lock ends with its process. Another writer is waited for briefly;
         // then the save fails and can be tried again.
-        internal IDisposable Exclusive(string campaignHash)
+        internal IDisposable Exclusive(string campaignHash, int patienceMilliseconds = 150)
         {
             if (!IsDurable) return null;
+            Directory.CreateDirectory(SettingsDirectory);
             string path = PathOf(".kbp-" + campaignHash + ".lock");
             Stopwatch waited = Stopwatch.StartNew();
             while (true)
@@ -156,9 +156,9 @@ namespace KingmakerBuffPlanner.Persistence
                         FileOptions.DeleteOnClose);
                 }
                 catch (DirectoryNotFoundException) { throw; }
-                catch (IOException) { if (waited.ElapsedMilliseconds > 1000) throw; }
+                catch (IOException) { if (waited.ElapsedMilliseconds > patienceMilliseconds) throw; }
                 // Also seen for a moment while the other writer's lock goes.
-                catch (UnauthorizedAccessException) { if (waited.ElapsedMilliseconds > 200) throw; }
+                catch (UnauthorizedAccessException) { if (waited.ElapsedMilliseconds > 150) throw; }
                 Thread.Sleep(10);
             }
         }
@@ -178,11 +178,11 @@ namespace KingmakerBuffPlanner.Persistence
         {
             if (Kind == ProfileStorageKind.Unavailable) return PlanHold.StorageUnavailable;
             if (!IsDurable) return PlanHold.None;
-            if (_unfinished.Contains(campaignHash)) return PlanHold.ReplacementUnfinished;
             PlanHold hold;
             if (_holds.TryGetValue(HoldKey(campaignHash, family), out hold)) return hold;
             CampaignRecord record = Records.Read(campaignHash);
-            if (record.Unreadable || record.ClassicHeld || (family == PlanFamily.Casting
+            if (record.Replacing != null) return PlanHold.ReplacementUnfinished;
+            if (record.Unreadable || record.ClassicHeld || record.Copying != null || record.CopyingFrom != null || (family == PlanFamily.Casting
                 ? record.CastingStored || record.CastingHeld : record.ClassicStored))
                 return PlanHold.EarlierPlanMissing;
             return OldFolderHold;
@@ -199,10 +199,12 @@ namespace KingmakerBuffPlanner.Persistence
         }
 
         // The files of this campaign are between two plans: none of them is
-        // read or saved until the exchange is finished or undone.
-        internal void MarkUnfinished(string campaignHash) { _unfinished.Add(campaignHash); }
-        internal void MarkFinished(string campaignHash) { _unfinished.Remove(campaignHash); }
-        internal bool IsUnfinished(string campaignHash) { return _unfinished.Contains(campaignHash); }
+        // read or saved until the exchange is finished or undone. Asked on
+        // disk, because another running game may have begun it.
+        internal bool IsUnfinished(string campaignHash)
+        {
+            return IsDurable && Records.Read(campaignHash).Replacing != null;
+        }
 
         internal int HeldCount { get { return _holds.Count; } }
         internal int DifferingCount { get { return _differing.Count; } }
@@ -244,6 +246,7 @@ namespace KingmakerBuffPlanner.Persistence
                     }
                     if (known != null) record.Settled.UnionWith(known);
                     record.Copying = null;
+                    record.CopyingFrom = null;
                     record.Replacing = null;
                     record.ReplacedCopy = null;
                     record.CastingHeld = false;
@@ -255,7 +258,6 @@ namespace KingmakerBuffPlanner.Persistence
                 Log("[KBP-STORAGE] record failed;reason=" + exception.GetType().Name + ".");
                 return false;
             }
-            _unfinished.Remove(campaignHash);
             _holds.Remove(HoldKey(campaignHash, PlanFamily.Casting));
             _holds.Remove(HoldKey(campaignHash, PlanFamily.Classic));
             _differing.Remove(campaignHash);

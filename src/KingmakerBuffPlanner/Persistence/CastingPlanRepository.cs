@@ -190,13 +190,14 @@ namespace KingmakerBuffPlanner.Persistence
             PathPresence presence = FileProbe.File(path);
             if (presence == PathPresence.Unreachable)
                 throw new InvalidDataException("refusing-to-overwrite-unreachable-primary");
-            if (seen == Unread) throw new InvalidDataException("refusing-to-overwrite-changed-primary");
+            if (seen == Unread && presence != PathPresence.Missing)
+                throw new InvalidDataException("refusing-to-overwrite-changed-primary");
             int before = 0;
             if (presence == PathPresence.Missing)
             {
                 // A plan this repository read or wrote itself may be written
                 // again when its file is gone: it is the complete document.
-                PlanHold hold = string.IsNullOrEmpty(seen) && !AnyBackup(path)
+                PlanHold hold = (string.IsNullOrEmpty(seen) || seen == Unread) && !AnyBackup(path)
                     ? _storage.HoldFor(CampaignHash(profile.CampaignId), PlanFamily.Casting) : PlanHold.None;
                 if (hold != PlanHold.None) throw new InvalidDataException("refusing-to-save-held-plan:" + hold);
             }

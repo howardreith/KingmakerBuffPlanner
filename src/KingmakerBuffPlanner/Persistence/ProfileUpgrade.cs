@@ -17,6 +17,39 @@ namespace KingmakerBuffPlanner.Persistence
         {
             if (!storage.IsDurable) return;
             ProfileRecovery.FinishInterrupted(storage);
+            TakeOverOldFolder(storage, oldSettingsDirectory);
+            ResumeFromCopies(storage);
+        }
+
+        // An upgrade that was stopped and cannot go on from the old folder
+        // (it was replaced meanwhile) goes on from the recovery copy.
+        private static void ResumeFromCopies(ProfileStorage storage)
+        {
+            string[] names;
+            try { names = storage.Records.Names(); }
+            catch (Exception) { return; }
+            foreach (string campaign in names)
+            {
+                string copy = storage.Records.Read(campaign).CopyingFrom;
+                if (copy == null) continue;
+                string result = "done";
+                try
+                {
+                    string settings = Path.Combine(storage.RecoveryDirectory, copy, ProfileStorage.SettingsFolderName);
+                    PlanFolder files = PlanFolder.Read(settings);
+                    if (files.Files.All(file => file.CampaignHash != campaign)) throw new IOException("copy-missing");
+                    using (storage.Exclusive(campaign, Patience)) new Campaign(storage, files, settings, campaign).TakeOver();
+                }
+                // The record still names the copy: the campaign is not new.
+                catch (Exception exception) { result = "failed:" + exception.GetType().Name; }
+                storage.Log("[KBP-STORAGE] upgrade resumed from its copy;result=" + result + ".");
+            }
+        }
+
+        private const int Patience = 2000;
+
+        private static void TakeOverOldFolder(ProfileStorage storage, string oldSettingsDirectory)
+        {
             PathPresence presence = FileProbe.Directory(oldSettingsDirectory);
             if (presence == PathPresence.Missing)
             {
@@ -49,12 +82,18 @@ namespace KingmakerBuffPlanner.Persistence
             catch (Exception exception) { failure = exception.GetType().Name; }
             int copied = 0;
             List<string> campaigns = old.Campaigns.ToList();
+            if (copy != null)
+                foreach (string campaign in campaigns)
+                {
+                    try { new Campaign(storage, old, copy, campaign).NoteCopy(); }
+                    catch (Exception exception) { failure = exception.GetType().Name; }
+                }
             foreach (string campaign in campaigns)
             {
                 try
                 {
                     if (copy == null) HoldUnlessStored(storage, old, campaign);
-                    else using (storage.Exclusive(campaign))
+                    else using (storage.Exclusive(campaign, Patience))
                         if (new Campaign(storage, old, copy, campaign).TakeOver()) copied++;
                 }
                 catch (Exception exception)
@@ -146,8 +185,31 @@ namespace KingmakerBuffPlanner.Persistence
                         file.Name.StartsWith(archive, StringComparison.OrdinalIgnoreCase)))));
             }
 
+            // Written for every campaign before the first one is taken over.
+            internal void NoteCopy()
+            {
+                if (_record.Unreadable || (IsSettled(_record.CastingStored, _casting) &&
+                    IsSettled(_record.ClassicStored, _classic))) return;
+                string name = Path.GetFileName(Path.GetDirectoryName(_copy.SettingsDirectory));
+                if (_record.CopyingFrom != name)
+                    _storage.Records.Update(_hash, record => record.CopyingFrom = name);
+            }
+
+            private bool IsSettled(bool stored, List<PlanFile> files)
+            {
+                return stored || files.Count == 0 || _record.Settled.Contains(files[0].Sha256 ?? string.Empty);
+            }
+
             // True when something was copied into the active folder.
             internal bool TakeOver()
+            {
+                bool copied = TakeOverFamilies();
+                if (_storage.Records.Read(_hash).CopyingFrom != null)
+                    _storage.Records.Update(_hash, record => record.CopyingFrom = null);
+                return copied;
+            }
+
+            private bool TakeOverFamilies()
             {
                 foreach (PlanFile file in _casting.Concat(_classic))
                     if (file.Backup == 0 && file.Sha256 != null) _storage.NoteOldCopy(_hash, file.Sha256);

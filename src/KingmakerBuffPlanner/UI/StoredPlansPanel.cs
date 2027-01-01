@@ -89,6 +89,7 @@ namespace KingmakerBuffPlanner.UI
         // The plan as it is stored now: the planner may have saved since.
         private void ReadCurrent()
         {
+            _asked = _recovery.StoredContent(_shown);
             CastingPlanLoadResult loaded = new CastingPlanRepository(_storage).Load(_shown);
             OffersKeep = _storage.HasDifferingCopy(CastingPlanRepository.CampaignHashFor(_shown));
             Current = loaded.Profile != null
@@ -96,7 +97,6 @@ namespace KingmakerBuffPlanner.UI
                     loaded.Profile.Castings.Count, CastingPlanRepository.RoutineCounts(loaded.Profile))
                 : PersistenceMessages.ForHold(loaded.Hold) ?? (loaded.Status == CastingPlanLoadStatus.Absent
                     ? PlannerText.Get("storage.panel.none") : PlannerText.Get("storage.panel.unreadable"));
-            _asked = _recovery.StoredContent(_shown);
         }
 
         internal static string Describe(PlanCandidate candidate)
@@ -154,17 +154,12 @@ namespace KingmakerBuffPlanner.UI
                 Message = busy ?? PlannerText.Get("storage.panel.noCampaign");
                 return false;
             }
-            if (_recovery.StoredContent(_shown) != _asked)
-            {
-                Look();
-                Message = PlannerText.Get("storage.failed.changed");
-                return false;
-            }
-            string failure = startNew ? _recovery.StartNew(_shown, _unsaved())
-                : _recovery.Use(_shown, chosen, _groupings(), _unsaved());
+            string failure = startNew ? _recovery.StartNew(_shown, _unsaved(), _asked)
+                : _recovery.Use(_shown, chosen, _groupings(), _unsaved(), _asked);
             if (failure == null) _replaced();
             Look();
             Message = failure == null ? PlannerText.Get(startNew ? "storage.done.new" : "storage.done.use", Current)
+                : failure == ProfileRecovery.Changed ? PlannerText.Get("storage.failed.changed")
                 : failure == ProfileRecovery.Unfinished ? PlannerText.Get("storage.hold.unfinished")
                 : PlannerText.Get("storage.failed", failure);
             return failure == null;

@@ -628,7 +628,7 @@ namespace KingmakerBuffPlanner.UI
                 _autosaveStatus ?? AutosaveStatus, PendingArchiveObligations,
                 _availabilityPolicyChosen, _executionModeChosen, _repository.SeenContent(CampaignId))
             {
-                Block = !PersistenceBlocked || (!LegacyImportBlocked && StorageHold == PlanHold.None) ? null
+                Block = !PersistenceBlocked ? null
                     : new PendingSessionBlock
                     {
                         LoadStatus = LoadStatus, LoadWarning = LoadWarning, Hold = StorageHold,

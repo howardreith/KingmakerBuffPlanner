@@ -167,7 +167,6 @@ namespace KingmakerBuffPlanner.Persistence
         public void Save(BuffPlannerProfile profile)
         {
             Validate(profile, profile == null ? null : profile.CampaignId);
-            if (_storage.IsDurable) Directory.CreateDirectory(_settingsDirectory);
             IDisposable alone;
             try { alone = _storage.Exclusive(CampaignHash(profile.CampaignId)); }
             catch (Exception exception)
@@ -229,10 +228,14 @@ namespace KingmakerBuffPlanner.Persistence
                     return;
                 }
             }
-            else if (seen == Unread)
+            if (PlanBackups.IsWaiting(path))
             {
-                LastSaveRefusal = ChangedRefusal;
-                return;
+                PlanBackups.Rotate(path, BackupCount, raw => IsReadable(raw, profile.CampaignId), _storage.Log);
+                if (PlanBackups.IsWaiting(path))
+                {
+                    LastSaveRefusal = "classic-plan-busy:backups";
+                    return;
+                }
             }
             LastSaveRefusal = null;
             PlanBackups.Store(path, written, BackupCount, raw => IsReadable(raw, profile.CampaignId), _storage.Log);

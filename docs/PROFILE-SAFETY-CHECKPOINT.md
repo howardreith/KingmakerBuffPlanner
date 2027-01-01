@@ -63,6 +63,12 @@ PASS, 12 FAIL) and pass now:
 - a choice that could not be recorded was reported as done;
 - a log line could contain a personal path.
 
+A second review, of these fixes (`6ee0e0f..0682a71`), confirmed the sequences
+above and found three rarer blockers and six important defects around a crash or
+a second running game during a replacement, an upgrade stopped before the mod
+folder was replaced, and backups that stay locked. Seven more tests failed on
+that code and pass now.
+
 An interrupted replacement is now finished or undone at the next start. Two
 minor points stay as they are: the test launcher compares names, sizes and times
 of the player's plan folder (never contents) to prove that a run left it alone,

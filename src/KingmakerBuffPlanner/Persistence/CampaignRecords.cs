@@ -10,7 +10,11 @@ namespace KingmakerBuffPlanner.Persistence
 {
     internal sealed class CampaignRecord
     {
-        internal CampaignRecord() { Settled = new HashSet<string>(StringComparer.Ordinal); }
+        internal CampaignRecord()
+        {
+            Settled = new HashSet<string>(StringComparer.Ordinal);
+            ReplacingFiles = new HashSet<string>(StringComparer.Ordinal);
+        }
 
         internal bool CastingStored { get; set; }
         internal bool ClassicStored { get; set; }
@@ -19,6 +23,9 @@ namespace KingmakerBuffPlanner.Persistence
         internal HashSet<string> Settled { get; private set; }
         // An upgrade that was started with this copy and not finished.
         internal string Copying { get; set; }
+        // The recovery copy an unfinished upgrade takes this campaign from;
+        // enough to finish it after the old folder itself is gone.
+        internal string CopyingFrom { get; set; }
         // An old plan that is there but could not be taken over: without it
         // the campaign is not a new one, also after the old folder is gone.
         internal bool CastingHeld { get; set; }
@@ -28,6 +35,8 @@ namespace KingmakerBuffPlanner.Persistence
         // it (null when there were none).
         internal string Replacing { get; set; }
         internal string ReplacedCopy { get; set; }
+        // The content of every file the replacement writes.
+        internal HashSet<string> ReplacingFiles { get; private set; }
         // There is a record, but it cannot be read: something was stored.
         internal bool Unreadable { get; set; }
     }
@@ -70,10 +79,13 @@ namespace KingmakerBuffPlanner.Persistence
                 record.CastingStored = root.Value<bool?>("castingStored") == true;
                 record.ClassicStored = root.Value<bool?>("classicStored") == true;
                 record.Copying = root.Value<string>("copying");
+                record.CopyingFrom = root.Value<string>("copyingFrom");
                 record.CastingHeld = root.Value<bool?>("castingHeld") == true;
                 record.ClassicHeld = root.Value<bool?>("classicHeld") == true;
                 record.Replacing = root.Value<string>("replacing");
                 record.ReplacedCopy = root.Value<string>("replacedCopy");
+                foreach (JToken value in root["replacingFiles"] as JArray ?? new JArray())
+                    record.ReplacingFiles.Add((string)value);
                 foreach (JToken value in (JArray)root["settledCopies"]) record.Settled.Add((string)value);
                 return record;
             }
@@ -93,10 +105,13 @@ namespace KingmakerBuffPlanner.Persistence
                 { "castingStored", record.CastingStored },
                 { "classicStored", record.ClassicStored },
                 { "copying", record.Copying },
+                { "copyingFrom", record.CopyingFrom },
                 { "castingHeld", record.CastingHeld },
                 { "classicHeld", record.ClassicHeld },
                 { "replacing", record.Replacing },
                 { "replacedCopy", record.ReplacedCopy },
+                { "replacingFiles", new JArray(record.ReplacingFiles.OrderBy(value => value, StringComparer.Ordinal)
+                    .Cast<object>().ToArray()) },
                 { "settledCopies", new JArray(record.Settled.OrderBy(value => value, StringComparer.Ordinal)
                     .Cast<object>().ToArray()) }
             }.ToString(Formatting.Indented));
