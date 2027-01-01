@@ -605,7 +605,7 @@ namespace KingmakerBuffPlanner.Tests
         private static void TestIsolation(string root)
         {
             foreach (string run in new[] { "staged", "staged-and-requested", "requested-only", "requested-with-value", "damaged-sentinel",
-                "empty-sentinel", "sentinel-folder" })
+                "empty-sentinel", "sentinel-folder", "another-lab" })
             {
                 Install game = new Install(root, "isolation-" + run);
                 CopyFolder(UpgradeFixture("0.6.26"), game.Stored);
@@ -616,6 +616,7 @@ namespace KingmakerBuffPlanner.Tests
                     { "token", "token" }, { "statePath", "C:\\state" } }.ToString());
                 if (run == "damaged-sentinel") File.WriteAllText(sentinel, "{ damaged");
                 if (run == "empty-sentinel") File.WriteAllText(sentinel, "{}");
+                if (run == "another-lab") File.WriteAllText(Path.Combine(game.Mods, ".kmc-runtime-sentinel.json"), "{}");
                 if (run == "sentinel-folder") Directory.CreateDirectory(sentinel);
                 string[] arguments = run == "requested-only" || run == "staged-and-requested" ? new[] { "game.exe", "-KBPRUNTIMETESTREQUEST", "x" }
                     : run == "requested-with-value" ? new[] { "-kbpRuntimeTestRequest=x" } : new[] { "game.exe" };

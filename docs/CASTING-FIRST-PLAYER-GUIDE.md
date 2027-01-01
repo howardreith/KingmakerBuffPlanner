@@ -380,31 +380,38 @@ earlier look for that part.
 
 ## Files
 
-Everything the planner stores is in the mod folder under `UserSettings`:
+Everything the planner stores is in
+`%USERPROFILE%\AppData\LocalLow\Owlcat Games\Pathfinder Kingmaker\KingmakerBuffPlanner`,
+in the folder `UserSettings`. Versions up to 0.6.26 kept the same files in
+`Mods\KingmakerBuffPlanner\UserSettings`; they are copied from there once and
+the old files are left unchanged. **Saved plans** in the mod settings (Ctrl+F10)
+opens the folder and lists the copies of your plan.
 
 | File | Content |
 | --- | --- |
 | `planner-mode.json` | The planner mode (casting-first unless an older Classic choice is still stored) |
 | `kingmaker-buff-planner-casting-<campaign>.json` (+ `.bak1..3`) | The casting-first plan and its settings |
 | `kingmaker-buff-planner-<campaign>.json` | The classic plan, never modified by the casting-first planner |
+| `kingmaker-buff-planner-review-<campaign>.json` | Which problems you accepted |
 | `kbp-casting-<hash>.orig` | Byte-exact archive of the classic plan taken at import |
 
 A plan file this version cannot read (for example one written by a newer
 build) is never overwritten: the planner says so and refuses to save until
-it is resolved.
+it is resolved. The same holds when a saved plan has disappeared: nothing is
+saved until you use a copy or start a new plan.
 
 ## Installing and rolling back
 
-Install archive-first: back up the whole `Mods\KingmakerBuffPlanner` folder
-(including `UserSettings`) outside the `Mods` folder before replacing it,
-then confirm Unity Mod Manager lists the version you installed. 0.5.2 is
+> **Before updating, reverting or reinstalling Buff Planner**, exit Kingmaker. Copy the entire `Mods\KingmakerBuffPlanner` folder, including `UserSettings`, somewhere outside the game and mod manager folders. Check that the copy contains your profile files. Keep it until you've checked your routines with the full party after restarting the game. Kingmaker saves don't contain these plans. If your plan looks empty, keep both copies and avoid making edits or clearing the plan until you've checked for hidden castings and backups.
+
+Then install over the existing folder and confirm Unity Mod Manager lists the version you installed. 0.5.2 is
 listed as Kingmaker Buff Planner; from 0.5.3 the same entry is named
 Mr. Bard's Kingmaker Buff Planner and keeps the same folder and profiles.
 Its log line
 `[KBP-BOOT] Main.Load exited;version=<version>;commit=<commit>` names the
-source commit. To roll back, copy the new `UserSettings` outside `Mods`,
-delete the new folder and copy your backup back. The release notes give the
-exact steps and the package checksum.
+source commit. Updating, importing a backup, going back to an older version and
+uninstalling are described step by step in
+[Installation and Use](INSTALLATION-AND-USE.md).
 
 ## What has been checked in the game
 

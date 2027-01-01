@@ -23,11 +23,16 @@ namespace KingmakerBuffPlanner.Persistence
             {
                 bool requested = arguments != null && arguments.Any(value => value != null &&
                     value.StartsWith(automationFlag, StringComparison.OrdinalIgnoreCase));
-                string sentinel = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(modPath).TrimEnd(
-                    Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)), SentinelName);
+                string mods = Path.GetDirectoryName(Path.GetFullPath(modPath).TrimEnd(
+                    Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                string sentinel = Path.Combine(mods, SentinelName);
                 PathPresence staged = FileProbe.File(sentinel);
                 if (staged == PathPresence.Present && IsRunSentinel(sentinel)) storage = ProfileStorage.Sandbox(modPath);
                 else if (staged != PathPresence.Missing) storage = ProfileStorage.Unavailable("automation-run-unclear");
+                // Another mod's test run that carries this mod along: each of
+                // them marks the Mods folder with a sentinel of its own.
+                else if (Directory.GetFileSystemEntries(mods, ".*sentinel.json").Length != 0)
+                    storage = ProfileStorage.Unavailable("another-test-run");
                 else if (requested) storage = ProfileStorage.Unavailable("automation-without-staged-run");
                 else storage = ProfileStorage.Durable(userDataPath(), modPath);
             }

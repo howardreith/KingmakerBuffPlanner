@@ -566,6 +566,20 @@ Runtime automation is a separate, opt-in request/result boundary. It cannot depl
 
 Compatibility profiles are data contracts, not dependencies. The harness verifies exact optional directory and file identities, stages read-only fixtures into its transaction-owned tree, and binds expected UMM entries, assemblies, hashes, and representative blueprints into the runtime request. Blueprint ownership comes from the optional mod's exact emitted inventory; ordinary content continues through structural discovery. Runtime diagnostics enumerate legacy Harmony12 targets and ordered owners through bounded reflection, while the production planner applies no Harmony patches.
 
+### Saved plans
+
+`ProfileStorage` is the one answer to where plans are. `Main.Load` resolves it once through `ProfileStorageStart`, before anything else can read a plan, and passes it to every repository, session and runtime host; no production constructor takes a folder path.
+
+| Kind | When | Folder |
+| --- | --- | --- |
+| Durable | ordinary play | `Application.persistentDataPath\KingmakerBuffPlanner\UserSettings` |
+| Sandbox | a valid `.kbp-runtime-sentinel.json` in `Mods` | the staged mod folder's `UserSettings` |
+| Unavailable | a test request without a staged run, an unclear sentinel, another lab's sentinel, or no usable user data folder | none; nothing is read or saved, and the planner says so |
+
+`ProfileUpgrade` runs at each ordinary start. It preserves every planner file of the old mod folder byte for byte in `Recovery`, then publishes what the real readers accept: into empty places only, the plan before its backups, reopened and compared before `State/<campaign hash>.json` records completion. The record also holds the content of every old copy that is settled. So an unchanged original is never reported again, a different one is shown and never taken, and a stored plan that disappears is held (`PlanHold`) instead of being imported again. A missing plan is detectable only while the record, the recovery copy or traces of an earlier conversion survive.
+
+`ProfileRecovery` carries out the player's confirmed choices from `StoredPlansPanel`: preserve, recheck for another writer, write backups then plan, read back, and on failure restore. `CastingPlanRepository.Save` refuses a plan file that changed since the repository last read or wrote it. `FileProbe` separates "absent" from "cannot be looked at"; only proven absence counts as no plan. `NativeEffectOverrides.json` and the mod manager's own settings stay in the mod folder.
+
 Planning operates only on `PartyProviderSnapshot`, stable keys, normalized effects, and immutable requests. Its mutable `ResourceLedger` is plan-local and never edits Kingmaker objects. Prepared sources use discrete primary/linked tokens; spontaneous sources share one level pool; unlimited sources have an explicit kind; material reservations are plan-local. External profiles serialize DTO keys and settings only, never `UnitEntityData`, `AbilityData`, `SpellSlot`, facts, or Unity objects.
 
 The 0.0.3 player UI uses fresh retained-mode controls; no native `ButtonPF` GameObject is cloned. `BuffPlannerHudButtonController` uses the private `IngameMenuController.m_FormationButton` only to locate the actual cluster and its active `GraphicRaycaster`. It creates one bounded row immediately above that cluster, ordered Setup/Long/Important/Short, and rejects installation unless every visible center is the first EventSystem hit. The runtime gate attaches temporary sentinel listeners to the native cluster and requires that planner clicks activate none of them.

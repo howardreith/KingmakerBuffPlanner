@@ -46,6 +46,23 @@ software under the MIT License.
 Open the planner with the HUD's gear button, the spellbook's **BUFF PLANNER**
 button or **Ctrl+Shift+B**.
 
+## Before you download or update
+
+(Proposed text for the next release; not posted. Keep it above the download and
+installation instructions. Players who skip a release need it too.)
+
+> **Before updating, reverting or reinstalling Buff Planner**, exit Kingmaker. Copy the entire `Mods\KingmakerBuffPlanner` folder, including `UserSettings`, somewhere outside the game and mod manager folders. Check that the copy contains your profile files. Keep it until you've checked your routines with the full party after restarting the game. Kingmaker saves don't contain these plans. If your plan looks empty, keep both copies and avoid making edits or clearing the plan until you've checked for hidden castings and backups.
+
+Versions up to and including 0.6.26 keep plans inside the mod folder. **Uninstall**
+and **Revert** in Unity Mod Manager delete that folder. Later versions move your
+plans to your user data folder the first time the game starts with them. They
+cannot bring back a plan that was deleted before that first start.
+
+Plan missing, and you have a backup? Load the campaign, press Ctrl+F10, open this
+mod's settings and follow **Saved plans**: open the import folder, copy your old
+`UserSettings` folder into it, press **Look for copies again**, then **Use this
+copy**. The planner keeps whatever plan it replaces.
+
 ## Requirements
 
 - Pathfinder: Kingmaker Enhanced Plus Edition **2.1.7b**.
@@ -87,8 +104,11 @@ back, exit the game and restore your complete backup.
 
 ## Uninstalling
 
-Remove `Mods\KingmakerBuffPlanner`. Plans are stored as JSON in the mod's
-`UserSettings` folder, never in your saves, so saves do not depend on the mod.
+Remove `Mods\KingmakerBuffPlanner`. Up to 0.6.26 this deletes your plans as
+well, so copy `UserSettings` first. Later versions keep them in
+`%USERPROFILE%\AppData\LocalLow\Owlcat Games\Pathfinder Kingmaker\KingmakerBuffPlanner`;
+delete that folder too if you want them gone. Plans are never in your saves, so
+saves do not depend on the mod.
 
 ## Compatibility
 

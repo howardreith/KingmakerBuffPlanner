@@ -517,6 +517,19 @@ function Test-KbpSamePath([string]$Left, [string]$Right) {
 function Get-KbpAbsolutePath([string]$Path) {
     return [IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)).TrimEnd('\')
 }
+# The player's own plans live outside Mods, in the user data folder that a
+# test run shares with ordinary play. Names, sizes and times only: the
+# contents are never read. The DLL keeps every staged run away from them
+# (ProfileStorageStart); this proves it for each run.
+function Get-KbpPlayerPlanSnapshot {
+    param([string]$Root = (Join-Path $env:USERPROFILE 'AppData\LocalLow\Owlcat Games\Pathfinder Kingmaker\KingmakerBuffPlanner'))
+    if (-not (Test-Path -LiteralPath $Root)) { return 'absent' }
+    $lines = @(Get-ChildItem -LiteralPath $Root -Recurse -Force -ErrorAction Stop | ForEach-Object {
+        $length = if ($_.PSIsContainer) { 'folder' } else { [string]$_.Length }
+        $_.FullName.Substring($Root.Length) + '|' + $length + '|' + $_.LastWriteTimeUtc.Ticks + '|' + $_.CreationTimeUtc.Ticks
+    })
+    return 'present' + "`n" + ((Get-KbpOrdinalSorted $lines) -join "`n")
+}
 function Get-KbpOrdinalSorted([string[]]$Values) {
     $sorted = [string[]]@($Values)
     [Array]::Sort($sorted, [StringComparer]::Ordinal)

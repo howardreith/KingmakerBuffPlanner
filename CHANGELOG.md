@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased - Plans kept outside the mod folder
+
+> **Before updating, reverting or reinstalling Buff Planner**, exit Kingmaker. Copy the entire `Mods\KingmakerBuffPlanner` folder, including `UserSettings`, somewhere outside the game and mod manager folders. Check that the copy contains your profile files. Keep it until you've checked your routines with the full party after restarting the game. Kingmaker saves don't contain these plans. If your plan looks empty, keep both copies and avoid making edits or clearing the plan until you've checked for hidden castings and backups.
+
+- Plans, their backups and the planner choice are kept in your user data folder, so replacing the mod folder no longer deletes them. At the first start the old files are copied there and left unchanged in the mod folder. Plans deleted before that first start need a backup.
+- New **Saved plans** section in the mod settings (Ctrl+F10): open the folders, bring in a backup, compare copies by castings per routine, or start a new plan. Whatever is replaced is kept.
+- A plan that is missing, unreadable, locked, from a newer planner or from another campaign is no longer treated as "no plan". Nothing is saved over it until you choose.
+- If something else changes the plan file while the planner is open, the planner does not overwrite it.
+- A damaged backup no longer pushes a good one out.
+- Plans, file format and campaign keys are unchanged. An older version does not see the new folder; see [Installation and Use](docs/INSTALLATION-AND-USE.md).
+- Development tooling: test runs are recognised before any plan is read and never use the player's plans.
+
 ## 0.6.26 - 2026-12-29 - Castings for the current party
 
 - The Casting workspace, HUD buttons and controller menu show, count and cast only the castings that apply to the characters in the party. The others stay saved and return when the party does. "N hidden (outside party)" opens a read-only list of the complete plan.
