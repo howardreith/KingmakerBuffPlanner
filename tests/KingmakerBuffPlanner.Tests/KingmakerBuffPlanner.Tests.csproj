@@ -45,6 +45,7 @@
     <Compile Include="..\..\src\KingmakerBuffPlanner\Localization\PlannerText.cs" />
     <Compile Include="Program.cs" />
     <Compile Include="ProductionExecutionTests.cs" />
+    <Compile Include="ProfileSafetyTests.cs" />
     <Compile Include="NativeDurationTests.cs" />
     <Compile Include="LocalizationTests.cs" />
     <Compile Include="LocalizationInputTests.cs" />
