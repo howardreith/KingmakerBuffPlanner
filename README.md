@@ -1,5 +1,11 @@
 # Mr. Bard's Kingmaker Buff Planner
 
+## [0.6.27 release](https://github.com/howardreith/KingmakerBuffPlanner/releases/tag/v0.6.27)
+
+Saved plans are kept outside the mod folder, so updating or reinstalling the
+mod no longer deletes them. **Back up the mod folder before this update.**
+[Release notes](docs/RELEASE-NOTES-0.6.27.md)
+
 ## [0.6.26 release](https://github.com/howardreith/KingmakerBuffPlanner/releases/tag/v0.6.26)
 
 The Casting workspace shows, counts and casts only what applies to the
@@ -205,7 +211,7 @@ replacing, uninstalling or reverting the mod can delete them. Later versions
 move them to your user data folder at the first start. See
 [where your plans are, and how to bring in a backup](docs/INSTALLATION-AND-USE.md#where-your-plans-are).
 
-Download `KingmakerBuffPlanner-0.6.19.zip` from the GitHub Release's **Assets**
+Download `KingmakerBuffPlanner-0.6.27.zip` from the GitHub Release's **Assets**
 section. Do not download GitHub's automatically generated source-code archives.
 
 After the backup, install the ZIP through Unity Mod Manager, or extract its single `KingmakerBuffPlanner` directory into
