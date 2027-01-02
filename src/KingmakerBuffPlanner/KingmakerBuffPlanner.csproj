@@ -255,6 +255,15 @@
     <Compile Include="Persistence\PlannerModeStore.cs" />
     <Compile Include="Persistence\CastingPlanMigrationService.cs" />
     <Compile Include="Persistence\CastingPlanImporter.cs" />
+    <Compile Include="Infrastructure\FileProbe.cs" />
+    <Compile Include="Persistence\ProfileStorage.cs" />
+    <Compile Include="Persistence\CampaignRecords.cs" />
+    <Compile Include="Persistence\PlanBackups.cs" />
+    <Compile Include="Persistence\PlanFolder.cs" />
+    <Compile Include="Persistence\ProfileUpgrade.cs" />
+    <Compile Include="Persistence\ProfileStorageStart.cs" />
+    <Compile Include="Persistence\ProfileRecovery.cs" />
+    <Compile Include="UI\StoredPlansPanel.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
     <Compile Include="RuntimeTesting\RuntimeTestHost.cs" />
     <Compile Include="RuntimeTesting\AdvancedCopyInspection.cs" />

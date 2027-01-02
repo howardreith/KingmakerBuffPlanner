@@ -314,7 +314,7 @@ namespace KingmakerBuffPlanner.UI
         private CastingReviewStore _reviewStore;
 
         public CastingWorkspaceSession(
-            string modPath, string campaignId,
+            ProfileStorage storage, string campaignId,
             ICastingDispatchBoundary dispatchBoundary = null,
             IDictionary<string, CastGroupingKind> legacyGroupings = null,
             Func<ClassicPlanInMemory> legacyProfile = null,
@@ -322,13 +322,12 @@ namespace KingmakerBuffPlanner.UI
             Func<bool> isRunActive = null)
         {
             _isRunActive = isRunActive;
-            if (string.IsNullOrWhiteSpace(modPath))
-                throw new ArgumentException("Absolute mod path is required.", "modPath");
+            if (storage == null) throw new ArgumentNullException("storage");
             if (string.IsNullOrWhiteSpace(campaignId))
                 throw new ArgumentException("Exact campaign ID is required.",
                     "campaignId");
-            _repository = new CastingPlanRepository(modPath);
-            _modPath = modPath;
+            _repository = new CastingPlanRepository(storage);
+            _storage = storage;
             _legacyGroupings = legacyGroupings;
             _legacyProfile = legacyProfile;
             _dispatch = dispatchBoundary ?? new DisabledCastingDispatchBoundary();
@@ -342,13 +341,23 @@ namespace KingmakerBuffPlanner.UI
                 // nothing is loaded from disk. The session then immediately
                 // attempts to make the intent durable; until that succeeds
                 // it stays honestly non-durable (dirty), never "Saved".
-                if (!string.Equals(recovery.ModPath, modPath, StringComparison.Ordinal) ||
+                if (!string.Equals(recovery.StorageRoot, storage.Root, StringComparison.Ordinal) ||
                     !string.Equals(recovery.CampaignId, campaignId, StringComparison.Ordinal))
                     throw new ArgumentException(
-                        "The pending recovery belongs to a different mod path or campaign.",
+                        "The pending recovery belongs to a different storage or campaign.",
                         "recovery");
+                _repository.ExpectContent(campaignId, recovery.SeenContent);
                 LoadStatus = CastingPlanLoadStatus.Loaded;
                 LoadWarning = string.Empty;
+                if (recovery.Block != null)
+                {
+                    PersistenceBlocked = true;
+                    LoadStatus = recovery.Block.LoadStatus;
+                    LoadWarning = recovery.Block.LoadWarning;
+                    StorageHold = recovery.Block.Hold;
+                    LegacyImportBlocked = recovery.Block.LegacyImport;
+                    LegacyImportBlockReason = recovery.Block.LegacyImportReason;
+                }
                 LoadSourcePath = _repository.GetProfilePath(campaignId);
                 LastReloadNote = "recovered-pending:" + recovery.AutosaveStatus;
                 ReplaceAuthoring(new CastingAuthoringService(recovery.Document));
@@ -377,6 +386,7 @@ namespace KingmakerBuffPlanner.UI
             LoadStatus = loaded.Status;
             LoadWarning = loaded.Warning;
             LoadSourcePath = loaded.SourcePath;
+            StorageHold = loaded.Hold;
             switch (loaded.Status)
             {
                 case CastingPlanLoadStatus.Loaded:
@@ -393,7 +403,7 @@ namespace KingmakerBuffPlanner.UI
                     // candidate written and reopened — so the player's
                     // existing buffs are not silently lost (charter §7).
                     ReplaceAuthoring(new CastingAuthoringService(
-                        MigrateLegacyOrEmpty(modPath, campaignId, legacyGroupings)));
+                        MigrateLegacyOrEmpty(campaignId, legacyGroupings)));
                     break;
                 default:
                     // Corrupt or unsupported candidate data is never
@@ -418,6 +428,7 @@ namespace KingmakerBuffPlanner.UI
             RaiseCastingIdMark(_authoring.Document.Castings.Select(value => value.CastingId));
             SelectedRoutineId = "long";
             InitializeReviewStore();
+            LogLoad("open");
         }
 
         // Accepted review state from an earlier session: it authorizes only
@@ -425,15 +436,20 @@ namespace KingmakerBuffPlanner.UI
         // load path and recovery adoption (review F1).
         private void InitializeReviewStore()
         {
-            _reviewStore = Path.IsPathRooted(_modPath)
-                ? new CastingReviewStore(_modPath) : null;
-            if (_reviewStore != null)
-            {
-                CastingReviewStoreLoad review = _reviewStore.Load(CampaignId);
-                ReviewStoreWarning = review.Warning;
-                foreach (KeyValuePair<string, string> pair in review.AcceptedDigests)
-                    _review.RestoreAccepted(pair.Key, pair.Value);
-            }
+            _reviewStore = new CastingReviewStore(_storage);
+            CastingReviewStoreLoad review = _reviewStore.Load(CampaignId);
+            ReviewStoreWarning = review.Warning;
+            foreach (KeyValuePair<string, string> pair in review.AcceptedDigests)
+                _review.RestoreAccepted(pair.Key, pair.Value);
+        }
+
+        // Where this session's plan came from, in counts and reasons only.
+        private void LogLoad(string cause)
+        {
+            _storage.Log("[KBP-STORAGE] loaded;cause=" + cause + ";source=" +
+                _storage.Kind.ToString().ToLowerInvariant() + ";result=" + LoadStatus +
+                ";castings=" + _authoring.Document.Castings.Count + ";hold=" + StorageHold +
+                ";classicImport=" + (MigrationStatus.HasValue ? MigrationStatus.Value.ToString() : "not-attempted") + ".");
         }
 
         // v1.2 §4 persistence lifecycle (review R1/R2): ONE entry point
@@ -581,7 +597,13 @@ namespace KingmakerBuffPlanner.UI
                 // The edit is kept in memory; the last good disk file is
                 // untouched (the repository's atomic replace failed before
                 // replacing anything). Never claim Saved.
-                _autosaveStatus = "save-failed:" + exception.GetType().Name;
+                string reason = exception is InvalidDataException ? exception.Message : string.Empty;
+                _autosaveStatus = reason == "refusing-to-overwrite-changed-primary" ? "save-refused:changed-on-disk"
+                    : reason.StartsWith("refusing-to-save-held-plan", StringComparison.Ordinal) ? "save-refused:choose-plan"
+                    : reason.StartsWith("profile-storage-unavailable", StringComparison.Ordinal) ? "save-refused:storage-unavailable"
+                    : "save-failed:" + exception.GetType().Name;
+                _storage.Log("[KBP-STORAGE] not saved;cause=" + cause + ";castings=" +
+                    _authoring.Document.Castings.Count + ";reason=" + _autosaveStatus + ".");
             }
         }
 
@@ -601,10 +623,18 @@ namespace KingmakerBuffPlanner.UI
         // this session other than a successful save.
         public PendingSessionRecovery CaptureRecovery()
         {
-            return new PendingSessionRecovery(_modPath, CampaignId,
+            return new PendingSessionRecovery(_storage.Root, CampaignId,
                 _authoring.Document, _uiSettings, _executionSettings,
                 _autosaveStatus ?? AutosaveStatus, PendingArchiveObligations,
-                _availabilityPolicyChosen, _executionModeChosen);
+                _availabilityPolicyChosen, _executionModeChosen, _repository.SeenContent(CampaignId))
+            {
+                Block = !PersistenceBlocked ? null
+                    : new PendingSessionBlock
+                    {
+                        LoadStatus = LoadStatus, LoadWarning = LoadWarning, Hold = StorageHold,
+                        LegacyImport = LegacyImportBlocked, LegacyImportReason = LegacyImportBlockReason
+                    }
+            };
         }
 
         // The mandatory pre-write archives this session still owes, in the
@@ -658,6 +688,8 @@ namespace KingmakerBuffPlanner.UI
         {
             get
             {
+                if (StorageHold == PlanHold.StorageUnavailable) return "save-refused:storage-unavailable";
+                if (StorageHold != PlanHold.None) return "save-refused:choose-plan";
                 if (LegacyImportBlocked) return "save-refused:legacy-import";
                 if (SavesRefused) return "save-refused:stored-data-unresolved";
                 return AutosaveStatus;
@@ -790,9 +822,34 @@ namespace KingmakerBuffPlanner.UI
 
         public bool PrimaryPlanFileExists
         {
-            get { return File.Exists(_repository.GetProfilePath(CampaignId)); }
+            get
+            {
+                return _storage.IsAvailable && Infrastructure.FileProbe.File(
+                    _repository.GetProfilePath(CampaignId)) != Infrastructure.PathPresence.Missing;
+            }
         }
         public CastingPlanLoadStatus LoadStatus { get; private set; }
+        // Why this campaign's plan waits for the player's choice (None when
+        // it does not). Nothing is saved or imported while it waits.
+        public PlanHold StorageHold { get; private set; }
+
+        // One quiet line about where the plan is kept, when there is news:
+        // a differing old copy, a backup used by the upgrade, a finished
+        // upgrade, or how to bring in an earlier plan when none was found.
+        public string StorageNotice
+        {
+            get
+            {
+                if (!_storage.IsDurable || StorageHold != PlanHold.None) return null;
+                string campaign = CastingPlanRepository.CampaignHashFor(CampaignId);
+                if (_storage.HasDifferingCopy(campaign)) return PlannerText.Get("storage.notice.differing");
+                if (_storage.WasRecovered(campaign)) return PlannerText.Get("storage.notice.recovered");
+                if (LoadStatus == CastingPlanLoadStatus.Absent && _authoring.Document.Castings.Count == 0)
+                    return PlannerText.Get("storage.notice.new");
+                return _storage.WasCopied(campaign) && LoadStatus == CastingPlanLoadStatus.Loaded
+                    ? PlannerText.Get("storage.notice.copied") : null;
+            }
+        }
         // The file the last load read or refused (the newer one, for an
         // unsupported plan).
         public string LoadSourcePath { get; private set; }
@@ -971,7 +1028,7 @@ namespace KingmakerBuffPlanner.UI
         // Reload retries the import once the legacy file is repaired.
         public bool LegacyImportBlocked { get; private set; }
         public string LegacyImportBlockReason { get; private set; }
-        private readonly string _modPath;
+        private readonly ProfileStorage _storage;
         private readonly IDictionary<string, CastGroupingKind> _legacyGroupings;
         // Re-review: the classic planner's own in-memory plan (its sources
         // rebound to the party's abilities, which a casting-first refresh no
@@ -997,11 +1054,10 @@ namespace KingmakerBuffPlanner.UI
         public CastingImportReport ImportReport { get; private set; }
         public string MigrationWarning { get; private set; }
 
-        private CastingPlanDocument MigrateLegacyOrEmpty(string modPath,
+        private CastingPlanDocument MigrateLegacyOrEmpty(
             string campaignId, IDictionary<string, CastGroupingKind> groupings,
             CastingPlanDocument unsaved = null)
         {
-            if (!Path.IsPathRooted(modPath)) return NewDocument();
             try
             {
                 // Focused re-review: the Classic planner's groupings of the
@@ -1009,7 +1065,7 @@ namespace KingmakerBuffPlanner.UI
                 ClassicPlanInMemory inMemory = ReadClassicPlanInMemory();
                 IDictionary<string, CastGroupingKind> effectiveGroupings =
                     inMemory != null && inMemory.Groupings != null ? inMemory.Groupings : groupings;
-                CastingMigrationResult migration = new CastingPlanMigrationService(modPath)
+                CastingMigrationResult migration = new CastingPlanMigrationService(_storage)
                     .Migrate(campaignId, effectiveGroupings, inMemory, unsaved,
                         executionModeOverride: _executionModeChosen ? ExecutionMode : null,
                         availabilityPolicyOverride: _availabilityPolicyChosen ? AvailabilityPolicy : null);
@@ -1037,6 +1093,11 @@ namespace KingmakerBuffPlanner.UI
                         // Genuinely no previous plan: an empty, writable
                         // document is the correct start.
                         return NewDocument();
+                    case CastingMigrationStatus.LegacyBackupsOnly:
+                        // Only backups of the classic plan are left: the
+                        // player decides whether one of them is the plan.
+                        StorageHold = PlanHold.OnlyBackupsLeft;
+                        return BlockLegacyImport(migration.Status.ToString());
                     default:
                         // LegacyUnreadable / CandidateUnusable /
                         // NewerCandidateRefused: the old plan exists but is
@@ -1744,7 +1805,6 @@ namespace KingmakerBuffPlanner.UI
 
         private void PersistReviewState()
         {
-            if (_reviewStore == null) return;
             try
             {
                 _reviewStore.Save(CampaignId, _review.AcceptedDigests);
@@ -2793,16 +2853,16 @@ namespace KingmakerBuffPlanner.UI
         // loads), or null with the load status.
         internal PlannedCasting PersistedCastingForRuntime(string castingId, out string status)
         {
-            CastingPlanLoadResult loaded = new CastingPlanRepository(_modPath).Load(CampaignId);
+            CastingPlanLoadResult loaded = new CastingPlanRepository(_storage).Load(CampaignId);
             status = loaded.Status.ToString();
             if (loaded.Status != CastingPlanLoadStatus.Loaded || loaded.Profile == null) return null;
             return loaded.Profile.ToDocument().Castings.FirstOrDefault(value => value != null &&
                 string.Equals(value.CastingId, castingId, StringComparison.Ordinal));
         }
 
-        internal static string SavedIntentSignature(string modPath, string campaignId, out string status)
+        internal static string SavedIntentSignature(ProfileStorage storage, string campaignId, out string status)
         {
-            CastingPlanLoadResult loaded = new CastingPlanRepository(modPath).Load(campaignId);
+            CastingPlanLoadResult loaded = new CastingPlanRepository(storage).Load(campaignId);
             status = loaded.Status.ToString();
             if (loaded.Status != CastingPlanLoadStatus.Loaded || loaded.Profile == null) return null;
             CastingPlanProfile profile = loaded.Profile;
@@ -2845,6 +2905,7 @@ namespace KingmakerBuffPlanner.UI
             LeaveProblemNavigation();
             CastingPlanLoadResult loaded = _repository.Load(CampaignId);
             LastReloadNote = null;
+            StorageHold = loaded.Hold;
             // Re-review, then focused re-review: with no plan file on disk
             // (never saved, moved aside after it could not be read, or a
             // classic import that was blocked and may now be repaired) a
@@ -2862,7 +2923,7 @@ namespace KingmakerBuffPlanner.UI
                 LoadSourcePath = string.Empty;
                 ImportReport = null;
                 bool unsaved = _authoring.Document.Castings.Count != 0;
-                CastingPlanDocument next = MigrateLegacyOrEmpty(_modPath, CampaignId, _legacyGroupings,
+                CastingPlanDocument next = MigrateLegacyOrEmpty(CampaignId, _legacyGroupings,
                     unsaved ? _authoring.Document : null);
                 bool imported = !LegacyImportBlocked && LoadStatus == CastingPlanLoadStatus.Loaded;
                 if (imported || !unsaved)
@@ -2873,8 +2934,10 @@ namespace KingmakerBuffPlanner.UI
                 // Only a plan written by the import is saved; anything else
                 // added or changed here stays unsaved until Save.
                 if (imported) _savedIntentSignature = DocumentIntentSignature();
+                if (imported || !unsaved) _autosaveStatus = null;
                 if (unsaved) LastReloadNote = imported ? "imported-into-unsaved" : "kept-unsaved";
                 RaiseCastingIdMark(_authoring.Document.Castings.Select(value => value.CastingId));
+                LogLoad("reload");
                 return LoadStatus;
             }
             LoadStatus = loaded.Status;
@@ -2891,6 +2954,8 @@ namespace KingmakerBuffPlanner.UI
                     PersistenceBlocked = false;
                     LegacyImportBlocked = false;
                     LegacyImportBlockReason = null;
+                    // An earlier refusal was about the document just replaced.
+                    _autosaveStatus = null;
                     // Focus cannot survive a document swap (review F4).
                     EditingFocusCastingId = null;
                     _savedIntentSignature = DocumentIntentSignature();
@@ -2902,6 +2967,7 @@ namespace KingmakerBuffPlanner.UI
                     LegacyImportBlockReason = null;
                     break;
             }
+            LogLoad("reload");
             return loaded.Status;
         }
 

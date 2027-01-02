@@ -1246,21 +1246,24 @@ namespace KingmakerBuffPlanner.Tests
             string workspaceSource = CollapsedWhitespace(source("CastingWorkspaceScreenView.cs"));
             string castingSession = source("CastingWorkspaceSession.cs");
             if (!session.Contains("string primaryName = System.IO.Path.GetFileName(_profiles.GetProfilePath(campaignId));\n" +
-                    "                PersistenceNotice = PersistenceMessages.ForClassicLoad(loaded.SourcePath,\n" +
-                    "                    loaded.RecoveredFromBackup, loaded.Warning, primaryName);") ||
+                    "                PersistenceNotice = PersistenceMessages.ForHold(loaded.Hold) ??\n" +
+                    "                    PersistenceMessages.ForClassicLoad(loaded.SourcePath,\n" +
+                    "                        loaded.RecoveredFromBackup, loaded.Warning, primaryName);") ||
                 !session.Contains("PersistenceNotice = PersistenceMessages.ForClassicSaveRefusal(refusal);") ||
                 !session.Contains("                PersistenceNotice = null;\n                ClassicSavesRefused = false;\n") ||
                 !source("BuffPlannerScreenView.cs").Contains("string notice = _session.PersistenceNotice;") ||
-                !workspaceSource.Contains(CollapsedWhitespace("string import = PersistenceMessages.ForCastingLoad(_session.LoadStatus,\n" +
-                    "                    _session.PrimaryPlanFileExists, _session.LoadSourcePath, _session.LoadWarning) ??")) ||
+                !workspaceSource.Contains(CollapsedWhitespace("? _session.StorageNotice : null) ?? PersistenceMessages.ForCastingLoad(_session.LoadStatus,\n" +
+                    "                    _session.PrimaryPlanFileExists, _session.LoadSourcePath, _session.LoadWarning,\n" +
+                    "                    _session.StorageHold) ?? DescribeImport(_session) ?? _session.StorageNotice;")) ||
                 !workspaceSource.Contains(CollapsedWhitespace(": PersistenceMessages.ForCastingLoad(status, _session.PrimaryPlanFileExists,\n" +
-                    "                            _session.LoadSourcePath, _session.LoadWarning) ??")) ||
+                    "                            _session.LoadSourcePath, _session.LoadWarning, _session.StorageHold) ??")) ||
                 !workspaceSource.Contains("if (_session.IsDirty && Time.unscaledTime > _reloadArmedUntil)") ||
                 !source("BuffPlannerScreenView.cs").Contains("if (_session.ClassicSavesRefused) _status.text += PlannerText.Get(\"classic.status.unsaved\");") ||
                 PlannerText.Get("classic.status.unsaved") != " | changes are not saved" ||
                 PlannerText.Get("workspace.status.importFile") != " · not saved: the classic plan could not be imported" ||
                 PlannerText.Get("workspace.status.readFile") != " · not saved: the plan file cannot be read" ||
                 !workspaceSource.Contains(CollapsedWhitespace("                (!_session.SavesRefused ? string.Empty\n" +
+                    "                    : _session.StorageHold != PlanHold.None ? PlannerText.Get(\"workspace.status.choose\")\n" +
                     "                    : _session.LegacyImportBlocked ? PlannerText.Get(\"workspace.status.importFile\")\n" +
                     "                    : PlannerText.Get(\"workspace.status.readFile\"));")) ||
                 !castingSession.Contains("\"Candidate persistence is blocked: \" + (LegacyImportBlocked ? \"legacy-import\" : LoadStatus.ToString()) +"))
@@ -2900,7 +2903,7 @@ namespace KingmakerBuffPlanner.Tests
                 throw new InvalidOperationException("The classic routine execution is not locked in automation.");
             int lockAt = host.IndexOf("UI.NativeCastingSessionPolicy.LockForRuntimeTest(request.Scenario);",
                 StringComparison.Ordinal);
-            int createAt = host.IndexOf("return new RuntimeTestHost(request, modEntry, log);",
+            int createAt = host.IndexOf("return new RuntimeTestHost(request, modEntry, storage, log);",
                 StringComparison.Ordinal);
             if (lockAt < 0 || createAt < 0 || lockAt > createAt)
                 throw new InvalidOperationException("The runtime-test lock is not taken before the host.");
@@ -3318,7 +3321,7 @@ namespace KingmakerBuffPlanner.Tests
                 runtimeToggle.Contains("_runtimeTest") || !toggle.Contains("_enabled = value;") ||
                 !toggle.Contains("BuffPlannerUiRoot.SetEnabled(value);") ||
                 !core.Replace("\r\n", "\n").Contains(
-                    "if (_enabled)\n            {\n                try\n                {\n                    BuffPlannerUiRoot.Ensure(_modPath, _log);"))
+                    "if (_enabled)\n            {\n                try\n                {\n                    BuffPlannerUiRoot.Ensure(_modPath, _storage, _log);"))
                 throw new InvalidOperationException("The qualification disable is not the mod toggle's own.");
             // Re-review: the runtime toggle never enables a planner the mod
             // manager disabled; the hold observes the root's own ticks; the
@@ -3784,7 +3787,7 @@ namespace KingmakerBuffPlanner.Tests
             string after = SourceBlock(host, "private string VerifyImportAfterClose()");
             string update = SourceBlock(host, "private bool UpdateImport()");
             if (after == null || update == null ||
-                !after.Contains("new UI.CastingWorkspaceSession(_modEntry.Path, _importCampaignId,") ||
+                !after.Contains("new UI.CastingWorkspaceSession(_storage, _importCampaignId,") ||
                 !after.Contains("fresh.ImportReport == null") ||
                 !after.Contains("_importOpenSignature, StringComparison.Ordinal") ||
                 !after.Contains("bool passed = freshEqual && classicUnchanged && archives == 1 && freshDrafts == _importExpectedCastings;") ||

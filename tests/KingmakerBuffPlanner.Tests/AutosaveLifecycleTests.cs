@@ -467,7 +467,7 @@ namespace KingmakerBuffPlanner.Tests
                 throw new InvalidOperationException("the failed-flush intent was not given a " +
                     "recovery owner.");
             if (!messages.Any(message => message.Contains("discard-time flush failed") &&
-                    message.Contains("campaign=campaign:A")))
+                    message.Contains("campaign=" + CastingPlanRepository.CampaignMark("campaign:A"))))
                 throw new InvalidOperationException("the failure was not reported with its " +
                     "campaign.");
             // NO test-held reference to A's session: recovery goes through

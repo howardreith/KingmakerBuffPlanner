@@ -16,11 +16,38 @@ namespace KingmakerBuffPlanner.Persistence
             if (detail.StartsWith("refusing-to-overwrite-invalid-primary", StringComparison.Ordinal) ||
                 detail.StartsWith("refusing-to-overwrite-unreadable-or-newer-primary", StringComparison.Ordinal))
                 return PlannerText.Get("persistence.save.protected");
+            if (detail.StartsWith("refusing-to-overwrite-changed-primary", StringComparison.Ordinal))
+                return PlannerText.Get("footer.save.changed");
+            if (detail.StartsWith("refusing-to-save-held-plan", StringComparison.Ordinal))
+                return PlannerText.Get("footer.save.choose");
+            if (detail.StartsWith("profile-storage-unavailable", StringComparison.Ordinal))
+                return PlannerText.Get("storage.hold.unavailable");
+            if (detail.StartsWith("refusing-to-overwrite-unreachable-primary", StringComparison.Ordinal))
+                return PlannerText.Get("persistence.load.unreachable");
             if (detail.StartsWith("Candidate persistence is blocked: legacy-import", StringComparison.Ordinal))
                 return PlannerText.Get("persistence.save.importBlocked");
             if (detail.StartsWith("Candidate persistence is blocked", StringComparison.Ordinal))
                 return PlannerText.Get("persistence.save.loadBlocked");
             return (detail.Length == 0 ? PlannerText.Get("persistence.save.failed") : PlannerText.Get("persistence.save.error", detail));
+        }
+
+        // Why a campaign's plan waits for the player, and the next safe step.
+        // Null when nothing is held.
+        public static string ForHold(PlanHold hold)
+        {
+            switch (hold)
+            {
+                case PlanHold.None: return null;
+                case PlanHold.StorageUnavailable: return PlannerText.Get("storage.hold.unavailable");
+                case PlanHold.EarlierPlanMissing: return PlannerText.Get("storage.hold.missing");
+                case PlanHold.OldCopyNewer: return PlannerText.Get("storage.hold.newer");
+                case PlanHold.OldCopyOtherCampaign: return PlannerText.Get("storage.hold.otherCampaign");
+                case PlanHold.OldCopyUnreachable: return PlannerText.Get("storage.hold.unreachable");
+                case PlanHold.OldCopyNotCopied: return PlannerText.Get("storage.hold.notCopied");
+                case PlanHold.ReplacementUnfinished: return PlannerText.Get("storage.hold.unfinished");
+                case PlanHold.OnlyBackupsLeft: return PlannerText.Get("storage.hold.backupsOnly");
+                default: return PlannerText.Get("storage.hold.unreadable");
+            }
         }
 
         // Final review B4: what the player is told when a planner opens and
@@ -57,7 +84,14 @@ namespace KingmakerBuffPlanner.Persistence
 
         public static string ForClassicSaveRefusal(string refusal)
         {
+            const string held = "classic-plan-held:";
+            PlanHold hold;
+            if (refusal != null && refusal.StartsWith(held, StringComparison.Ordinal) &&
+                Enum.TryParse(refusal.Substring(held.Length), out hold)) return ForHold(hold);
             if (string.IsNullOrEmpty(refusal)) return null;
+            if (refusal.StartsWith("classic-plan-busy", StringComparison.Ordinal))
+                return PlannerText.Get("persistence.classic.saveBusy");
+            if (refusal == ProfileRepository.ChangedRefusal) return PlannerText.Get("persistence.classic.saveChanged");
             return PlannerText.Get("persistence.classic.saveRefused");
         }
 
@@ -87,10 +121,13 @@ namespace KingmakerBuffPlanner.Persistence
         // loaded because the primary is missing (not unreadable) saves
         // normally (re-review).
         public static string ForCastingLoad(CastingPlanLoadStatus status, bool primaryFileExists,
-            string sourcePath = null, string warning = null)
+            string sourcePath = null, string warning = null, PlanHold hold = PlanHold.None)
         {
+            if (hold != PlanHold.None) return ForHold(hold);
             switch (status)
             {
+                case CastingPlanLoadStatus.Unreachable:
+                    return PlannerText.Get("persistence.load.unreachable");
                 case CastingPlanLoadStatus.Corrupt:
                 case CastingPlanLoadStatus.UnsupportedSchema:
                     // Focused re-review: the files it could not use are named,

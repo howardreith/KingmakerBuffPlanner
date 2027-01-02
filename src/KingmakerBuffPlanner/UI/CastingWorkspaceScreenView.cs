@@ -739,9 +739,10 @@ namespace KingmakerBuffPlanner.UI
             if (!_importAnnounced && _notice != null)
             {
                 _importAnnounced = true;
-                string import = PersistenceMessages.ForCastingLoad(_session.LoadStatus,
-                    _session.PrimaryPlanFileExists, _session.LoadSourcePath, _session.LoadWarning) ??
-                    DescribeImport(_session);
+                string import = (_session.LoadStatus == CastingPlanLoadStatus.RecoveredFromBackup
+                        ? _session.StorageNotice : null) ?? PersistenceMessages.ForCastingLoad(_session.LoadStatus,
+                    _session.PrimaryPlanFileExists, _session.LoadSourcePath, _session.LoadWarning,
+                    _session.StorageHold) ?? DescribeImport(_session) ?? _session.StorageNotice;
                 // A one-time load/import event, not idle chatter: shown until
                 // the next command (a blocked import stays a problem).
                 if (import != null)
@@ -2250,6 +2251,7 @@ namespace KingmakerBuffPlanner.UI
             _headerStatus.text = WorkspaceHeaderText.Describe(view.SelectedRoutineName,
                 view.RoutineCastingCount, view.RoutineReadyCount, view.RoutineHiddenCount) +
                 (!_session.SavesRefused ? string.Empty
+                    : _session.StorageHold != PlanHold.None ? PlannerText.Get("workspace.status.choose")
                     : _session.LegacyImportBlocked ? PlannerText.Get("workspace.status.importFile")
                     : PlannerText.Get("workspace.status.readFile"));
             KingmakerUiFactory.DestroyChildren(_routineBar);
@@ -3334,10 +3336,10 @@ namespace KingmakerBuffPlanner.UI
             // while saving was blocked: now that it is not, they save like
             // any other edit.
             bool keptSaved = _session.LastReloadNote != "kept-unsaved" || _session.RetryFailedSave();
-            Feedback(_session.LegacyImportBlocked
+            Feedback(_session.LegacyImportBlocked && _session.StorageHold == PlanHold.None
                 ? DescribeImport(_session)
                 : PersistenceMessages.ForCastingLoad(status, _session.PrimaryPlanFileExists,
-                    _session.LoadSourcePath, _session.LoadWarning) ??
+                    _session.LoadSourcePath, _session.LoadWarning, _session.StorageHold) ??
                   (_session.LastReloadNote == "kept-unsaved"
                       ? (keptSaved
                           ? PlannerText.Get("workspace.reload.kept")

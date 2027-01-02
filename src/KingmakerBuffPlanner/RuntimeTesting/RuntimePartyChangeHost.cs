@@ -50,7 +50,7 @@ namespace KingmakerBuffPlanner.RuntimeTesting
                 ? null : Game.Instance.Player.GameId;
             CastingWorkspaceInputs inputs = BuffPlannerUiRoot.CastingWorkspaceFreshInputsForRuntime();
             if (campaign == null || inputs == null) return FinishPartyScenario("party:no-campaign-or-inputs");
-            var earlier = new CastingWorkspaceSession(_modEntry.Path, campaign, new DisabledCastingDispatchBoundary());
+            var earlier = new CastingWorkspaceSession(_storage, campaign, new DisabledCastingDispatchBoundary());
             if (earlier.Document.Castings.Count != 0)
                 return FinishPartyScenario("seed:plan-already-held:" + earlier.Document.Castings.Count);
             UnitEntityData main = Game.Instance.Player.MainCharacter.Value;

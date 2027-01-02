@@ -1,0 +1,149 @@
+{
+  "schemaVersion": 6,
+  "campaignId": "campaign:other-never-opened",
+  "routines": [
+    {
+      "routineId": "long",
+      "name": "Long"
+    },
+    {
+      "routineId": "important",
+      "name": "Important"
+    },
+    {
+      "routineId": "short",
+      "name": "Short"
+    }
+  ],
+  "castings": [
+    {
+      "castingId": "m5:long:assignment-1:grouping-unknown",
+      "routineId": "long",
+      "order": 0,
+      "sourceId": "source-bulls",
+      "ability": {
+        "baseAbilityGuid": "a0000000000000000000000000000001",
+        "variantGuid": "",
+        "metamagicMask": 0,
+        "sourceKind": "Spellbook",
+        "specialSourceId": ""
+      },
+      "casterUnitId": "unit-cleric",
+      "spellbookGuid": null,
+      "targetMode": "CasterCenteredOrigin",
+      "directTargetUnitId": null,
+      "origin": {
+        "casterCentered": true,
+        "anchorUnitId": ""
+      },
+      "requiredCoverageUnitIds": [],
+      "targetingModifiers": [],
+      "enhancements": [],
+      "existingEffectPolicy": "SkipAlreadyActive",
+      "ignoredPresenceMarkers": [],
+      "state": "Draft",
+      "provenance": {
+        "legacyAssignmentId": "assignment-1",
+        "legacySchemaVersion": 5,
+        "legacyRoutineId": "long",
+        "note": "grouping-unknown:single-or-group-pending-review;targets=unit-t1",
+        "legacyRecipientKey": "grouping-unknown",
+        "reviewItems": [
+          "grouping-unknown:single-or-group-pending-review;targets=unit-t1"
+        ]
+      }
+    },
+    {
+      "castingId": "m5:long:assignment-2:grouping-unknown",
+      "routineId": "long",
+      "order": 1,
+      "sourceId": "source-bulls",
+      "ability": {
+        "baseAbilityGuid": "a0000000000000000000000000000001",
+        "variantGuid": "",
+        "metamagicMask": 0,
+        "sourceKind": "Spellbook",
+        "specialSourceId": ""
+      },
+      "casterUnitId": "unit-cleric",
+      "spellbookGuid": null,
+      "targetMode": "CasterCenteredOrigin",
+      "directTargetUnitId": null,
+      "origin": {
+        "casterCentered": true,
+        "anchorUnitId": ""
+      },
+      "requiredCoverageUnitIds": [],
+      "targetingModifiers": [],
+      "enhancements": [],
+      "existingEffectPolicy": "SkipAlreadyActive",
+      "ignoredPresenceMarkers": [],
+      "state": "Draft",
+      "provenance": {
+        "legacyAssignmentId": "assignment-2",
+        "legacySchemaVersion": 5,
+        "legacyRoutineId": "long",
+        "note": "grouping-unknown:single-or-group-pending-review;targets=unit-t2",
+        "legacyRecipientKey": "grouping-unknown",
+        "reviewItems": [
+          "grouping-unknown:single-or-group-pending-review;targets=unit-t2"
+        ]
+      }
+    },
+    {
+      "castingId": "m5:important:assignment-3:grouping-unknown",
+      "routineId": "important",
+      "order": 0,
+      "sourceId": "source-bulls",
+      "ability": {
+        "baseAbilityGuid": "a0000000000000000000000000000001",
+        "variantGuid": "",
+        "metamagicMask": 0,
+        "sourceKind": "Spellbook",
+        "specialSourceId": ""
+      },
+      "casterUnitId": "unit-cleric",
+      "spellbookGuid": null,
+      "targetMode": "CasterCenteredOrigin",
+      "directTargetUnitId": null,
+      "origin": {
+        "casterCentered": true,
+        "anchorUnitId": ""
+      },
+      "requiredCoverageUnitIds": [],
+      "targetingModifiers": [],
+      "enhancements": [],
+      "existingEffectPolicy": "SkipAlreadyActive",
+      "ignoredPresenceMarkers": [],
+      "state": "Draft",
+      "provenance": {
+        "legacyAssignmentId": "assignment-3",
+        "legacySchemaVersion": 5,
+        "legacyRoutineId": "important",
+        "note": "grouping-unknown:single-or-group-pending-review;targets=unit-bard",
+        "legacyRecipientKey": "grouping-unknown",
+        "reviewItems": [
+          "grouping-unknown:single-or-group-pending-review;targets=unit-bard"
+        ]
+      }
+    }
+  ],
+  "ui": {
+    "scale": 1.0,
+    "hotkey": "Ctrl+Shift+B"
+  },
+  "execution": {
+    "mode": "instant",
+    "allowAnimatedFallback": false,
+    "outOfCombatOnly": true,
+    "recastExisting": false,
+    "availabilityPolicy": "cast-available"
+  },
+  "importNotices": [
+    "legacy-provider-preference:provider-1;banned=False;priority=1;maximumCasts=none",
+    "legacy-provider-preference:provider-2;banned=False;priority=2;maximumCasts=none",
+    "legacy-provider-preference:provider-3;banned=False;priority=3;maximumCasts=none",
+    "legacy-provider-preference:provider-4;banned=False;priority=4;maximumCasts=none"
+  ],
+  "formatRevision": 5
+}

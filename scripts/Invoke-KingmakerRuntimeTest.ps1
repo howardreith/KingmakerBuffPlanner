@@ -453,6 +453,8 @@ $protectedSaveRoot = Join-Path $env:USERPROFILE 'AppData\LocalLow\Owlcat Games\P
 $protectedBefore = $null
 $completionRecord = $null
 $protectedSaveFailure = $null
+$playerPlansBefore = $null
+$playerPlanFailure = $null
 $protectedSavesCompared = $false
 $protectedBaselinePath = $null
 $completionFailure = $null
@@ -474,6 +476,7 @@ try {
         -RunId $runId -CompatibilityProfileId $CompatibilityProfileId -LoaderId $LoaderId `
         -Confirm:$false | Select-Object -Last 1
     $transactionEntered = $true
+    $playerPlansBefore = Get-KbpPlayerPlanSnapshot
     # Final review C2 and its re-review: the saves are read only once this
     # run holds its lock (the other lab checks it), the baseline is kept
     # beside the transaction before anything runs, and the WORKING save bound
@@ -1256,6 +1259,18 @@ finally {
         }
         if ($null -ne $protectedSaveFailure) { Write-Warning $protectedSaveFailure }
     }
+    # The player's own plans (names, sizes and times): no run may touch them.
+    if ($null -ne $playerPlansBefore) {
+        try {
+            if (@(Get-Process -Name Kingmaker -ErrorAction SilentlyContinue).Count -ne 0) { $playerPlanFailure = 'not compared: Kingmaker is still running.' }
+            elseif ((Get-KbpPlayerPlanSnapshot) -cne $playerPlansBefore) { $playerPlanFailure = 'the plan folder in the user data changed during the run.' }
+        }
+        catch { $playerPlanFailure = 'comparison failed: ' + $_.Exception.Message }
+        if ($null -ne $playerPlanFailure) {
+            $runSucceeded = $false
+            Write-Warning ('Player plans: ' + $playerPlanFailure)
+        }
+    }
     if ($transactionEntered) {
         $running = @(Get-Process -Name Kingmaker -ErrorAction SilentlyContinue)
         # Review of e7c5207..f7726c9, P3-3: a failed or blocked restoration
@@ -1366,6 +1381,7 @@ $failureParts = New-Object System.Collections.Generic.List[string]
 if ($null -ne $runFailure) { $failureParts.Add($runFailure.Exception.Message) }
 if ($null -ne $restoreFailure) { $failureParts.Add('Restoration: ' + $restoreFailure) }
 if ($null -ne $protectedSaveFailure) { $failureParts.Add('Protected saves: ' + $protectedSaveFailure) }
+if ($null -ne $playerPlanFailure) { $failureParts.Add('Player plans: ' + $playerPlanFailure) }
 if ($null -ne $completionFailure) { $failureParts.Add($completionFailure) }
 if ($failureParts.Count -eq 1 -and $null -ne $runFailure) { throw $runFailure }
 if ($failureParts.Count -ne 0) { throw ($failureParts -join ' | ') }

@@ -133,6 +133,7 @@ function Invoke-Automatic([switch]$FailedPreparation, [switch]$NoBaseline) {
     $FixtureFamily = 'Automation'; $savePair = [pscustomobject]@{ working = [pscustomobject]@{ fileName = 'Manual_2_WORKING.zks' } }
     $displayRegistryPath = $registryPath; $displayPhysicalPath = $displayPath; $displaySize = '1280x720'; $DisplayMode = 'windowed-720'
     $screenEvidence = $null; $displayFailure = $null; $restoreFailure = $null; $protectedSaveFailure = $null; $protectedSavesCompared = $false
+    $playerPlansBefore = $null; $playerPlanFailure = $null
     $protectedBefore = $saveSnapshot; $protectedBaselinePath = $baselinePath; $protectedSaveRoot = $saves
     $savePair.working | Add-Member -NotePropertyMembers @{ path = "$saves\Manual_2_WORKING.zks"; sha256 = 'fixture' }
     if ($FailedPreparation) { $runSucceeded = $false; $Scenario = 'live-heroism-fixture-prepare' }

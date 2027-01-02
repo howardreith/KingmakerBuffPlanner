@@ -1,0 +1,89 @@
+// Writes the files in this folder with the released planners themselves.
+// Not compiled by any project. By hand:
+//   csc /out:OldWriter.exe OldWriter.cs.txt
+//   OldWriter.exe <released KingmakerBuffPlanner.dll> <game Managed folder> <test runner exe> <empty output folder>
+// The test runner supplies the synthetic plans (Program.UpgradeSeed); every
+// byte below UserSettings is written by the released DLL.
+using System;
+using System.Collections;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+
+internal static class OldWriter
+{
+    private const BindingFlags Any = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
+    private static Assembly _old;
+
+    private static int Main(string[] args)
+    {
+        AppDomain.CurrentDomain.AssemblyResolve += (sender, wanted) =>
+        {
+            string path = Path.Combine(args[1], new AssemblyName(wanted.Name).Name + ".dll");
+            return File.Exists(path) ? Assembly.LoadFrom(path) : null;
+        };
+        Assembly tests = Assembly.LoadFile(Path.GetFullPath(args[2]));
+        Func<string, string> seed = name => (string)tests.GetType("KingmakerBuffPlanner.Tests.Program")
+            .GetMethod("UpgradeSeed", Any).Invoke(null, new object[] { name });
+        _old = Assembly.LoadFile(Path.GetFullPath(args[0]));
+        string output = Path.GetFullPath(args[3]);
+        string settings = Path.Combine(output, "UserSettings");
+        Directory.CreateDirectory(settings);
+        bool casting = Type("CastingPlanRepository") != null;
+        if (casting)
+        {
+            // The opened campaign: four saves of a growing plan, the accepted
+            // review and the planner choice.
+            Grow(output, "CastingPlanRepository", seed("capital-id"), seed("capital"), "Castings");
+            object review = New("CastingReviewStore", output);
+            review.GetType().GetMethod("Save", Any).Invoke(review, new object[] { seed("capital-id"),
+                new System.Collections.Generic.Dictionary<string, string> { { "long", new string('a', 64) } } });
+            object mode = New("PlannerModeStore", output);
+            MethodInfo save = mode.GetType().GetMethod("Save", Any);
+            save.Invoke(mode, new[] { Enum.Parse(save.GetParameters()[0].ParameterType, "CastingFirst") });
+            // The other campaign: a classic plan this planner converted.
+            Grow(output, "ProfileRepository", seed("other-id"), seed("other-classic"), "ProviderPreferences");
+            object service = New("CastingPlanMigrationService", output);
+            MethodInfo migrate = service.GetType().GetMethod("Migrate", Any);
+            object[] values = migrate.GetParameters().Select(value => value.HasDefaultValue ? value.DefaultValue : null).ToArray();
+            values[0] = seed("other-id");
+            object result = migrate.Invoke(service, values);
+            Console.WriteLine("converted: " + result.GetType().GetProperty("Status").GetValue(result, null));
+        }
+        else
+        {
+            Grow(output, "ProfileRepository", seed("capital-id"), seed("capital-classic-v4"), "ProviderPreferences");
+            Grow(output, "ProfileRepository", seed("other-id"), seed("other-classic-v4"), "ProviderPreferences");
+        }
+        foreach (string path in Directory.GetFiles(settings)) Console.WriteLine(Path.GetFileName(path) + " " + new FileInfo(path).Length);
+        return 0;
+    }
+
+    private static Type Type(string name) { return _old.GetType("KingmakerBuffPlanner.Persistence." + name); }
+
+    private static object New(string name, string folder) { return Activator.CreateInstance(Type(name), folder); }
+
+    // The plan as the released planner reads it, saved without its last
+    // entries first: the newest file is complete, its three backups are older.
+    private static void Grow(string output, string repositoryName, string campaign, string json, string list)
+    {
+        string scratch = Path.Combine(output, "seed");
+        object reader = New(repositoryName, scratch);
+        string path = (string)reader.GetType().GetMethod("GetProfilePath", Any).Invoke(reader, new object[] { campaign });
+        Directory.CreateDirectory(Path.GetDirectoryName(path));
+        File.WriteAllText(path, json);
+        object repository = New(repositoryName, output);
+        for (int missing = 3; missing >= 0; missing--)
+        {
+            object loaded = reader.GetType().GetMethod("Load", Any).Invoke(reader, new object[] { campaign });
+            object profile = loaded.GetType().GetProperty("Profile").GetValue(loaded, null);
+            string warning = (string)loaded.GetType().GetProperty("Warning").GetValue(loaded, null);
+            if (profile == null || !string.IsNullOrEmpty(warning)) throw new InvalidDataException("seed refused: " + warning);
+            var entries = (IList)profile.GetType().GetProperty(list).GetValue(profile, null);
+            if (entries.Count < 4) throw new InvalidDataException(list + " in the seed: " + entries.Count + " from " + loaded.GetType().GetProperty("SourcePath").GetValue(loaded, null));
+            for (int index = 0; index < missing; index++) entries.RemoveAt(entries.Count - 1);
+            repository.GetType().GetMethod("Save", Any).Invoke(repository, new[] { profile });
+        }
+        Directory.Delete(scratch, true);
+    }
+}

@@ -158,8 +158,11 @@ namespace KingmakerBuffPlanner.UI
                 Message = (session.LoadStatus == CastingPlanLoadStatus.Absent
                     ? PlannerText.Get("pad.empty.plan") : PlannerText.Get("pad.empty.buffs")) +
                     PlannerText.Get("pad.configure.tip");
+            if (session != null && session.StorageNotice != null)
+                Message += "\n" + session.StorageNotice;
             if (session != null && session.PersistenceBlocked)
-                Message = PlannerText.Get("pad.load.failed", session.LoadWarning);
+                Message = PersistenceMessages.ForHold(session.StorageHold) ??
+                    PlannerText.Get("pad.load.failed", session.LoadWarning);
             if (session != null)
             {
                 string saveProblem = WorkspaceFooterText.SaveProblem(session.FooterSaveState);

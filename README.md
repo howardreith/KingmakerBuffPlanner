@@ -198,12 +198,17 @@ packaging, and runtime automation owned by this repository.
 
 ## Install and use
 
+> **Before updating, reverting or reinstalling Buff Planner**, exit Kingmaker. Copy the entire `Mods\KingmakerBuffPlanner` folder, including `UserSettings`, somewhere outside the game and mod manager folders. Check that the copy contains your profile files. Keep it until you've checked your routines with the full party after restarting the game. Kingmaker saves don't contain these plans. If your plan looks empty, keep both copies and avoid making edits or clearing the plan until you've checked for hidden castings and backups.
+
+Versions up to and including 0.6.26 keep your plans inside the mod folder, so
+replacing, uninstalling or reverting the mod can delete them. Later versions
+move them to your user data folder at the first start. See
+[where your plans are, and how to bring in a backup](docs/INSTALLATION-AND-USE.md#where-your-plans-are).
+
 Download `KingmakerBuffPlanner-0.6.19.zip` from the GitHub Release's **Assets**
 section. Do not download GitHub's automatically generated source-code archives.
 
-Back up your existing `Mods\KingmakerBuffPlanner` folder (including
-`UserSettings`) outside `Mods` first. Then install the ZIP through Unity Mod
-Manager, or extract its single `KingmakerBuffPlanner` directory into
+After the backup, install the ZIP through Unity Mod Manager, or extract its single `KingmakerBuffPlanner` directory into
 Kingmaker's `Mods` directory so the final layout includes:
 
 ```text
@@ -265,8 +270,10 @@ Tabletop Added Rules. It does not compile against or require them. Call of the
 Wild and other gameplay mods are optional, read-only compatibility inputs
 discovered after load; no third-party mod payload is bundled.
 
-Profiles live under the mod's UserSettings directory and are not written into
-Kingmaker saves. Removing the standalone mod does not create a missing-content
+Plans live in the user data folder
+(`%USERPROFILE%\AppData\LocalLow\Owlcat Games\Pathfinder Kingmaker\KingmakerBuffPlanner`),
+outside the mod folder, and are not written into Kingmaker saves. Versions up to
+0.6.26 kept them in the mod folder's `UserSettings`. Removing the standalone mod does not create a missing-content
 save dependency.
 
 ## License

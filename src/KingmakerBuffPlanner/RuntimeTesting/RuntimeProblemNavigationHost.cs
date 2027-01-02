@@ -46,7 +46,7 @@ namespace KingmakerBuffPlanner.RuntimeTesting
                 }
                 CastingWorkspaceInputs inputs = BuffPlannerUiRoot.CastingWorkspaceFreshInputsForRuntime();
                 string campaign = Kingmaker.Game.Instance.Player.GameId;
-                var earlier = new CastingWorkspaceSession(_modEntry.Path, campaign,
+                var earlier = new CastingWorkspaceSession(_storage, campaign,
                     new DisabledCastingDispatchBoundary());
                 if (earlier.Document.Castings.Count != 0) return FinishProblemNavigation("fixture-plan-not-empty");
                 PlannedCasting seed = ColdSeedCasting(inputs, "long", new System.Collections.Generic.HashSet<string>());
@@ -82,7 +82,7 @@ namespace KingmakerBuffPlanner.RuntimeTesting
                 _problemRecord.FirstCastingId = gate.BlockingCastings[0].CastingId;
                 _problemRecord.SecondCastingId = gate.BlockingCastings[1].CastingId;
                 _problemRecord.DocumentBefore = earlier.DocumentIntentSignature();
-                _problemProfilePath = new CastingPlanRepository(_modEntry.Path).GetProfilePath(campaign);
+                _problemProfilePath = new CastingPlanRepository(_storage).GetProfilePath(campaign);
                 _problemRecord.ProfileBeforeSha256 = ProblemFileHash(_problemProfilePath);
                 _problemRecord.ResourcesBefore = ProblemResources(inputs);
                 _problemRecord.EffectsBefore = ProblemEffects(inputs);

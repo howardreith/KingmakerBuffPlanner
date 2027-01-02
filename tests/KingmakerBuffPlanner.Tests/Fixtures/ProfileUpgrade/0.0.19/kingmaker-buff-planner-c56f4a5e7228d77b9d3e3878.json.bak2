@@ -1,0 +1,81 @@
+{
+  "schemaVersion": 4,
+  "campaignId": "current-party-campaign",
+  "routines": [
+    {
+      "routineId": "long",
+      "name": "Long",
+      "assignments": [
+        {
+          "sourceId": "source-bulls",
+          "ability": {
+            "baseAbilityGuid": "a0000000000000000000000000000001",
+            "variantGuid": "",
+            "metamagicMask": 0,
+            "sourceKind": "Spellbook",
+            "specialSourceId": ""
+          },
+          "wantedTargetUnitIds": [
+            "unit-t1",
+            "unit-t2"
+          ],
+          "existingEffectPolicy": "SkipAlreadyActive",
+          "ignoredPresenceMarkers": [],
+          "selectedEnhancementIds": []
+        }
+      ]
+    },
+    {
+      "routineId": "important",
+      "name": "Important",
+      "assignments": [
+        {
+          "sourceId": "source-bulls",
+          "ability": {
+            "baseAbilityGuid": "a0000000000000000000000000000001",
+            "variantGuid": "",
+            "metamagicMask": 0,
+            "sourceKind": "Spellbook",
+            "specialSourceId": ""
+          },
+          "wantedTargetUnitIds": [
+            "unit-bard"
+          ],
+          "existingEffectPolicy": "SkipAlreadyActive",
+          "ignoredPresenceMarkers": [],
+          "selectedEnhancementIds": []
+        }
+      ]
+    },
+    {
+      "routineId": "short",
+      "name": "Short",
+      "assignments": []
+    }
+  ],
+  "providerPreferences": [
+    {
+      "providerKey": "provider-1",
+      "banned": false,
+      "priority": 1,
+      "maximumCasts": null
+    },
+    {
+      "providerKey": "provider-2",
+      "banned": false,
+      "priority": 2,
+      "maximumCasts": null
+    }
+  ],
+  "hiddenSourceIds": [],
+  "ui": {
+    "scale": 1.0,
+    "hotkey": "Ctrl+Shift+B"
+  },
+  "execution": {
+    "mode": "animated",
+    "allowAnimatedFallback": true,
+    "outOfCombatOnly": true,
+    "recastExisting": false
+  }
+}

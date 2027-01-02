@@ -29,22 +29,22 @@ namespace KingmakerBuffPlanner.Persistence
     // a missing or unreadable file only means the player accepts again, and
     // a restored digest authorizes nothing unless the freshly compiled plan
     // matches it exactly.
-    public sealed class CastingReviewStore
+    public sealed partial class CastingReviewStore
     {
         internal const int SchemaVersion = 1;
-        private readonly string _settingsDirectory;
+        private readonly ProfileStorage _storage;
 
-        public CastingReviewStore(string modPath)
+        public CastingReviewStore(ProfileStorage storage)
         {
-            if (string.IsNullOrWhiteSpace(modPath) || !Path.IsPathRooted(modPath))
-                throw new ArgumentException("Absolute mod path is required.", "modPath");
-            _settingsDirectory = Path.Combine(Path.GetFullPath(modPath), "UserSettings");
+            if (storage == null) throw new ArgumentNullException("storage");
+            _storage = storage;
         }
 
         public CastingReviewStoreLoad Load(string campaignId)
         {
             string path = PathFor(campaignId);
-            if (!File.Exists(path))
+            if (!_storage.IsAvailable) return Refused("storage-unavailable");
+            if (FileProbe.File(path) == PathPresence.Missing)
                 return new CastingReviewStoreLoad(null, string.Empty);
             try
             {
@@ -74,6 +74,7 @@ namespace KingmakerBuffPlanner.Persistence
 
         public void Save(string campaignId, IReadOnlyDictionary<string, string> acceptedDigests)
         {
+            _storage.RequireWritable();
             string path = PathFor(campaignId);
             var accepted = new JObject();
             foreach (KeyValuePair<string, string> pair in (acceptedDigests ??
@@ -94,13 +95,13 @@ namespace KingmakerBuffPlanner.Persistence
             // campaign, unreadable) is never replaced: a newer planner may
             // own it, and its bytes stay exactly as they are. The session
             // keeps its acceptance in memory and reports the warning.
-            if (File.Exists(path))
+            if (FileProbe.File(path) != PathPresence.Missing)
             {
                 string refused = Load(campaignId).Warning;
                 if (refused.Length != 0)
                     throw new InvalidOperationException("review-state-file-protected:" + refused);
             }
-            Directory.CreateDirectory(_settingsDirectory);
+            Directory.CreateDirectory(_storage.SettingsDirectory);
             AtomicFile.WriteUtf8(path, root.ToString(Formatting.Indented));
         }
 
@@ -108,7 +109,7 @@ namespace KingmakerBuffPlanner.Persistence
         {
             if (string.IsNullOrWhiteSpace(campaignId) || campaignId.Length > 512)
                 throw new ArgumentException("Exact campaign ID is required.", "campaignId");
-            return Path.Combine(_settingsDirectory,
+            return _storage.PathOf(
                 "kingmaker-buff-planner-review-" + CastingPlanRepository.CampaignHashFor(campaignId) +
                 ".json");
         }

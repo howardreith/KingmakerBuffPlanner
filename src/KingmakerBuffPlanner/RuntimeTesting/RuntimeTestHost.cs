@@ -35,6 +35,7 @@ namespace KingmakerBuffPlanner.RuntimeTesting
 
         private readonly RuntimeTestRequest _request;
         private readonly UnityModManager.ModEntry _modEntry;
+        private readonly KingmakerBuffPlanner.Persistence.ProfileStorage _storage;
         private readonly ModLog _log;
         private readonly DateTime _startedAtUtc;
         private bool _completed;
@@ -351,10 +352,12 @@ namespace KingmakerBuffPlanner.RuntimeTesting
         private RuntimeTestHost(
             RuntimeTestRequest request,
             UnityModManager.ModEntry modEntry,
+            KingmakerBuffPlanner.Persistence.ProfileStorage storage,
             ModLog log)
         {
             _request = request;
             _modEntry = modEntry;
+            _storage = storage;
             _log = log;
             _startedAtUtc = DateTime.UtcNow;
             // Review N2: a probe request's owner exists from host creation, so
@@ -367,10 +370,17 @@ namespace KingmakerBuffPlanner.RuntimeTesting
         internal static RuntimeTestHost TryCreate(
             string[] arguments,
             UnityModManager.ModEntry modEntry,
+            KingmakerBuffPlanner.Persistence.ProfileStorage storage,
             ModLog log)
         {
             string rejection;
             RuntimeTestRequest request = RuntimeTestProtocol.TryRead(arguments, out rejection);
+            // A scenario writes plans: only in its own staged folder.
+            if (request != null && storage.Kind != KingmakerBuffPlanner.Persistence.ProfileStorageKind.Sandbox)
+            {
+                request = null;
+                rejection = "no-staged-profile-storage";
+            }
             if (request != null)
             {
                 // Taken before any planner session exists: neither player
@@ -380,7 +390,7 @@ namespace KingmakerBuffPlanner.RuntimeTesting
                 // boundaries.
                 UI.NativeCastingSessionPolicy.LockForRuntimeTest(request.Scenario);
                 RuntimePerformanceDiagnostics.Configure(request, log);
-                return new RuntimeTestHost(request, modEntry, log);
+                return new RuntimeTestHost(request, modEntry, storage, log);
             }
             if (!string.IsNullOrEmpty(rejection)) log.Info("Runtime request rejected: " + rejection);
             return null;
@@ -3716,7 +3726,7 @@ namespace KingmakerBuffPlanner.RuntimeTesting
                     _importFailure = "seed:no-zero-cost-buff:" + selection.Refusal;
                     return;
                 }
-                var repository = new KingmakerBuffPlanner.Persistence.ProfileRepository(_modEntry.Path);
+                var repository = new KingmakerBuffPlanner.Persistence.ProfileRepository(_storage);
                 string path = repository.GetProfilePath(campaignId);
                 if (File.Exists(path))
                 {
@@ -3798,7 +3808,7 @@ namespace KingmakerBuffPlanner.RuntimeTesting
         {
             UI.CastingWorkspaceSession session = BuffPlannerUiRoot.CastingWorkspaceSessionForRuntime();
             if (session == null) return "passed=False;session-missing;seed=" + (_importSeedEvidence ?? "missing");
-            string settings = Path.Combine(_modEntry.Path, "UserSettings");
+            string settings = _storage.SettingsDirectory;
             bool classicUnchanged = _importClassicPath != null && File.Exists(_importClassicPath) &&
                 string.Equals(Hashing.Sha256(_importClassicPath), _importClassicSha256, StringComparison.Ordinal);
             string[] archives = Directory.Exists(settings)
@@ -3829,7 +3839,7 @@ namespace KingmakerBuffPlanner.RuntimeTesting
             bool freshEqual = false;
             try
             {
-                var fresh = new UI.CastingWorkspaceSession(_modEntry.Path, session.CampaignId,
+                var fresh = new UI.CastingWorkspaceSession(_storage, session.CampaignId,
                     new DisabledCastingDispatchBoundary());
                 freshStatus = fresh.LoadStatus + "/" + fresh.MigrationStatus;
                 freshEqual = fresh.LoadStatus == KingmakerBuffPlanner.Persistence.CastingPlanLoadStatus.Loaded &&
@@ -3863,7 +3873,7 @@ namespace KingmakerBuffPlanner.RuntimeTesting
         {
             if (_importCampaignId == null || _importOpenSignature == null)
                 return "passed=False;no-open-identity";
-            string settings = Path.Combine(_modEntry.Path, "UserSettings");
+            string settings = _storage.SettingsDirectory;
             bool classicUnchanged = _importClassicPath != null && File.Exists(_importClassicPath) &&
                 string.Equals(Hashing.Sha256(_importClassicPath), _importClassicSha256, StringComparison.Ordinal);
             int archives = Directory.Exists(settings)
@@ -3873,7 +3883,7 @@ namespace KingmakerBuffPlanner.RuntimeTesting
             int freshDrafts = -1;
             try
             {
-                var fresh = new UI.CastingWorkspaceSession(_modEntry.Path, _importCampaignId,
+                var fresh = new UI.CastingWorkspaceSession(_storage, _importCampaignId,
                     new DisabledCastingDispatchBoundary());
                 freshStatus = fresh.LoadStatus + "/" + fresh.MigrationStatus;
                 freshDrafts = fresh.Document == null ? -1 : fresh.Document.Castings.Count(value =>
@@ -4147,7 +4157,7 @@ namespace KingmakerBuffPlanner.RuntimeTesting
                 // The earlier session: a throwaway production session over
                 // the same stored plan (the root never sees it), authoring
                 // through the production boundary and autosaving.
-                var earlier = new UI.CastingWorkspaceSession(_modEntry.Path, campaign,
+                var earlier = new UI.CastingWorkspaceSession(_storage, campaign,
                     new DisabledCastingDispatchBoundary());
                 if (earlier.Document.Castings.Count != 0)
                     return FinishPhysical("cold-seed:plan-already-held:" + earlier.Document.Castings.Count);
@@ -4186,7 +4196,7 @@ namespace KingmakerBuffPlanner.RuntimeTesting
                 _physicalRecord.AddNote("cold-seed:short:" + _physicalRecord.SeedShortCastings.Count +
                     " parallel castings of " + longSeed.SourceId);
                 string storeStatus;
-                if (UI.CastingWorkspaceSession.SavedIntentSignature(_modEntry.Path, campaign, out storeStatus) == null)
+                if (UI.CastingWorkspaceSession.SavedIntentSignature(_storage, campaign, out storeStatus) == null)
                     return FinishPhysical("cold-seed:not-durable:" + storeStatus);
                 // The approved-plan identity of Long, from the stored intent.
                 Planning.ExplicitCastingPlan compiled = earlier.CompileForRuntime(inputs, "long");
@@ -5403,7 +5413,7 @@ namespace KingmakerBuffPlanner.RuntimeTesting
                         { "lines", new JArray(capabilities.Cast<object>().ToArray()) }
                     }.ToString(Formatting.Indented) + Environment.NewLine);
                 _log.Info("[KBP-QUAL] capability inventory;lines=" + capabilities.Count + ".");
-                string modPath = _modEntry.Path;
+                KingmakerBuffPlanner.Persistence.ProfileStorage storage = _storage;
                 object recipeRaw;
                 // The planner's own execution host runs the approved runs:
                 // its root pumps it once per frame while the world runs and
@@ -5419,7 +5429,7 @@ namespace KingmakerBuffPlanner.RuntimeTesting
                 _qualificationRunsBefore = _qualificationHost.StartedRuns;
                 _qualificationDriver = new CastingQualificationDriver(_qualificationRecord, allowance,
                     campaignId, BuffPlannerUiRoot.CastingWorkspaceFreshInputsForRuntime,
-                    boundary => new CastingWorkspaceSession(modPath, campaignId, boundary),
+                    boundary => new CastingWorkspaceSession(storage, campaignId, boundary),
                     _qualificationHost,
                     (step, label) => new KingmakerProbeObserver().Observe(step, label, _probeClock),
                     () => clock.ElapsedMilliseconds,
@@ -7728,7 +7738,7 @@ namespace KingmakerBuffPlanner.RuntimeTesting
             // nothing about the file).
             string diskStatus = "no-campaign";
             string disk = string.IsNullOrEmpty(expectedGame) ? null
-                : UI.CastingWorkspaceSession.SavedIntentSignature(_modEntry.Path, expectedGame, out diskStatus);
+                : UI.CastingWorkspaceSession.SavedIntentSignature(_storage, expectedGame, out diskStatus);
             bool diskPreserved = disk != null && string.Equals(disk, _workspaceSavedIntentIds, StringComparison.Ordinal);
             bool campaign = session != null && !string.IsNullOrEmpty(expectedGame) &&
                 string.Equals(session.CampaignId, expectedGame, StringComparison.Ordinal);

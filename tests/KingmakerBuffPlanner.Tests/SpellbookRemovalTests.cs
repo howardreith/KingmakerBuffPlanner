@@ -1303,7 +1303,7 @@ namespace KingmakerBuffPlanner.Tests
             owner.Release("root-teardown");
             Expect(store.HasPending(dir, RemovalCampaign), "the unarchived intent was not handed to recovery");
             PendingSessionRecovery captured = store.Peek(dir, RemovalCampaign);
-            Expect(captured.ModPath == dir && captured.CampaignId == RemovalCampaign &&
+            Expect(captured.StorageRoot == dir && captured.CampaignId == RemovalCampaign &&
                 captured.ArchiveObligations.SequenceEqual(new[] { CastingPlanRepository.SpellbookRemovalArchiveLabel }),
                 "the captured intent does not carry its archive obligation: " +
                     string.Join(",", captured.ArchiveObligations.ToArray()));

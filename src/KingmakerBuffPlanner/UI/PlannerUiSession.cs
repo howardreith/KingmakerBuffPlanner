@@ -32,9 +32,9 @@ namespace KingmakerBuffPlanner.UI
         private KingmakerShareTargetingModifier _shareTargeting;
         private EffectiveProviderOptionResolver _targeting;
 
-        internal PlannerUiSession(string modPath, ModLog log)
+        internal PlannerUiSession(string modPath, ProfileStorage storage, ModLog log)
         {
-            _profiles = new ProfileRepository(modPath);
+            _profiles = new ProfileRepository(storage);
             _overrides = EffectOverrideRegistry.Load(
                 System.IO.Path.Combine(modPath, "NativeEffectOverrides.json"));
             _log = log;
@@ -161,16 +161,18 @@ namespace KingmakerBuffPlanner.UI
                 ProfileLoadResult loaded = _profiles.Load(campaignId);
                 PlannerHotkey.SetBinding(loaded.Profile.Ui.Hotkey);
                 string primaryName = System.IO.Path.GetFileName(_profiles.GetProfilePath(campaignId));
-                PersistenceNotice = PersistenceMessages.ForClassicLoad(loaded.SourcePath,
-                    loaded.RecoveredFromBackup, loaded.Warning, primaryName);
-                ClassicSavesRefused = PersistenceMessages.ClassicPrimaryUnreadable(loaded.Warning, primaryName);
+                PersistenceNotice = PersistenceMessages.ForHold(loaded.Hold) ??
+                    PersistenceMessages.ForClassicLoad(loaded.SourcePath,
+                        loaded.RecoveredFromBackup, loaded.Warning, primaryName);
+                ClassicSavesRefused = loaded.Hold != PlanHold.None ||
+                    PersistenceMessages.ClassicPrimaryUnreadable(loaded.Warning, primaryName);
                 ClassicPrimarySha256 = loaded.PrimarySha256;
                 ProfileStatus = string.IsNullOrEmpty(loaded.SourcePath)
                     ? (string.IsNullOrEmpty(loaded.Warning)
                         ? "No prior profile was found; using a new schema "
                         : "The saved profile could not be read (it is kept unchanged); using a new schema ") +
                         BuffPlannerProfile.CurrentSchemaVersion + " profile."
-                    : "Loaded profile " + loaded.SourcePath + "; schema=" +
+                    : "Loaded the saved profile; schema=" +
                         loaded.Profile.SchemaVersion + "; migrated=" + loaded.Migrated +
                         "; recoveredFromBackup=" + loaded.RecoveredFromBackup + ".";
                 _log.Info("Profile load: " + ProfileStatus);

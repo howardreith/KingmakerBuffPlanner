@@ -53,7 +53,7 @@ namespace KingmakerBuffPlanner.UI
                 Refresh();
                 ControllerRoutineIntegration.ActiveMenu = this;
                 _ownership.Acquired(_pad.PushLayer(_layer));
-                _log("[KBP-CONTROLLER] opened;campaign=" + _campaign + ";input=native-layer;fullscreenLease=false.");
+                _log("[KBP-CONTROLLER] opened;input=native-layer;fullscreenLease=false.");
             }
             catch
             {

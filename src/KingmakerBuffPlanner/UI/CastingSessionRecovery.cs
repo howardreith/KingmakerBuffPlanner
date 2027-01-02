@@ -10,26 +10,27 @@ namespace KingmakerBuffPlanner.UI
     // discard-time flush failed. A controlled transition (campaign switch,
     // root teardown) never simply drops a session whose edits could not be
     // made durable: the latest intent is captured — bound to its ORIGINAL
-    // mod path and campaign — and handed to this store, so a later session
+    // storage and campaign — and handed to this store, so a later session
     // for that exact campaign adopts it without any test- or caller-held
     // reference to the old session object. Recovery is not a second
     // ordinary writer: adoption goes through a fresh session whose
     // repository, files and campaign binding are the same as any other.
     public sealed class PendingSessionRecovery
     {
-        internal PendingSessionRecovery(string modPath, string campaignId,
+        internal PendingSessionRecovery(string storageRoot, string campaignId,
             CastingPlanDocument document, UiProfile uiSettings,
             ExecutionProfile executionSettings, string autosaveStatus,
             IEnumerable<string> archiveObligations = null, bool availabilityPolicyChosen = false,
-            bool executionModeChosen = false)
+            bool executionModeChosen = false, string seenContent = null)
         {
+            SeenContent = seenContent;
             AvailabilityPolicyChosen = availabilityPolicyChosen;
             ExecutionModeChosen = executionModeChosen;
-            if (string.IsNullOrWhiteSpace(modPath))
-                throw new ArgumentException("Absolute mod path is required.", "modPath");
+            if (string.IsNullOrWhiteSpace(storageRoot))
+                throw new ArgumentException("The storage is required.", "storageRoot");
             if (string.IsNullOrWhiteSpace(campaignId))
                 throw new ArgumentException("Exact campaign ID is required.", "campaignId");
-            ModPath = modPath;
+            StorageRoot = storageRoot;
             CampaignId = campaignId;
             Document = document ?? throw new ArgumentNullException("document");
             UiSettings = uiSettings ?? UiProfile.Default();
@@ -39,7 +40,15 @@ namespace KingmakerBuffPlanner.UI
                 .Where(value => !string.IsNullOrEmpty(value)).ToList().AsReadOnly();
         }
 
-        public string ModPath { get; private set; }
+        // ProfileStorage.Root of the session it was captured from.
+        public string StorageRoot { get; private set; }
+        // The plan file that session worked from (null when unknown).
+        internal string SeenContent { get; private set; }
+        // Why that session was not allowed to save (an old plan that waits for
+        // the player, a classic import that failed); null when it was. The
+        // adopting session stays blocked for the same reason until Reload
+        // looks at the stored plans again.
+        internal PendingSessionBlock Block { get; set; }
         public bool AvailabilityPolicyChosen { get; private set; }
         public bool ExecutionModeChosen { get; private set; }
         public string CampaignId { get; private set; }
@@ -57,8 +66,17 @@ namespace KingmakerBuffPlanner.UI
         public IReadOnlyList<string> ArchiveObligations { get; private set; }
     }
 
+    internal sealed class PendingSessionBlock
+    {
+        internal CastingPlanLoadStatus LoadStatus { get; set; }
+        internal string LoadWarning { get; set; }
+        internal PlanHold Hold { get; set; }
+        internal bool LegacyImport { get; set; }
+        internal string LegacyImportReason { get; set; }
+    }
+
     // Process-wide (or test-scoped) recovery registry keyed by the exact
-    // mod path AND campaign the intent belongs to. Newest capture wins per
+    // storage AND campaign the intent belongs to. Newest capture wins per
     // key; entries leave only by adoption. There is DELIBERATELY NO
     // capacity bound (C853-3): these entries are the only current copies of
     // failed-save intent, so a bound is a data-loss path whether it evicts
@@ -84,20 +102,20 @@ namespace KingmakerBuffPlanner.UI
             if (pending == null) throw new ArgumentNullException("pending");
             lock (_sync)
             {
-                _pending[Key(pending.ModPath, pending.CampaignId)] = pending;
+                _pending[Key(pending.StorageRoot, pending.CampaignId)] = pending;
             }
         }
 
         // The pending recovery for the EXACT mod path and campaign, without
         // removing it (transactional adoption reads first).
-        public PendingSessionRecovery Peek(string modPath, string campaignId)
+        public PendingSessionRecovery Peek(string storageRoot, string campaignId)
         {
-            if (string.IsNullOrWhiteSpace(modPath) ||
+            if (string.IsNullOrWhiteSpace(storageRoot) ||
                 string.IsNullOrWhiteSpace(campaignId)) return null;
             lock (_sync)
             {
                 PendingSessionRecovery pending;
-                return _pending.TryGetValue(Key(modPath, campaignId),
+                return _pending.TryGetValue(Key(storageRoot, campaignId),
                     out pending) ? pending : null;
             }
         }
@@ -107,7 +125,7 @@ namespace KingmakerBuffPlanner.UI
         // construction failure leaves the only recoverable copy exactly
         // where it was, available to the next attempt. Ownership transfer is
         // the removal; nothing is dropped on the way.
-        public CastingWorkspaceSession Adopt(string modPath, string campaignId,
+        public CastingWorkspaceSession Adopt(string storageRoot, string campaignId,
             Func<PendingSessionRecovery, CastingWorkspaceSession> constructWithRecovery,
             Func<CastingWorkspaceSession> constructWithoutRecovery)
         {
@@ -115,25 +133,31 @@ namespace KingmakerBuffPlanner.UI
                 throw new ArgumentNullException("constructWithRecovery");
             if (constructWithoutRecovery == null)
                 throw new ArgumentNullException("constructWithoutRecovery");
-            PendingSessionRecovery pending = Peek(modPath, campaignId);
+            PendingSessionRecovery pending = Peek(storageRoot, campaignId);
             CastingWorkspaceSession session = pending == null
                 ? constructWithoutRecovery()
                 : constructWithRecovery(pending);
             if (pending != null)
                 lock (_sync)
                 {
-                    _pending.Remove(Key(modPath, campaignId));
+                    _pending.Remove(Key(storageRoot, campaignId));
                 }
             return session;
         }
 
-        public bool HasPending(string modPath, string campaignId)
+        // The player replaced the plan; the work was kept as a file first.
+        internal void Forget(string storageRoot, string campaignId)
         {
-            if (string.IsNullOrWhiteSpace(modPath) ||
+            lock (_sync) { _pending.Remove(Key(storageRoot, campaignId)); }
+        }
+
+        public bool HasPending(string storageRoot, string campaignId)
+        {
+            if (string.IsNullOrWhiteSpace(storageRoot) ||
                 string.IsNullOrWhiteSpace(campaignId)) return false;
             lock (_sync)
             {
-                return _pending.ContainsKey(Key(modPath, campaignId));
+                return _pending.ContainsKey(Key(storageRoot, campaignId));
             }
         }
 
@@ -142,9 +166,9 @@ namespace KingmakerBuffPlanner.UI
             get { lock (_sync) { return _pending.Count; } }
         }
 
-        private static string Key(string modPath, string campaignId)
+        private static string Key(string storageRoot, string campaignId)
         {
-            return modPath + "|" + campaignId;
+            return storageRoot + "|" + campaignId;
         }
     }
 
@@ -192,9 +216,26 @@ namespace KingmakerBuffPlanner.UI
                 // gets a durability attempt, and a failure is ALWAYS
                 // preserved with the recovery owner (the store has no
                 // lossy bound), before the binding changes.
-                ReleaseCurrent("campaign-switch:" + campaignId);
+                ReleaseCurrent("campaign-switch");
             Current = session;
             return null;
+        }
+
+        // The player replaced the stored plan (StoredPlansPanel): the work in
+        // memory was kept as a file first and must not be written over it.
+        internal void DropReplaced(string storageRoot, string campaignId)
+        {
+            Recovery.Forget(storageRoot, campaignId);
+            if (Current != null && Current.CampaignId == campaignId) Current = null;
+        }
+
+        // Work for this campaign that is not on disk, or null.
+        internal CastingPlanProfile Unsaved(string storageRoot, string campaignId)
+        {
+            PendingSessionRecovery pending = Current != null && Current.CampaignId == campaignId
+                ? (Current.IsDirty ? Current.CaptureRecovery() : null) : Recovery.Peek(storageRoot, campaignId);
+            return pending == null ? null : CastingPlanProfile.FromDocument(
+                pending.Document, pending.UiSettings, pending.ExecutionSettings);
         }
 
         // Controlled teardown (root destruction, mod shutdown): the same
@@ -223,9 +264,9 @@ namespace KingmakerBuffPlanner.UI
             PendingSessionRecovery pending = retained.CaptureRecovery();
             Recovery.Register(pending);
             _log("[KBP-WORKSPACE] discard-time flush failed;cause=" + cause +
-                ";campaign=" + pending.CampaignId + ";autosave=" +
+                ";campaign=" + CastingPlanRepository.CampaignMark(pending.CampaignId) + ";autosave=" +
                 pending.AutosaveStatus + ";the latest intent is registered " +
-                "for recovery under its own campaign and mod path.");
+                "for recovery under its own campaign and storage.");
         }
     }
 }

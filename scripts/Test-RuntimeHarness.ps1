@@ -2278,6 +2278,31 @@ try {
         $restoreText.IndexOf('Complete-KbpProtectedSaveComparison') -gt $restoreText.IndexOf('Restore-KbpRuntimeTransaction -RunId')) {
         throw 'The launcher or Restore-Local does not keep the protected-save order.'
     }
+    # The player's own plans: compared by name, size and time, under the lock
+    # and before restoration; a difference fails the run.
+    $plans = Join-Path $root 'player-plans'
+    if ((Get-KbpPlayerPlanSnapshot -Root $plans) -cne 'absent') { throw 'An absent plan folder was reported as present.' }
+    New-Item -ItemType Directory -Path (Join-Path $plans 'UserSettings') -Force | Out-Null
+    $emptyPlans = Get-KbpPlayerPlanSnapshot -Root $plans
+    $planFile = Join-Path $plans 'UserSettings\plan.json'
+    [IO.File]::WriteAllText($planFile, '{"a":1}')
+    $onePlan = Get-KbpPlayerPlanSnapshot -Root $plans
+    $held = [IO.File]::Open($planFile, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+    try { $whileLocked = Get-KbpPlayerPlanSnapshot -Root $plans } finally { $held.Dispose() }
+    [IO.File]::SetLastWriteTimeUtc($planFile, [DateTime]::UtcNow.AddMinutes(1))
+    $rewritten = Get-KbpPlayerPlanSnapshot -Root $plans
+    [IO.File]::Delete($planFile)
+    if ((Get-KbpPlayerPlanSnapshot -Root $plans) -cne $emptyPlans) { throw 'A late folder time counts as a change of the player plans.' }
+    if ($emptyPlans -ceq 'absent' -or $onePlan -ceq $emptyPlans -or $whileLocked -cne $onePlan -or $rewritten -ceq $onePlan) {
+        throw 'The player plan comparison misses a change or reads the plans.'
+    }
+    $plansAt = $launcherText.IndexOf('$playerPlansBefore = Get-KbpPlayerPlanSnapshot')
+    $plansComparedAt = $launcherText.IndexOf('(Get-KbpPlayerPlanSnapshot) -cne $playerPlansBefore')
+    if ($plansAt -lt $launcherText.IndexOf('$transactionEntered = $true') -or $plansComparedAt -lt $plansAt -or $plansComparedAt -gt $restoreAt -or
+        -not $launcherText.Contains("`$failureParts.Add('Player plans: ' + `$playerPlanFailure)")) {
+        throw 'The launcher does not compare the player plans around the run.'
+    }
+    $passed++
     # Re-review (harness): the launcher reads the saves only under its lock,
     # compares only an entered run, keeps the lock while a comparison is
     # unfinished, refuses a PASS after its abort, keeps the rehearsal to the

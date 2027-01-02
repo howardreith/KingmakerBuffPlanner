@@ -32,6 +32,9 @@ namespace KingmakerBuffPlanner.UI
         private PlannerUiSession _session;
         private ModLog _log;
         private string _modPath;
+        private ProfileStorage _storage;
+        private StoredPlansPanel _storedPlans;
+        internal static StoredPlansPanel StoredPlans { get { return _instance == null ? null : _instance._storedPlans; } }
         private bool _enabled = true;
         private bool _quickStartPending;
         private BuffPlannerUiLifecycleDiagnostics _diagnostics;
@@ -145,13 +148,13 @@ namespace KingmakerBuffPlanner.UI
 
         public int Priority { get { return 400; } }
 
-        internal static void Ensure(string modPath, ModLog log)
+        internal static void Ensure(string modPath, ProfileStorage storage, ModLog log)
         {
             if (_instance != null) return;
             var gameObject = new GameObject(ObjectName);
             DontDestroyOnLoad(gameObject);
             _instance = gameObject.AddComponent<BuffPlannerUiRoot>();
-            _instance.Initialize(modPath, log);
+            _instance.Initialize(modPath, storage, log);
             log.Info("[KBP-BOOT] controller constructed;instance=" +
                 gameObject.GetInstanceID() + ";retained=static;dontDestroyOnLoad=true.");
         }
@@ -337,8 +340,7 @@ namespace KingmakerBuffPlanner.UI
             }
             _plannerMode = mode;
             if (_screen != null) _screen.DiscardUnshownResult();
-            _log.Info("[KBP-MODE] planner mode set;mode=" + mode + ";store=" +
-                _plannerModeStore.FilePath + ".");
+            _log.Info("[KBP-MODE] planner mode set;mode=" + mode + ".");
             return null;
         }
 
@@ -938,9 +940,10 @@ namespace KingmakerBuffPlanner.UI
             bool selectionDisabledBefore = _instance._runtimeSelectionDisabledBefore;
             GameModeType modeBefore = _instance._runtimeModeBefore;
             string modPath = _instance._modPath;
+            ProfileStorage storage = _instance._storage;
             ModLog log = _instance._log;
             DestroyOwned();
-            Ensure(modPath, log);
+            Ensure(modPath, storage, log);
             _instance._runtimeOpenCycles = cycles;
             _instance._runtimeReconstructionCount = reconstructions + 1;
             _instance._runtimeBaselineCaptured = baselineCaptured;
@@ -1627,15 +1630,16 @@ namespace KingmakerBuffPlanner.UI
             }
         }
 
-        private void Initialize(string modPath, ModLog log)
+        private void Initialize(string modPath, ProfileStorage storage, ModLog log)
         {
             _modPath = modPath;
+            _storage = storage;
             _log = log;
-            _session = new PlannerUiSession(modPath, log);
+            _session = new PlannerUiSession(modPath, storage, log);
             _session.ClassicSavesSuppressed = () => CastingFirstActive;
             _session.ClassicWorldRuns = () => WorldRunsForCasting && _castingWorkspace == null &&
                 (_screen == null || !_screen.IsOpen);
-            _plannerModeStore = new PlannerModeStore(modPath);
+            _plannerModeStore = new PlannerModeStore(storage);
             string modeWarning;
             _plannerMode = _plannerModeStore.Load(out modeWarning);
             _plannerModeWarning = modeWarning ?? string.Empty;
@@ -1653,6 +1657,10 @@ namespace KingmakerBuffPlanner.UI
             _castingSessions = new CastingSessionOwner(CreateCastingSession,
                 CastingWorkspaceRecoveryStore.Default,
                 message => _log.Info(message));
+            _storedPlans = new StoredPlansPanel(storage, LoadedCampaignId, StoredPlansBusy,
+                () => _castingSessions.Unsaved(_storage.Root, LoadedCampaignId()),
+                () => _session.Model == null || _session.Model.Profile.CampaignId != LoadedCampaignId()
+                    ? null : _session.Model.SourceGroupings(), StoredPlanReplaced);
             _log.Info("[KBP-MODE] planner mode=" + _plannerMode +
                 (_plannerModeWarning.Length == 0 ? string.Empty : ";warning=" + _plannerModeWarning) +
                 ";nativeCastingLocked=" + NativeCastingSessionPolicy.Locked + ".");
@@ -2115,8 +2123,7 @@ namespace KingmakerBuffPlanner.UI
                     _castingWorkspace.ShowNotice(reconciliation.Notice);
                 _castingWorkspaceOpens++;
                 _log.Info("[KBP-WORKSPACE] casting-first workspace opened;" +
-                    "campaign=" + campaignId +
-                    ";dispatch=" + workspaceSession.DispatchDisposition +
+                    "dispatch=" + workspaceSession.DispatchDisposition +
                     ";load=" + workspaceSession.LoadStatus +
                     ";legacyImport=" + (workspaceSession.MigrationStatus.HasValue
                         ? workspaceSession.MigrationStatus.Value.ToString() : "not-attempted") +
@@ -2350,6 +2357,23 @@ namespace KingmakerBuffPlanner.UI
             return refusal;
         }
 
+        private string StoredPlansBusy()
+        {
+            return NativeCastingSessionPolicy.Locked ? PlannerText.Get("run.root.testmode")
+                : (_castingHost != null && _castingHost.IsRunning) || (_session != null && _session.IsExecuting) ||
+                    _quickStartPending ? PlannerText.Get("run.root.busy") : null;
+        }
+
+        // Neither planner may keep the earlier plan open, or save it again.
+        private void StoredPlanReplaced()
+        {
+            CloseControllerRoutines();
+            CloseCastingWorkspace();
+            if (_screen != null) _screen.Close();
+            _castingSessions.DropReplaced(_storage.Root, LoadedCampaignId());
+            _session.Refresh();
+        }
+
         private CastingWorkspaceSession CreateCastingSession(string campaignId)
         {
             // Review F1/R579-3: a session whose discard-time flush failed
@@ -2360,14 +2384,14 @@ namespace KingmakerBuffPlanner.UI
             // construction failure leaves the only recoverable copy exactly
             // where the next attempt can find it.
             CastingWorkspaceSession created = _castingSessions == null
-                ? new CastingWorkspaceSession(_modPath, campaignId, CreateDispatchBoundary(),
+                ? new CastingWorkspaceSession(_storage, campaignId, CreateDispatchBoundary(),
                     _session.Model == null ? null : _session.Model.SourceGroupings(),
                     () => _session.Model == null ? null
                         : new ClassicPlanInMemory(_session.Model.Profile, _session.ClassicPrimarySha256,
                             _session.Model.SourceGroupings()),
                     isRunActive: () => _castingHost != null && _castingHost.IsRunning)
-                : _castingSessions.Recovery.Adopt(_modPath, campaignId,
-                    pending => new CastingWorkspaceSession(_modPath, campaignId,
+                : _castingSessions.Recovery.Adopt(_storage.Root, campaignId,
+                    pending => new CastingWorkspaceSession(_storage, campaignId,
                         CreateDispatchBoundary(),
                         _session.Model == null ? null : _session.Model.SourceGroupings(),
                         () => _session.Model == null ? null
@@ -2375,7 +2399,7 @@ namespace KingmakerBuffPlanner.UI
                                 _session.ClassicPrimarySha256,
                                 _session.Model.SourceGroupings()),
                         pending, () => _castingHost != null && _castingHost.IsRunning),
-                    () => new CastingWorkspaceSession(_modPath, campaignId, CreateDispatchBoundary(),
+                    () => new CastingWorkspaceSession(_storage, campaignId, CreateDispatchBoundary(),
                         _session.Model == null ? null : _session.Model.SourceGroupings(),
                         () => _session.Model == null ? null
                             : new ClassicPlanInMemory(_session.Model.Profile,

@@ -471,6 +471,9 @@ namespace KingmakerBuffPlanner.Tests
                 RunAutosaveLifecycleTests(root);
                 RunClearPlanTests(root);
                 RunCurrentPartyTests(root);
+                RunProfileSafetyTests(root);
+                RunProfileUpgradeTests();
+                RunProfileReviewTests();
                 RunClearPlanViewInputTests(root);
                 RunClearRefreshTests(root);
                 RunWorkspaceFooterRefinementTests(root);
@@ -13842,8 +13845,9 @@ namespace KingmakerBuffPlanner.Tests
             // dirty=False (durable); the cross-bind identity disclosure is
             // what the policy requires.
             if (messages.Count != 1 || !messages[0].Contains("dirty=False") ||
-                !messages[0].Contains("campaign-A") ||
-                !messages[0].Contains("campaign-B"))
+                !messages[0].Contains("retained=" + CastingPlanRepository.CampaignMark("campaign-A")) ||
+                !messages[0].Contains("current=" + CastingPlanRepository.CampaignMark("campaign-B")) ||
+                messages[0].Contains("campaign-A") || messages[0].Contains("campaign-B"))
                 throw new InvalidOperationException(
                     "The campaign switch did not disclose the dirty cross-bind: " +
                     (messages.Count == 0 ? "(no message)" : messages[0]));
@@ -15471,7 +15475,8 @@ namespace KingmakerBuffPlanner.Tests
             });
             expectBlocked("archive-fail", archiveFail, archiveLegacy, archiveBytes);
 
-            // Candidate write failure (a directory occupies the candidate).
+            // A casting plan that cannot be opened (here a directory in its
+            // place) is no absence: the classic plan is not even converted.
             string candidateLegacy = null;
             byte[] candidateBytes = null;
             CastingWorkspaceSession candidateFail = scenario("candidate-fail", (dir, repo) =>
@@ -15482,7 +15487,8 @@ namespace KingmakerBuffPlanner.Tests
                 Directory.CreateDirectory(new CastingPlanRepository(dir)
                     .GetProfilePath("legacy-campaign"));
             });
-            if (!candidateFail.LegacyImportBlocked || !candidateFail.PersistenceBlocked ||
+            if (candidateFail.LoadStatus != CastingPlanLoadStatus.Unreachable ||
+                candidateFail.MigrationStatus.HasValue || !candidateFail.PersistenceBlocked ||
                 !File.ReadAllBytes(candidateLegacy).SequenceEqual(candidateBytes))
                 throw new InvalidOperationException("candidate-fail: not blocked (" +
                     candidateFail.MigrationStatus + " " + candidateFail.MigrationWarning + ")");
