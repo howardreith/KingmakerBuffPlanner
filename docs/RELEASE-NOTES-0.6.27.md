@@ -41,7 +41,8 @@ Unity Mod Manager 0.31.1 or later is required.
 This is an owner-authorized release. The owner tested 0.6.27-alpha.1 by hand in
 the game: updating from an earlier version, a visit to the capital, editing a
 casting, the full party again, a restart, and replacing the whole mod folder.
-0.6.27 has the same code with a new version number. This exact build has not been
-run in the game, and the automated in-game checks were not run.
+0.6.27 has the same code with a new version number.
+This exact build has not been run in the game, and the automated in-game checks
+were not run.
 
 [Updating, backups and going back](https://github.com/howardreith/KingmakerBuffPlanner/blob/v0.6.27/docs/INSTALLATION-AND-USE.md)
