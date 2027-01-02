@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased - Plans kept outside the mod folder
+## 0.6.27-alpha.1 - 2027-01-01 - Plans kept outside the mod folder
 
 > **Before updating, reverting or reinstalling Buff Planner**, exit Kingmaker. Copy the entire `Mods\KingmakerBuffPlanner` folder, including `UserSettings`, somewhere outside the game and mod manager folders. Check that the copy contains your profile files. Keep it until you've checked your routines with the full party after restarting the game. Kingmaker saves don't contain these plans. If your plan looks empty, keep both copies and avoid making edits or clearing the plan until you've checked for hidden castings and backups.
 
