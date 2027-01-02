@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased - Plans kept outside the mod folder
+## 0.6.27 - 2027-01-01 - Plans kept outside the mod folder
 
 > **Before updating, reverting or reinstalling Buff Planner**, exit Kingmaker. Copy the entire `Mods\KingmakerBuffPlanner` folder, including `UserSettings`, somewhere outside the game and mod manager folders. Check that the copy contains your profile files. Keep it until you've checked your routines with the full party after restarting the game. Kingmaker saves don't contain these plans. If your plan looks empty, keep both copies and avoid making edits or clearing the plan until you've checked for hidden castings and backups.
 
@@ -11,6 +11,7 @@
 - A damaged backup no longer pushes a good one out.
 - Plans, file format and campaign keys are unchanged. An older version does not see the new folder; see [Installation and Use](docs/INSTALLATION-AND-USE.md).
 - Development tooling: test runs are recognised before any plan is read and never use the player's plans.
+- Owner-authorized release after the owner's hand test of 0.6.27-alpha.1. [Release notes](docs/RELEASE-NOTES-0.6.27.md)
 
 ## 0.6.26 - 2026-12-29 - Castings for the current party
 

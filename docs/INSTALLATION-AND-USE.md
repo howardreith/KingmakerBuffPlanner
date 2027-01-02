@@ -13,7 +13,7 @@ Versions after 0.6.26 keep plans outside the mod folder. They copy your old plan
 ## Requirements
 
 - Pathfinder: Kingmaker Enhanced Plus Edition 2.1.7b.
-- Unity Mod Manager installed for Kingmaker. Published releases through 0.6.20 declare 0.28.2 in their `Info.json`. Releases 0.6.21 through 0.6.26 declare and compile against 0.31.1 and require 0.31.1 or later. Native testing for these releases is documented in the release records. [UMM compatibility](UMM-COMPATIBILITY.md)
+- Unity Mod Manager installed for Kingmaker. Published releases through 0.6.20 declare 0.28.2 in their `Info.json`. Releases 0.6.21 through 0.6.27 declare and compile against 0.31.1 and require 0.31.1 or later. Native testing for these releases is documented in the release records. [UMM compatibility](UMM-COMPATIBILITY.md)
 - The release ZIP for Mr. Bard's Kingmaker Buff Planner. Call of the Wild is optional and is not bundled.
 
 ## Install

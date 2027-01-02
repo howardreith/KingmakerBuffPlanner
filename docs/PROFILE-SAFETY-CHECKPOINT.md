@@ -90,8 +90,13 @@ and two guarded lab scenarios log the ID of their disposable campaign.
   capital in the game.
 - The review tests build the state a crash would leave. The game process itself
   was not killed in the middle of a write.
-- No native run: every guarded launch is refused until the owner closes the
-  transaction `zhcn19-zh-auto-01`. **This is the remaining release check.**
+- The owner tested 0.6.27-alpha.1 (`2fa36af`, the same code) by hand in the game
+  on 2027-01-01 and reported that all six steps passed: update, compare, capital
+  visit with an edit, full party and restart, and replacing the whole mod folder.
+  The steps are in the alpha's release notes. No logs or files were collected.
+- No guarded native run: launches are refused until the owner closes the
+  transaction `zhcn19-zh-auto-01`. The launcher self-test and the full release
+  gate also wait for it.
 
 ## Limits for players
 
@@ -110,4 +115,5 @@ and two guarded lab scenarios log the ID of their disposable campaign.
 
 ## Checks
 
-Recorded for the frozen candidate in the pull request.
+Recorded for the frozen candidate in pull request 40, and for the release in its
+release record.
